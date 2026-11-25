@@ -1,0 +1,23 @@
+# Isolate refresh rotation and logout by session
+Branch: `fix/auth-refresh-session-family` from `dc2dc76`. Delivery: `ask-on-risk`, one cohesive local work unit (~360–440 authored diff lines; no push or PR).
+Runner: Jest, Prisma and isolated PostgreSQL; independent verification and native review for the high-risk unit.
+
+## Specs
+
+- S1: “Listo si arranca con A1 y A2”
+
+## Tasks
+
+- T1 · S1 · inline · done (local, not published) · Risk: item 2 (session isolation and revocation); item 4 (concurrent refresh/logout) · fix commit `cee91e7`.
+
+## Log
+
+- L1: Listo si arranca con A1 y A2
+- L2: Authority is A1/A2 only, from Engram #2916 (`audit/depuracion-modulos/estado`): refresh stays in the same session even when this user has another session, and logout cannot leave a renewable descendant. A3–A6, access JWT expiry, cookie transport, and tenant business policy stay unchanged. Exercise both operation orders and same-user session isolation (same org and different org), and preserve successful same-session grace and legacy active-cookie renewal. Verify via local service/API and PostgreSQL on a disposable database; do not access dev or production data. Add a bug-to-rule entry alongside the fix.
+- L3: Baseline RED on disposable PostgreSQL 17 (`jest --runInBand --testPathPatterns='auth\.refresh\.int\.spec\.ts' --testNamePattern='independent session|stale-tab logout'`): exit 1, three intended failures. Both independent-session inputs and the concurrent stale-tab logout incorrectly resolved renewal. Baseline schema migrations applied cleanly. No product fix at this checkpoint.
+- L4: Nullable family ID on successors, stable legacy/root identity, same transaction-scoped advisory lock for refresh and logout. The rotation uses a conditional claim and transaction-bound successor insert; a failed issuance rolls back the claim. Grace only renews its own family, and an unexpired rotated predecessor can close its family after grace. Fresh login and re-issuance after revoke-all start independent roots. A previously rotated legacy row cannot be linked safely; rollout does not backfill or invalidate active legacy rows. Existing global revocation concurrency and access JWT lifetime are outside A1/A2.
+- L5: Initial GREEN on PostgreSQL 17: Prisma generation, validation and migration deploy succeeded; 101/101 tests across 10 Auth and multi-org privacy suites passed. Backend lint and ESLint plugin suites exit 0; lint reported existing warnings. The exploratory all-files typecheck found baseline debt and unsafe union accesses in the new test fixtures; fixtures now explicitly require a complete login, with production typecheck and baseline comparison pending.
+- L6: The production typecheck passed. The all-files typecheck still exits 2 with the same 29 diagnostics as `dc2dc76` (no new diagnostics). Compatibility run: 40 identical existing assertions; base/candidate statuses 0/0 and equivalent stderr after normalizing PID/timing/order. Initial comparator exit 1 was solely due to unnormalized Node PIDs; corrected the readback without rerunning the captured probes. Full backend Jest: 5,200 passed, 17 skipped, 263 suites passed (2 skipped), exit 0 with an open-handles warning. Independent verifier and native review not yet completed at this checkpoint.
+- L7: Final focused refresh suite: 12/12 passed; bug log and `git diff --check` passed. Independent verifier: S1 met; migration deploy on a separate PostgreSQL database, 101/101 repository tests and 9/9 independent probes passed, including both operation orders, same/different-organization isolation, and rollback after a forced issuance failure. Advisory: an abnormally held family lock can exceed Prisma's transaction budget and fail logout; no fallback revocation was added, and A3 remains separate. No new migration drift in `RefreshToken`.
+- L8: One cohesive local review slice `dc2dc76..cee91e7` (407 authored diff lines; native counts 411). Keep migration, behavior, regressions and bug log together. `ask-on-risk` applies only if publishing is later authorized. Native assessment: `high`, `reviewDue=true`, `reviewDueReason=high_risk`; risk escalation item 2; native outcome not yet resolved at this checkpoint.
+- L9: Native review of `dc2dc76..cee91e7` approved and acknowledged (`review-382d5b090066a5d7`); authority burned, no correction offered. Non-blocking advisories: `R3-001` / `R4-ADVISORY-LOCK-LOGOUT` (abnormal family-lock contention can fail logout without revoking it); `R3-002` / `R4-MIGRATION-INDEX-LOCK` (plain index build can block auth writes during migration). Track separately; no re-review, rollout, push or PR authorized by the receipt.
