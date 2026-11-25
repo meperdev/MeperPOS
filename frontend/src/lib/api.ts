@@ -9,6 +9,11 @@ import {
   clearSessionState,
   SELECTED_ORGANIZATION_KEY,
 } from "@/lib/session";
+import {
+  blocksSessionRestore,
+  readSessionIntent,
+  runSessionRequest,
+} from "@/lib/session-intent";
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:3001/api";
 const LOGIN_PATH = "/login";
@@ -88,7 +93,12 @@ declare module "axios" {
   export interface AxiosRequestConfig {
     _retry?: boolean;
     _isRefreshCall?: boolean;
+    _sessionIntent?: string | null;
   }
+}
+
+function canRefresh(intent: string | null): boolean {
+  return !blocksSessionRestore(intent) && readSessionIntent() === intent;
 }
 
 function readCookie(name: string): string | null {
@@ -109,7 +119,7 @@ export class ApiClient {
   private client: AxiosInstance;
 
   /** Promise shared by concurrent 401s so only ONE /auth/refresh runs at a time. */
-  private refreshInProgress: Promise<string | null> | null = null;
+  private refreshInProgress: { intent: string | null; promise: Promise<string | null> } | null = null;
 
   constructor(
     private readonly onSessionExpired: () => void = defaultOnSessionExpired
@@ -126,8 +136,14 @@ export class ApiClient {
 
     this.client.interceptors.request.use(
       (config) => {
-        // Access token lives in memory only.
-        const token = getAccessToken();
+        const intent = readSessionIntent();
+        if (config._retry && config._sessionIntent !== intent) {
+          throw new AxiosError("Session changed before retry", AxiosError.ERR_CANCELED, config);
+        }
+        if (config._sessionIntent === undefined) config._sessionIntent = intent;
+        // Bound a lost logout request so explicit sign-in can proceed afterward.
+        if (config.url === "/auth/logout" && !config.timeout) config.timeout = 10_000;
+        const token = blocksSessionRestore(intent) ? null : getAccessToken();
         if (token) {
           config.headers.Authorization = `Bearer ${token}`;
         }
@@ -169,7 +185,10 @@ export class ApiClient {
           return Promise.reject(error);
         }
 
-        return this.refreshSession().then((newToken) => {
+        const intent = config._sessionIntent ?? null;
+        if (!canRefresh(intent)) return Promise.reject(error);
+        return this.refreshSession(intent).then((newToken) => {
+          if (!canRefresh(intent)) return Promise.reject(error);
           if (!newToken) {
             // Refresh failed — the session is definitively dead. Tear the whole
             // session down rather than only the user cache: the organization
@@ -193,37 +212,29 @@ export class ApiClient {
    * Concurrent callers share a single in-flight promise (dedupe).
    * Resolves with the new access token, or null when the refresh failed.
    */
-  private refreshSession(): Promise<string | null> {
-    if (!this.refreshInProgress) {
-      const refreshPromise = this.client
-        .post<AuthTokenResponse>(
-          "/auth/refresh",
-          {},
-          { _isRefreshCall: true }
-        )
-        .then((response) => {
-          const token =
-            response.data.accessToken ??
-            response.data.token ??
-            null;
-          if (token) {
-            setAccessToken(token);
-            return token;
-          }
-          clearAccessToken();
-          return null;
-        })
-        .catch(() => {
-          clearAccessToken();
-          return null;
-        })
-        .finally(() => {
-          this.refreshInProgress = null;
-        });
+  private refreshSession(intent: string | null): Promise<string | null> {
+    if (this.refreshInProgress?.intent === intent) return this.refreshInProgress.promise;
 
-      this.refreshInProgress = refreshPromise;
-    }
-    return this.refreshInProgress;
+    const promise = runSessionRequest(async () => {
+      if (!canRefresh(intent)) return null;
+      const response = await this.client.post<AuthTokenResponse>(
+        "/auth/refresh",
+        {},
+        { _isRefreshCall: true },
+      );
+      if (!canRefresh(intent)) return null;
+      const token = response.data.accessToken ?? response.data.token ?? null;
+      if (token) setAccessToken(token);
+      else clearAccessToken();
+      return token;
+    }).catch(() => {
+      if (canRefresh(intent)) clearAccessToken();
+      return null;
+    }).finally(() => {
+      if (this.refreshInProgress?.promise === promise) this.refreshInProgress = null;
+    });
+    this.refreshInProgress = { intent, promise };
+    return promise;
   }
 
   /** Internal axios instance. Exposed for tests only — do not use in app code. */

@@ -37,7 +37,7 @@ export default function LoginPage() {
     () => false
   );
 
-  const { login, loading } = useAuth();
+  const { login, loading, logoutPending, logoutInProgress, retryLogout } = useAuth();
   const { theme, toggleTheme } = useTheme();
 
   const isDark = mounted && theme === "dark";
@@ -151,6 +151,21 @@ export default function LoginPage() {
               Ingresa tus credenciales autorizadas para comenzar tu turno.
             </p>
           </div>
+
+          {logoutPending && (
+            <div className="mb-4 rounded-lg border border-border bg-muted/40 p-3.5 text-sm text-foreground">
+              {logoutInProgress ? (
+                <p role="status">Cerrando sesión…</p>
+              ) : (
+                <>
+                  <p role="alert" className="font-medium">No pudimos confirmar el cierre de sesión</p>
+                  <Button type="button" variant="outline" size="sm" className="mt-2" onClick={retryLogout}>
+                    Reintentar
+                  </Button>
+                </>
+              )}
+            </div>
+          )}
 
           <form onSubmit={handleSubmit} className="space-y-4">
             {error && (

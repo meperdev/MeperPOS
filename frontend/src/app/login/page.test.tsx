@@ -4,6 +4,8 @@ import userEvent from "@testing-library/user-event";
 import LoginPage from "./page";
 
 const loginMock = vi.fn();
+const retryLogout = vi.fn();
+let logoutPending = false;
 const toggleThemeMock = vi.fn();
 let currentTheme = "light";
 
@@ -13,6 +15,8 @@ vi.mock("@/contexts/AuthContext", () => ({
     loading: false,
     user: null,
     isAuthenticated: false,
+    logoutPending,
+    retryLogout,
   }),
 }));
 
@@ -42,6 +46,21 @@ describe("LoginPage Redesign", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     currentTheme = "light";
+    logoutPending = false;
+  });
+
+  it("shows an unconfirmed logout and retries without submitting credentials", async () => {
+    logoutPending = true;
+    const view = render(<LoginPage />);
+
+    expect(screen.getByRole("alert")).toHaveTextContent("No pudimos confirmar el cierre de sesión");
+    await userEvent.click(screen.getByRole("button", { name: "Reintentar" }));
+    expect(retryLogout).toHaveBeenCalledOnce();
+    expect(loginMock).not.toHaveBeenCalled();
+
+    logoutPending = false;
+    view.rerender(<LoginPage />);
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 
   it("renders the centred access form with the MeperSoft lockup", () => {

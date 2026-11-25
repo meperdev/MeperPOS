@@ -32,6 +32,7 @@ import {
   REFRESH_TOKEN_COOKIE,
   applyAuthCookies,
   clearAuthCookies,
+  hasLogoutMaterial,
 } from './cookies.helper';
 
 interface AuthRequest {
@@ -245,25 +246,28 @@ export class AuthController {
 
   /**
    * Revokes the refresh session identified by the presented token (cookie or
-   * legacy body) and expires all auth cookies. Intentionally unauthenticated:
-   * it must work for both Bearer and cookie-only clients.
+   * legacy body) and expires all auth cookies. A credential-free retry
+   * acknowledges logout without changing server state or cookies.
    */
   @Post('logout')
-  @ApiOperation({ summary: 'Revoke refresh session and clear auth cookies' })
+  @ApiOperation({
+    summary: 'Revoke refresh session and clear auth cookies',
+    description: 'A credential-free retry succeeds without writing cookies.',
+  })
   async logout(
     @Body() refreshTokenDto: RefreshTokenDto,
     @Request() req: AuthRequest,
     @Res({ passthrough: true }) res: Response,
   ) {
     const cookieToken = req.cookies?.[REFRESH_TOKEN_COOKIE];
+    const bodyToken = refreshTokenDto?.refreshToken;
     const rawRefreshToken =
-      cookieToken && cookieToken.length > 0
-        ? cookieToken
-        : refreshTokenDto.refreshToken;
+      cookieToken && cookieToken.length > 0 ? cookieToken : bodyToken;
 
-    await this.authService.logout(rawRefreshToken);
-
-    clearAuthCookies(res);
+    if (hasLogoutMaterial(req.cookies, bodyToken)) {
+      await this.authService.logout(rawRefreshToken);
+      clearAuthCookies(res);
+    }
 
     return { message: 'Logged out successfully' };
   }

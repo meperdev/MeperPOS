@@ -12,6 +12,7 @@ import {
   setAccessToken,
   clearAccessToken,
 } from "./session";
+import { beginSessionLogout, markExplicitSignIn } from "./session-intent";
 
 type Adapter = (
   config: InternalAxiosRequestConfig
@@ -141,6 +142,55 @@ describe("ApiClient interceptors - in-memory session + refresh flow (issue #48 s
       expect(retryConfig._retry).toBe(true);
       expect(retryConfig.headers?.get("Authorization")).toBe("Bearer fresh-token");
       expect(getAccessToken()).toBe("fresh-token");
+      expect(onSessionExpired).not.toHaveBeenCalled();
+    });
+
+    it("neither refreshes an unconfirmed logout nor reapplies a refresh that was already in flight", async () => {
+      const refresh = Promise.withResolvers<void>();
+      const started = Promise.withResolvers<void>();
+      const duringLogout = Promise.withResolvers<void>();
+      adapter.mockImplementation(async (config) => {
+        if (config.url === "/during-logout") duringLogout.resolve();
+        if (config.url !== "/auth/refresh") throw error401(config);
+        started.resolve();
+        await refresh.promise;
+        return okResponse(config, { accessToken: "stale-response" });
+      });
+      const oldRequest = axiosInstance.get("/old-orders").catch((error: unknown) => error);
+      await started.promise;
+      beginSessionLogout();
+      clearAccessToken();
+
+      const during = axiosInstance.get("/during-logout").catch((error: unknown) => error);
+      await duringLogout.promise;
+      refresh.resolve();
+      expect(await during).toMatchObject({ status: 401 });
+      expect(await oldRequest).toMatchObject({ status: 401 });
+      expect(getAccessToken()).toBeNull();
+      expect(onSessionExpired).not.toHaveBeenCalled();
+      expect(adapter.mock.calls.map(([config]) => config.url)).toEqual([
+        "/old-orders", "/auth/refresh", "/during-logout",
+      ]);
+    });
+
+    it("does not replay a 401 from the previous session after a new explicit sign-in", async () => {
+      const started = Promise.withResolvers<void>();
+      const respond = Promise.withResolvers<void>();
+      adapter.mockImplementation(async (config) => {
+        started.resolve();
+        await respond.promise;
+        throw error401(config);
+      });
+      const oldRequest = axiosInstance.get("/old-orders").catch((error: unknown) => error);
+      await started.promise;
+      beginSessionLogout();
+      markExplicitSignIn();
+      setAccessToken("new-access");
+      respond.resolve();
+
+      expect(await oldRequest).toMatchObject({ status: 401 });
+      expect(getAccessToken()).toBe("new-access");
+      expect(adapter).toHaveBeenCalledOnce();
       expect(onSessionExpired).not.toHaveBeenCalled();
     });
 

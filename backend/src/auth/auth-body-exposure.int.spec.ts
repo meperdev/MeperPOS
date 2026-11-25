@@ -104,6 +104,23 @@ describe('Auth body exposure — cookie-only refresh transport (spec 3.R2, Optio
     await app.close();
   });
 
+  it('acknowledges an empty logout retry but does not bypass CSRF or emit cookie writes', async () => {
+    const empty = await request(app.getHttpServer())
+      .post('/api/auth/logout')
+      .set('Content-Type', 'application/json');
+    expect(empty.status).toBe(201);
+    expect(empty.body).toEqual({ message: 'Logged out successfully' });
+    expect(empty.headers['set-cookie']).toBeUndefined();
+
+    const unprotected = await request(app.getHttpServer())
+      .post('/api/auth/logout')
+      .set('Cookie', 'refresh_token=fixture-cookie')
+      .send({});
+    expect(unprotected.status).toBe(403);
+    expect(unprotected.body.message).toBe('CSRF token mismatch');
+    expect(unprotected.headers['set-cookie']).toBeUndefined();
+  });
+
   it('login returns accessToken but no refreshToken in the body (cookie set instead)', async () => {
     const res = await request(app.getHttpServer())
       .post('/api/auth/login')

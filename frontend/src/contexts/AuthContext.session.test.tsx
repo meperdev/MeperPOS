@@ -36,8 +36,10 @@ const testUser = {
 };
 
 function TestHarness() {
-  const { user, loading, login, logout, switchOrganization, isAuthenticated } =
-    useAuth();
+  const {
+    user, loading, login, logout, switchOrganization, isAuthenticated,
+    logoutPending, retryLogout,
+  } = useAuth();
   return (
     <div>
       <span data-testid="loading">{String(loading)}</span>
@@ -47,6 +49,7 @@ function TestHarness() {
         Iniciar Sesion
       </button>
       <button onClick={logout}>Cerrar Sesion</button>
+      {logoutPending && <button onClick={retryLogout}>Reintentar</button>}
       <button
         onClick={() =>
           void switchOrganization("org-b").catch(() => undefined)
@@ -62,7 +65,7 @@ function renderHarness() {
   const queryClient = new QueryClient();
   const invalidateSpy = vi.spyOn(queryClient, "invalidateQueries");
   const clearSpy = vi.spyOn(queryClient, "clear");
-  render(
+  const view = render(
     <QueryClientProvider client={queryClient}>
       <ToastProvider>
         <AuthProvider>
@@ -71,7 +74,7 @@ function renderHarness() {
       </ToastProvider>
     </QueryClientProvider>
   );
-  return { invalidateSpy, clearSpy, queryClient };
+  return { invalidateSpy, clearSpy, queryClient, unmount: view.unmount };
 }
 
 /** Route api.post calls by URL so every test can control refresh/login/org flows. */
@@ -229,6 +232,84 @@ describe("AuthContext - in-memory session migration (issue #48 slice C2)", () =>
       });
       expect(pushMock).toHaveBeenCalledWith("/login");
     });
+
+    it("leaves immediately, does not restore after a failed logout, and clears the pending state on manual confirmation", async () => {
+      const initial = Promise.withResolvers<{ data: unknown }>();
+      routePostBy(async (url) => {
+        if (url === "/auth/refresh") return { data: { accessToken: "old-access" } };
+        if (url === "/auth/logout") return initial.promise;
+        throw new Error(`Unexpected POST ${url}`);
+      });
+      (api.get as ReturnType<typeof vi.fn>).mockResolvedValue({ data: testUser });
+      const first = renderHarness();
+      await waitFor(() => expect(screen.getByTestId("authenticated")).toHaveTextContent("true"));
+
+      await userEvent.click(screen.getByRole("button", { name: "Cerrar Sesion" }));
+      expect(screen.getByTestId("authenticated")).toHaveTextContent("false");
+      expect(getAccessToken()).toBeNull();
+      expect(localStorage.getItem("user")).toBeNull();
+      expect(pushMock).toHaveBeenCalledWith("/login");
+      initial.reject(new Error("Connection lost"));
+      first.unmount();
+      vi.mocked(api.post).mockClear();
+      vi.mocked(api.get).mockClear();
+      routePostBy(async (url) => {
+        if (url === "/auth/logout") return { data: { message: "Logged out successfully" } };
+        throw new Error(`Unexpected POST ${url}`);
+      });
+
+      const reloaded = renderHarness();
+      await waitFor(() => expect(screen.getByTestId("loading")).toHaveTextContent("false"));
+      expect(screen.getByTestId("authenticated")).toHaveTextContent("false");
+      expect(api.post).not.toHaveBeenCalled();
+      expect(api.get).not.toHaveBeenCalled();
+      await userEvent.click(screen.getByRole("button", { name: "Reintentar" }));
+      await waitFor(() => expect(screen.queryByRole("button", { name: "Reintentar" })).not.toBeInTheDocument());
+      expect(vi.mocked(api.post).mock.calls.map(([url]) => url)).toEqual(["/auth/logout"]);
+      reloaded.unmount();
+      renderHarness();
+      await waitFor(() => expect(screen.getByTestId("loading")).toHaveTextContent("false"));
+      expect(vi.mocked(api.post).mock.calls.map(([url]) => url)).toEqual(["/auth/logout"]);
+    });
+
+    it.each(["retry-first", "login-first"] as const)(
+      "does not let a pending logout close a new explicit login (%s)", async (order) => {
+        const retry = Promise.withResolvers<{ data: unknown }>();
+        const login = Promise.withResolvers<{ data: unknown }>();
+        let logoutCalls = 0;
+        routePostBy(async (url) => {
+          if (url === "/auth/refresh") return { data: { accessToken: "old-access" } };
+          if (url === "/auth/login") return login.promise;
+          if (url === "/auth/logout") {
+            if (++logoutCalls === 1) throw new Error("Connection lost");
+            return retry.promise;
+          }
+          throw new Error(`Unexpected POST ${url}`);
+        });
+        (api.get as ReturnType<typeof vi.fn>).mockResolvedValue({ data: testUser });
+        renderHarness();
+        await waitFor(() => expect(screen.getByTestId("authenticated")).toHaveTextContent("true"));
+        await userEvent.click(screen.getByRole("button", { name: "Cerrar Sesion" }));
+        const retryButton = await screen.findByRole("button", { name: "Reintentar" });
+        const loginButton = screen.getByRole("button", { name: "Iniciar Sesion" });
+
+        if (order === "retry-first") {
+          await userEvent.click(retryButton);
+          await userEvent.click(loginButton);
+          expect(vi.mocked(api.post).mock.calls.map(([url]) => url)).not.toContain("/auth/login");
+          retry.resolve({ data: {} });
+        } else {
+          await userEvent.click(loginButton);
+          await userEvent.click(retryButton);
+          expect(logoutCalls).toBe(1);
+        }
+        await waitFor(() => expect(vi.mocked(api.post).mock.calls.map(([url]) => url)).toContain("/auth/login"));
+        login.resolve({ data: { accessToken: "new-access", user: testUser } });
+        await waitFor(() => expect(getAccessToken()).toBe("new-access"));
+        expect(logoutCalls).toBe(order === "retry-first" ? 2 : 1);
+        expect(screen.queryByRole("button", { name: "Reintentar" })).not.toBeInTheDocument();
+      },
+    );
 
     it("drops the SuperAdmin organization selection so it cannot outlive the session", async () => {
       routePostBy(async (url) => {

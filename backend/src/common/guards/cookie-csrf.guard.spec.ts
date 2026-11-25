@@ -117,6 +117,36 @@ describe('CookieCsrfGuard', () => {
     );
   });
 
+  it('allows repeat logout after all auth cookies have already been cleared', () => {
+    const request = { ...baseRequest, path: '/api/auth/logout' };
+    expect(guard.canActivate(makeContext(request))).toBe(true);
+  });
+
+  it.each(['access_token', 'refresh_token', 'csrf_token'])(
+    'still requires CSRF on logout with a %s cookie present',
+    (cookie) => {
+      const request = {
+        ...baseRequest,
+        path: '/api/auth/logout',
+        cookies: { [cookie]: 'cookie-value' },
+      };
+      expect(() => guard.canActivate(makeContext(request))).toThrow(
+        new ForbiddenException('CSRF token mismatch'),
+      );
+    },
+  );
+
+  it('does not treat legacy body credentials as an empty logout retry', () => {
+    const request = {
+      ...baseRequest,
+      path: '/api/auth/logout',
+      body: { refreshToken: 'body-token' },
+    };
+    expect(() => guard.canActivate(makeContext(request))).toThrow(
+      new ForbiddenException('CSRF token mismatch'),
+    );
+  });
+
   it('allows exempt select-organization path (pre-session, body-carried preAuthToken)', () => {
     const request = { ...baseRequest, path: '/api/auth/select-organization' };
 

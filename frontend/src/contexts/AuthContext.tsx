@@ -8,15 +8,28 @@ import {
   useCallback,
   useMemo,
   useRef,
+  useSyncExternalStore,
 } from "react";
 import { api, getApiErrorMessage } from "@/lib/api";
 import { safeSetItem, safeRemoveItem } from "@/lib/utils";
 import {
   setAccessToken,
+  getAccessToken,
   clearAccessToken,
   clearSessionState,
   USER_DISPLAY_CACHE_KEY,
 } from "@/lib/session";
+import {
+  beginSessionLogout,
+  blocksSessionRestore,
+  confirmSessionLogout,
+  isLogoutPending,
+  markExplicitSignIn,
+  readSessionIntent,
+  runSessionRequest,
+  subscribeToPeerSessionIntent,
+  subscribeToSessionIntent,
+} from "@/lib/session-intent";
 import { useRouter } from "next/navigation";
 import { OrganizationSelectModal } from "@/components/auth/OrganizationSelectModal";
 import { useToast } from "@/contexts/ToastContext";
@@ -74,6 +87,9 @@ interface AuthContextType {
   loading: boolean;
   login: (email: string, password: string) => Promise<void>;
   logout: () => void;
+  logoutPending: boolean;
+  logoutInProgress: boolean;
+  retryLogout: () => void;
   switchOrganization: (organizationId: string) => Promise<void>;
   isAuthenticated: boolean;
   needsOrganizationSelection: boolean;
@@ -89,37 +105,62 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const router = useRouter();
   const queryClient = useQueryClient();
   const { error: showError } = useToast();
+  const sessionIntent = useSyncExternalStore(subscribeToSessionIntent, readSessionIntent, () => null);
+  const [logoutInProgress, setLogoutInProgress] = useState(false);
+  const logoutRequest = useRef<string | null>(null);
+
+  const leaveLocally = useCallback(() => {
+    clearSessionState();
+    queryClient.clear();
+    setUser(null);
+    setPendingSelection(null);
+  }, [queryClient]);
+
+  useEffect(() => subscribeToPeerSessionIntent(() => {
+    if (!blocksSessionRestore(readSessionIntent())) return;
+    const wasSignedIn = getAccessToken() !== null;
+    leaveLocally();
+    if (wasSignedIn) router.push("/login");
+  }), [leaveLocally, router]);
 
   useEffect(() => {
+    const intent = readSessionIntent();
+    let cancelled = false;
+    const isCurrent = () => !cancelled && readSessionIntent() === intent;
     const restoreSession = async () => {
-      // Migration scrub: legacy localStorage tokens are no longer read by the
-      // request layer, so remove any leftovers from previous versions.
+      // Scrub tokens left by versions that persisted them.
       safeRemoveItem("token");
       safeRemoveItem("refreshToken");
-
-      // Silent restore: the httpOnly refresh_token cookie is the only
-      // persisted credential. Refresh -> in-memory token -> revalidate user.
       try {
-        const response = await api.post<AuthTokenResponse>("/auth/refresh", {});
-        const accessToken = extractAccessToken(response.data);
-        if (!accessToken) {
-          throw new Error("No access token in refresh response");
+        if (blocksSessionRestore(intent)) {
+          clearSessionState();
+          return;
         }
+        const response = await runSessionRequest(async () => isCurrent()
+          ? api.post<AuthTokenResponse>("/auth/refresh", {})
+          : null);
+        if (!response || !isCurrent()) return;
+        const accessToken = extractAccessToken(response.data);
+        if (!accessToken) throw new Error("No access token in refresh response");
         setAccessToken(accessToken);
 
         const profileResponse = await api.get<User>("/auth/profile");
+        if (!isCurrent()) return;
         setUser(profileResponse.data);
         safeSetItem(USER_DISPLAY_CACHE_KEY, JSON.stringify(profileResponse.data));
       } catch {
-        clearAccessToken();
-        safeRemoveItem(USER_DISPLAY_CACHE_KEY);
-        setUser(null);
+        if (isCurrent()) {
+          clearAccessToken();
+          safeRemoveItem(USER_DISPLAY_CACHE_KEY);
+          setUser(null);
+        }
       } finally {
-        setLoading(false);
+        if (!cancelled) setLoading(false);
       }
     };
 
     void restoreSession();
+    return () => { cancelled = true; };
   }, []);
 
   // The query cache belongs to the authenticated identity. No query key is
@@ -152,7 +193,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, [identityKey, queryClient]);
 
   const login = useCallback(
-    async (email: string, password: string) => {
+    (email: string, password: string) => runSessionRequest(async () => {
       try {
         const response = await api.post<
           | AuthTokenResponse
@@ -187,6 +228,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         if (!accessToken || !authenticatedUser) {
           throw new Error("Invalid login response");
         }
+        markExplicitSignIn();
         setAccessToken(accessToken);
 
         setUser(authenticatedUser);
@@ -201,12 +243,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         console.error("Login error:", error);
         throw error;
       }
-    },
+    }),
     [router]
   );
 
   const selectOrganization = useCallback(
-    async (organizationId: string) => {
+    (organizationId: string) => runSessionRequest(async () => {
       if (!pendingSelection) return;
 
       const response = await api.post<AuthTokenResponse>(
@@ -223,6 +265,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       if (!accessToken || !selectedUser) {
         throw new Error("Invalid select-organization response");
       }
+      markExplicitSignIn();
       setAccessToken(accessToken);
       setUser(selectedUser);
       safeSetItem(USER_DISPLAY_CACHE_KEY, JSON.stringify(selectedUser));
@@ -233,16 +276,18 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       } else {
         router.push("/dashboard");
       }
-    },
+    }),
     [pendingSelection, router]
   );
 
   const switchOrganization = useCallback(
     async (organizationId: string) => {
+      const intent = readSessionIntent();
       try {
         const response = await api.post<AuthTokenResponse>("/auth/select-org", {
           organizationId,
         });
+        if (blocksSessionRestore(intent) || readSessionIntent() !== intent) return;
 
         // New token pair goes to memory only — never persisted.
         const accessToken = extractAccessToken(response.data);
@@ -272,36 +317,54 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     [queryClient, router, showError]
   );
 
-  const logout = useCallback(() => {
-    // Best-effort server logout: revokes the refresh token and clears the
-    // httpOnly cookies. Errors are ignored — local cleanup happens anyway.
-    void api.post("/auth/logout").catch(() => undefined);
-    // One owner for the session residue, shared with the request layer's
-    // dead-session branch so neither path can forget a piece of it.
-    clearSessionState();
-    // Every cached query belongs to the identity that fetched it, and no query
-    // key is identity-scoped, so the whole cache dies with the session. Without
-    // this the next account is served the previous one's rows until a reload.
-    // Cleared here rather than inside clearSessionState because that module must
-    // not depend on React Query.
-    queryClient.clear();
-    setUser(null);
-    setPendingSelection(null);
-    router.push("/login");
-  }, [queryClient, router]);
+  const sendLogout = useCallback((intent: string) => {
+    if (logoutRequest.current === intent) return;
+    logoutRequest.current = intent;
+    setLogoutInProgress(true);
+    void runSessionRequest(async () => {
+      // A queued retry must not send the cookies from a subsequent sign-in.
+      if (readSessionIntent() !== intent) return;
+      await api.post("/auth/logout");
+      confirmSessionLogout(intent);
+    }).catch(() => {
+      // Unconfirmed: keep the persisted intent and let the operator retry.
+    }).finally(() => {
+      if (logoutRequest.current === intent) {
+        logoutRequest.current = null;
+        setLogoutInProgress(false);
+      }
+    });
+  }, []);
 
+  const logout = useCallback(() => {
+    const intent = beginSessionLogout();
+    leaveLocally();
+    router.push("/login");
+    sendLogout(intent);
+  }, [leaveLocally, router, sendLogout]);
+
+  const retryLogout = useCallback(() => {
+    const intent = readSessionIntent();
+    if (intent && isLogoutPending(intent)) sendLogout(intent);
+  }, [sendLogout]);
+
+  const visibleUser = blocksSessionRestore(sessionIntent) ? null : user;
   const value = useMemo(
     () => ({
-      user,
-      organization: user?.organization ?? null,
+      user: visibleUser,
+      organization: visibleUser?.organization ?? null,
       loading,
       login,
       logout,
+      logoutPending: isLogoutPending(sessionIntent),
+      logoutInProgress,
+      retryLogout,
       switchOrganization,
-      isAuthenticated: !!user,
+      isAuthenticated: !!visibleUser,
       needsOrganizationSelection: !!pendingSelection,
     }),
-    [user, loading, login, logout, switchOrganization, pendingSelection]
+    [visibleUser, loading, login, logout, sessionIntent, logoutInProgress,
+      retryLogout, switchOrganization, pendingSelection]
   );
 
   return (

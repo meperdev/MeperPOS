@@ -371,6 +371,18 @@ describe('AuthController after users boundary centralization', () => {
       expect(authServiceMock.refresh).not.toHaveBeenCalled();
     });
 
+    it('acknowledges an empty logout retry without revoking or rewriting cookies', async () => {
+      const controller = new AuthController(authServiceMock as never);
+      const res = mockRes();
+
+      const result = await controller.logout({}, { cookies: {} }, res);
+
+      expect(result).toEqual({ message: 'Logged out successfully' });
+      expect(authServiceMock.logout).not.toHaveBeenCalled();
+      expect(res.clearCookie).not.toHaveBeenCalled();
+      expect(res.cookie).not.toHaveBeenCalled();
+    });
+
     it('logout revokes server-side token and clears all three cookies', async () => {
       const controller = new AuthController(authServiceMock as never);
       const res = mockRes();

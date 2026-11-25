@@ -5,7 +5,7 @@ import {
   Injectable,
 } from '@nestjs/common';
 import { timingSafeEqual } from 'crypto';
-import { CSRF_TOKEN_COOKIE } from '../../auth/cookies.helper';
+import { CSRF_TOKEN_COOKIE, hasLogoutMaterial } from '../../auth/cookies.helper';
 import { resolveAllowedOrigins } from '../../config/allowed-origins';
 
 /**
@@ -76,6 +76,17 @@ export class CookieCsrfGuard implements CanActivate {
     }
 
     if (CSRF_EXEMPT_PATHS.has(path)) {
+      return true;
+    }
+
+    // If a prior response cleared all cookies but its acknowledgement was
+    // lost, allow only the credential-free no-op. The handler emits no
+    // Set-Cookie in this case, including when cookies were withheld by a browser.
+    if (
+      method === 'POST' &&
+      path === '/api/auth/logout' &&
+      !hasLogoutMaterial(request.cookies, request.body?.refreshToken)
+    ) {
       return true;
     }
 

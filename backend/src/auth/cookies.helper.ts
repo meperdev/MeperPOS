@@ -6,6 +6,19 @@ export const ACCESS_TOKEN_COOKIE = 'access_token';
 export const REFRESH_TOKEN_COOKIE = 'refresh_token';
 export const CSRF_TOKEN_COOKIE = 'csrf_token';
 
+/** An empty logout may acknowledge a closed browser, but cannot write cookies. */
+export function hasLogoutMaterial(
+  cookies: Readonly<Record<string, unknown>> | undefined,
+  bodyToken: unknown,
+): boolean {
+  return (
+    bodyToken !== undefined ||
+    [ACCESS_TOKEN_COOKIE, REFRESH_TOKEN_COOKIE, CSRF_TOKEN_COOKIE].some(
+      (name) => cookies?.[name] !== undefined,
+    )
+  );
+}
+
 /**
  * TTLs mirror AuthService.generateTokenPair(): access JWTs are signed with
  * expiresIn ACCESS_TOKEN_TTL_SECONDS (the cookie maxAge reuses the shared
