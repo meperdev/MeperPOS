@@ -244,12 +244,12 @@ export class AuthController {
   }
 
   /**
-   * Revokes the server-side refresh token when one is presented (cookie or
+   * Revokes the refresh session identified by the presented token (cookie or
    * legacy body) and expires all auth cookies. Intentionally unauthenticated:
    * it must work for both Bearer and cookie-only clients.
    */
   @Post('logout')
-  @ApiOperation({ summary: 'Revoke refresh token and clear auth cookies' })
+  @ApiOperation({ summary: 'Revoke refresh session and clear auth cookies' })
   async logout(
     @Body() refreshTokenDto: RefreshTokenDto,
     @Request() req: AuthRequest,

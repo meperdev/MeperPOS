@@ -428,6 +428,8 @@ model RefreshToken {
   /// window alive; 'logout' and 'revoke-all' are explicit session ends and
   /// must never refill (SEC-005).
   revocationCause String?
+  /// Root refresh-token ID for rotated rows; a root or legacy row uses its own ID.
+  sessionId       String?
   ipAddress      String?
   userAgent      String?
   createdAt      DateTime  @default(now())
@@ -436,6 +438,7 @@ model RefreshToken {
   @@index([userId])
   @@index([token])
   @@index([organizationId])
+  @@index([sessionId])
 }
 
 model OrganizationSequence {

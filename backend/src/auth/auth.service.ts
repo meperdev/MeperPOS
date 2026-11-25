@@ -225,7 +225,9 @@ export class AuthService {
     },
     ipAddress?: string,
     userAgent?: string,
+    rotation?: { tx: Prisma.TransactionClient; sessionId: string },
   ) {
+    const db = rotation?.tx ?? this.prisma;
     const payload = {
       sub: user.id,
       email: user.email,
@@ -247,11 +249,12 @@ export class AuthService {
     const expiresAt = new Date();
     expiresAt.setDate(expiresAt.getDate() + 7);
 
-    await this.prisma.refreshToken.create({
+    await db.refreshToken.create({
       data: {
         userId: user.id,
         token: refreshTokenHash,
         organizationId: orgUser.organizationId,
+        ...(rotation && { sessionId: rotation.sessionId }),
         expiresAt,
         ipAddress: ipAddress ?? null,
         userAgent: userAgent ?? null,
@@ -263,7 +266,7 @@ export class AuthService {
     // fresh login or an organization switch left the client without an
     // organization until a full reload.
     const organization = orgUser.organizationId
-      ? await this.prisma.organization.findUnique({
+      ? await db.organization.findUnique({
           where: { id: orgUser.organizationId },
           select: {
             id: true,
@@ -289,154 +292,169 @@ export class AuthService {
     };
   }
 
-  async refresh(rawRefreshToken: string) {
-    const tokenHash = crypto
+  private async lockRefreshSession(
+    tx: Prisma.TransactionClient,
+    rawRefreshToken: string,
+  ) {
+    const token = crypto
       .createHash('sha256')
       .update(rawRefreshToken)
       .digest('hex');
+    const locator = await tx.refreshToken.findUnique({
+      where: { token },
+      select: { id: true, sessionId: true },
+    });
+    if (!locator) return null;
 
-    const refreshToken = await this.prisma.refreshToken.findUnique({
-      where: { token: tokenHash },
+    const sessionId = locator.sessionId ?? locator.id;
+    // Rotation and logout serialize on the same family even when they present
+    // different rows. A hash collision can only add contention: reads and
+    // writes below still use the exact session ID. Re-read at READ COMMITTED
+    // after locking; the locator's immutable identity is not revocation state.
+    await tx.$queryRaw`
+      SELECT 1 FROM pg_advisory_xact_lock(hashtextextended(${`meperpos:auth:refresh:${sessionId}`}, 0))
+    `;
+    const row = await tx.refreshToken.findUnique({
+      where: { id: locator.id },
       include: { user: true },
     });
-
-    if (!refreshToken) {
-      throw new UnauthorizedException('Invalid refresh token');
-    }
-
-    if (refreshToken.revokedAt) {
-      // Concurrent-tab reuse grace (design D3.2): tabs sharing a session may
-      // present a token another tab's rotation just revoked. While a NEWER
-      // active row for the same user was created within the grace window,
-      // rotate from that row instead of killing the tab with 401. Beyond the
-      // window this is a genuine reuse signal.
-      //
-      // SEC-005: the grace applies ONLY to revocations caused by rotation.
-      // A token revoked by logout or by a global revocation is an explicit
-      // session end: replaying it must never mint a new session, even while
-      // another active row of the same user is still fresh.
-      if (refreshToken.revocationCause !== 'rotated') {
-        throw new UnauthorizedException('Refresh token revoked');
-      }
-
-      const replacement = await this.prisma.refreshToken.findFirst({
-        where: {
-          userId: refreshToken.userId,
-          revokedAt: null,
-          expiresAt: { gt: new Date() },
-          createdAt: { gte: new Date(Date.now() - REFRESH_REUSE_GRACE_MS) },
-        },
-        include: { user: true },
-        orderBy: { createdAt: 'desc' },
-      });
-
-      if (!replacement) {
-        throw new UnauthorizedException('Refresh token revoked');
-      }
-
-      return this.rotateActiveRow(replacement);
-    }
-
-    if (refreshToken.expiresAt < new Date()) {
-      throw new UnauthorizedException('Refresh token expired');
-    }
-
-    if (!refreshToken.user.active) {
-      throw new UnauthorizedException('User inactive');
-    }
-
-    return this.rotateActiveRow(refreshToken);
+    return row ? { row, sessionId } : null;
   }
 
-  /**
-   * Revokes the given (active) refresh-token row and issues a fresh pair from
-   * it — the shared rotation path for both a normally presented token and a
-   * grace-window replacement row.
-   */
+  async refresh(rawRefreshToken: string) {
+    return this.prisma.$transaction(
+      async (tx) => {
+        const session = await this.lockRefreshSession(tx, rawRefreshToken);
+        if (!session) {
+          throw new UnauthorizedException('Invalid refresh token');
+        }
+
+        const { row, sessionId } = session;
+        const now = new Date();
+        if (!row.revokedAt) {
+          if (row.expiresAt <= now) {
+            throw new UnauthorizedException('Refresh token expired');
+          }
+          return this.rotateActiveRow(tx, row, sessionId);
+        }
+
+        // Only recent rotations may refill, and only within their own family.
+        // Legacy predecessors without a known successor never borrow a session.
+        const graceStart = new Date(now.getTime() - REFRESH_REUSE_GRACE_MS);
+        if (
+          row.revocationCause !== 'rotated' ||
+          row.revokedAt < graceStart ||
+          row.expiresAt <= now
+        ) {
+          throw new UnauthorizedException('Refresh token revoked');
+        }
+
+        const replacement = await tx.refreshToken.findFirst({
+          where: {
+            userId: row.userId,
+            sessionId,
+            revokedAt: null,
+            expiresAt: { gt: now },
+            createdAt: { gte: graceStart },
+          },
+          include: { user: true },
+        });
+        if (!replacement) {
+          throw new UnauthorizedException('Refresh token revoked');
+        }
+        return this.rotateActiveRow(tx, replacement, sessionId);
+      },
+      { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted },
+    );
+  }
+
   private async rotateActiveRow(
-    refreshToken: Prisma.RefreshTokenGetPayload<{ include: { user: true } }>,
+    tx: Prisma.TransactionClient,
+    row: Prisma.RefreshTokenGetPayload<{ include: { user: true } }>,
+    sessionId: string,
   ) {
-    if (!refreshToken.user.active) {
+    if (!row.user.active) {
       throw new UnauthorizedException('User inactive');
     }
 
-    // SuperAdmin bypass
-    if (refreshToken.user.isSuperAdmin) {
-      // Revocar token anterior
-      await this.prisma.refreshToken.update({
-        where: { id: refreshToken.id },
-        data: { revokedAt: new Date(), revocationCause: 'rotated' },
-      });
+    const context = row.user.isSuperAdmin
+      ? { organizationId: null, role: 'SUPER_ADMIN' as const }
+      : await this.resolveRefreshOrganization(tx, row);
 
-      return this.generateTokenPair(refreshToken.user, {
-        organizationId: null,
-        role: 'SUPER_ADMIN' as const,
-      });
+    const claimed = await tx.refreshToken.updateMany({
+      where: { id: row.id, revokedAt: null },
+      data: { revokedAt: new Date(), revocationCause: 'rotated' },
+    });
+    if (claimed.count !== 1) {
+      throw new UnauthorizedException('Refresh token revoked');
     }
 
-    // Resolve the org context from the token row (design D3.1): rows issued
-    // after the org-binding migration carry the session's selected org, so a
-    // refresh cannot silently flip a multi-org user back to their first-joined
-    // organization. Legacy/null rows fall back to first-joined membership.
-    const orgUser =
-      refreshToken.organizationId !== null
-        ? await this.prisma.organizationUser.findFirst({
-            where: {
-              userId: refreshToken.user.id,
-              organizationId: refreshToken.organizationId,
-            },
-          })
-        : await this.prisma.organizationUser.findFirst({
-            where: { userId: refreshToken.user.id },
-            orderBy: { joinedAt: 'asc' },
-          });
+    return this.generateTokenPair(row.user, context, undefined, undefined, {
+      tx,
+      sessionId,
+    });
+  }
 
+  private async resolveRefreshOrganization(
+    tx: Prisma.TransactionClient,
+    row: { userId: string; organizationId: string | null },
+  ) {
+    // Legacy/null rows still use the first membership; their successor carries
+    // the resolved organization but stays in the same refresh-token family.
+    const orgUser = await tx.organizationUser.findFirst({
+      where: {
+        userId: row.userId,
+        organizationId: row.organizationId ?? undefined,
+      },
+      ...(row.organizationId === null && { orderBy: { joinedAt: 'asc' } }),
+    });
     if (!orgUser) {
       throw new UnauthorizedException(
-        refreshToken.organizationId !== null
+        row.organizationId !== null
           ? 'Organization membership not found'
           : 'User has no organizations',
       );
     }
 
-    // Revalidate organization status for the resolved org
-    const org = await this.prisma.organization.findUnique({
+    const org = await tx.organization.findUnique({
       where: { id: orgUser.organizationId },
       select: { status: true },
     });
-
     if (org?.status === OrgStatus.SUSPENDED) {
       throw new UnauthorizedException('Organization is suspended');
     }
-
-    // Revocar token anterior
-    await this.prisma.refreshToken.update({
-      where: { id: refreshToken.id },
-      data: { revokedAt: new Date(), revocationCause: 'rotated' },
-    });
-
-    return this.generateTokenPair(refreshToken.user, orgUser);
+    return orgUser;
   }
 
-  /**
-   * Revokes a single refresh token by its raw value (used by POST /auth/logout).
-   * Idempotent: unknown or already-revoked tokens resolve without error so
-   * logout never fails for the client.
-   */
+  /** Closes only the presented refresh session. Unknown tokens are a no-op. */
   async logout(rawRefreshToken?: string | null): Promise<void> {
-    if (!rawRefreshToken) {
-      return;
-    }
+    if (!rawRefreshToken) return;
 
-    const tokenHash = crypto
-      .createHash('sha256')
-      .update(rawRefreshToken)
-      .digest('hex');
+    await this.prisma.$transaction(
+      async (tx) => {
+        const session = await this.lockRefreshSession(tx, rawRefreshToken);
+        if (!session) return;
+        const { row, sessionId } = session;
+        const now = new Date();
+        // A stale tab may still hold a rotated predecessor after the refresh
+        // grace closes. It can sign out its family until that token expires.
+        if (
+          row.revokedAt &&
+          (row.revocationCause !== 'rotated' || row.expiresAt <= now)
+        )
+          return;
 
-    await this.prisma.refreshToken.updateMany({
-      where: { token: tokenHash, revokedAt: null },
-      data: { revokedAt: new Date(), revocationCause: 'logout' },
-    });
+        await tx.refreshToken.updateMany({
+          where: {
+            userId: row.userId,
+            OR: [{ id: sessionId }, { sessionId }],
+            revokedAt: null,
+          },
+          data: { revokedAt: now, revocationCause: 'logout' },
+        });
+      },
+      { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted },
+    );
   }
 
   async revokeUserTokens(userId: string) {

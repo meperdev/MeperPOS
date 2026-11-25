@@ -127,6 +127,18 @@ describe('AuthService.refresh — 60s concurrent-tab reuse grace (spec 3.R1, ame
 
   const password = 'Refresh-Grace-Pass-123!';
 
+  async function loginToOrg(organizationId: string) {
+    const result = await service.login({
+      email: multiOrgEmail,
+      password,
+      organizationId,
+    });
+    if (!('refreshToken' in result)) {
+      throw new Error('Expected a session for the selected organization');
+    }
+    return result;
+  }
+
   function sha256(raw: string): string {
     return crypto.createHash('sha256').update(raw).digest('hex');
   }
@@ -192,14 +204,64 @@ describe('AuthService.refresh — 60s concurrent-tab reuse grace (spec 3.R1, ame
       organizationId: orgBId,
     });
 
-    // Tab A wins the rotation: the shared row is revoked and replaced by a
-    // newer active row for the same user (created seconds ago).
+    // Tab A wins the rotation: a newer row in their shared session replaces it.
     await service.refresh(shared.refreshToken);
 
     // Tab B presents the same (now revoked) raw token moments later.
     const tabB = await service.refresh(shared.refreshToken);
 
     expect(decodeOrg(tabB.accessToken)).toBe(orgBId);
+  });
+
+  it.each(['same', 'different'] as const)(
+    'does not borrow an independent session in the %s organization during grace',
+    async (scope) => {
+      await revokeAllActiveRows();
+      const first = await loginToOrg(orgAId);
+      const successor = await service.refresh(first.refreshToken);
+      await service.logout(successor.refreshToken);
+
+      const otherOrgId = scope === 'same' ? orgAId : orgBId;
+      const independent = await loginToOrg(otherOrgId);
+
+      await expect(service.refresh(first.refreshToken)).rejects.toMatchObject({
+        status: 401,
+        message: 'Refresh token revoked',
+      });
+      const stillActive = await service.refresh(independent.refreshToken);
+      expect(decodeOrg(stillActive.accessToken)).toBe(otherOrgId);
+    },
+  );
+
+  it('leaves no renewable token when a stale-tab logout overlaps rotation', async () => {
+    await revokeAllActiveRows();
+    const session = await loginToOrg(orgBId);
+    const current = await service.refresh(session.refreshToken);
+
+    const [rotation, logout] = await Promise.allSettled([
+      service.refresh(current.refreshToken),
+      service.logout(session.refreshToken),
+    ] as const);
+
+    expect(logout).toEqual({ status: 'fulfilled', value: undefined });
+    if (rotation.status === 'fulfilled') {
+      await expect(
+        service.refresh(rotation.value.refreshToken),
+      ).rejects.toMatchObject({
+        status: 401,
+        message: 'Refresh token revoked',
+      });
+    } else {
+      expect(rotation.reason).toMatchObject({ status: 401 });
+    }
+    await expect(service.refresh(current.refreshToken)).rejects.toMatchObject({
+      status: 401,
+      message: 'Refresh token revoked',
+    });
+    await expect(service.refresh(session.refreshToken)).rejects.toMatchObject({
+      status: 401,
+      message: 'Refresh token revoked',
+    });
   });
 
   it('rejects with 401 a token revoked by logout even when a newer active row exists (SEC-005: logout beats grace)', async () => {
@@ -242,16 +304,15 @@ describe('AuthService.refresh — 60s concurrent-tab reuse grace (spec 3.R1, ame
     expiresAt.setDate(expiresAt.getDate() + 7);
     const sixtyOneSecondsAgo = new Date(Date.now() - 61_000);
 
-    // The replacement row exists and is active, but was created 61s ago —
-    // outside the grace window. Presenting the revoked token is a genuine
-    // reuse signal and must stay a 401.
-    await prisma.refreshToken.create({
+    // A real successor is active but outside the grace window.
+    const root = await prisma.refreshToken.create({
       data: {
         userId: multiOrgUserId,
         token: sha256(rawRevoked),
         organizationId: orgBId,
         expiresAt,
         revokedAt: sixtyOneSecondsAgo,
+        revocationCause: 'rotated',
       },
     });
     await prisma.refreshToken.create({
@@ -259,6 +320,7 @@ describe('AuthService.refresh — 60s concurrent-tab reuse grace (spec 3.R1, ame
         userId: multiOrgUserId,
         token: sha256(rawNewer),
         organizationId: orgBId,
+        sessionId: root.id,
         expiresAt,
         createdAt: sixtyOneSecondsAgo,
       },
@@ -267,6 +329,12 @@ describe('AuthService.refresh — 60s concurrent-tab reuse grace (spec 3.R1, ame
     await expect(service.refresh(rawRevoked)).rejects.toThrow(
       'Refresh token revoked',
     );
+    // The same unexpired predecessor can still sign out, not renew, the family.
+    await service.logout(rawRevoked);
+    await expect(service.refresh(rawNewer)).rejects.toMatchObject({
+      status: 401,
+      message: 'Refresh token revoked',
+    });
   });
 });
 

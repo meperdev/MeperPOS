@@ -20,6 +20,8 @@ describe('AuthService', () => {
   let jwtService: JwtService;
 
   const mockPrisma = {
+    $transaction: jest.fn(),
+    $queryRaw: jest.fn(),
     user: {
       findUnique: jest.fn(),
       update: jest.fn(),
@@ -34,6 +36,7 @@ describe('AuthService', () => {
     },
     refreshToken: {
       create: jest.fn(),
+      findUnique: jest.fn(),
       updateMany: jest.fn(),
     },
   };
@@ -631,17 +634,33 @@ describe('AuthService', () => {
   });
 
   describe('logout (issue #48 slice C1)', () => {
-    it('revokes the refresh token matching the sha256 of the raw value', async () => {
+    beforeEach(() => {
+      mockPrisma.$transaction.mockImplementation(
+        (run: (tx: typeof mockPrisma) => Promise<void>) => run(mockPrisma),
+      );
+    });
+
+    it('uses the hash of the presented token to revoke only its refresh family', async () => {
+      mockPrisma.refreshToken.findUnique
+        .mockResolvedValueOnce({ id: 'presented-row', sessionId: 'root-row' })
+        .mockResolvedValueOnce({ userId: 'user-1', revokedAt: null });
       mockPrisma.refreshToken.updateMany.mockResolvedValue({ count: 1 });
 
-      await service.logout('raw-logout-token');
+      await expect(service.logout('raw-logout-token')).resolves.toBeUndefined();
 
       const expectedHash = createHash('sha256')
         .update('raw-logout-token')
         .digest('hex');
-
+      expect(mockPrisma.refreshToken.findUnique).toHaveBeenNthCalledWith(
+        1,
+        expect.objectContaining({ where: { token: expectedHash } }),
+      );
       expect(mockPrisma.refreshToken.updateMany).toHaveBeenCalledWith({
-        where: { token: expectedHash, revokedAt: null },
+        where: {
+          userId: 'user-1',
+          OR: [{ id: 'root-row' }, { sessionId: 'root-row' }],
+          revokedAt: null,
+        },
         data: {
           revokedAt: expect.any(Date),
           revocationCause: 'logout',
@@ -653,13 +672,14 @@ describe('AuthService', () => {
       await service.logout(undefined);
       await service.logout(null);
 
-      expect(mockPrisma.refreshToken.updateMany).not.toHaveBeenCalled();
+      expect(mockPrisma.$transaction).not.toHaveBeenCalled();
     });
 
-    it('does not throw when the token is unknown or already revoked', async () => {
-      mockPrisma.refreshToken.updateMany.mockResolvedValue({ count: 0 });
+    it('does not throw or write when the token is unknown', async () => {
+      mockPrisma.refreshToken.findUnique.mockResolvedValueOnce(null);
 
       await expect(service.logout('unknown-token')).resolves.toBeUndefined();
+      expect(mockPrisma.refreshToken.updateMany).not.toHaveBeenCalled();
     });
   });
 
