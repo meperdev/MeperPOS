@@ -260,39 +260,36 @@ describe('AuthService.refresh — atomic rotation (S2)', () => {
     expect(db.isolation).toBe(Prisma.TransactionIsolationLevel.ReadCommitted);
   });
 
-  it('keeps the sequential tab hand-off: a row already rotated before the request rotates its successor', async () => {
+  it('repeats the stored live successor on grace without rotating it again', async () => {
     const raw = 'rotated-entry-token';
-    const revokedAt = new Date(Date.now() - 1_000);
     const db = new SessionStore().seed(
-      {
-        ...row({ id: 'rt-1', token: sha256(raw), familyId: 'family-1' }),
-        revokedAt,
-        revocationCause: 'rotated',
-      },
-      row({ id: 'rt-2', token: sha256('live'), familyId: 'family-1' }),
+      row({ id: 'rt-1', token: sha256(raw), familyId: 'family-1' }),
     );
     const service = new AuthService(db.root() as never, jwtService());
 
-    const refreshed = await service.refresh(raw);
+    const first = await service.refresh(raw);
+    const afterRotation = db.rows.map((candidate) => ({ ...candidate }));
 
-    expect(refreshed.refreshToken).toEqual(expect.any(String));
-    // The grace replacement is chosen under the lock and becomes the claim.
-    expect(db.row('rt-1')).toMatchObject({
-      revocationCause: 'rotated',
-      revokedAt,
-    });
-    expect(db.row('rt-2')).toMatchObject({
-      familyId: 'family-1',
-      revocationCause: 'rotated',
-    });
-    expect(db.active()).toHaveLength(1);
+    // The losing tab presents the same predecessor: same value, no writes.
+    const again = await service.refresh(raw);
+
+    expect(again.refreshToken).toBe(first.refreshToken);
+    expect(db.creates).toBe(1);
+    expect(db.rows).toEqual(afterRotation);
   });
 
-  it('serializes simultaneous tab refreshes without leaving two active replacements', async () => {
+  it('hands simultaneous tab refreshes the same live successor, never a newer session', async () => {
     const raw = 'contended-refresh-token';
     const db = new SessionStore().seed(
       row({ id: 'rt-1', token: sha256(raw), familyId: 'family-1' }),
     );
+    // A newer session of another organization appears between the requests.
+    const newer = row({ id: 'rt-other', organizationId: 'org-2' });
+    newer.createdAt = new Date(Date.now() + 1_000);
+    db.onTransactionStart = () => {
+      db.seed(newer);
+      db.onTransactionStart = undefined;
+    };
     const service = new AuthService(db.root() as never, jwtService());
 
     const pairs = await Promise.all([
@@ -300,11 +297,12 @@ describe('AuthService.refresh — atomic rotation (S2)', () => {
       service.refresh(raw),
     ]);
 
-    expect(db.active()).toHaveLength(1);
-    const returnedHashes = pairs.map((pair) => sha256(pair.refreshToken));
-    expect(returnedHashes).toContain(db.active()[0].token);
-    expect(db.active()[0].familyId).toBe('family-1');
-    expect(db.row('rt-1')).toMatchObject({ revocationCause: 'rotated' });
+    const live = db.active().filter((entry) => entry.familyId === 'family-1');
+    expect(live[0].token).toBe(sha256(pairs[0].refreshToken));
+    expect(pairs[1].refreshToken).toBe(pairs[0].refreshToken);
+    expect(db.creates).toBe(1);
+    // The newer session was neither rotated nor handed off across sessions.
+    expect(db.row('rt-other').revocationCause).toBeNull();
   });
 
   it('rejects without a successor when the conditional claim matches no row', async () => {

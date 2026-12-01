@@ -1,10 +1,12 @@
 import {
   Injectable,
+  Optional,
   UnauthorizedException,
   ConflictException,
   BadRequestException,
   ForbiddenException,
 } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import { JwtService } from '@nestjs/jwt';
 import * as bcrypt from 'bcryptjs';
 import * as crypto from 'crypto';
@@ -31,13 +33,17 @@ type AuthTransactionClient = Pick<
 /** One refresh-token row and the user facts rotation revalidates under lock. */
 type RotationRow = Prisma.RefreshTokenGetPayload<{ include: { user: true } }>;
 
+/** Domain-separated HMAC context for the rotation hand-off derivation. */
+const HANDOFF = 'meperpos:auth:refresh-handoff:1:';
+
 /**
  * The narrow observation of the presented token made before the lock: enough
- * to name the row and its owner, never enough to decide with.
+ * to name the row, its owner and raw, never enough to decide with.
  */
 type PresentedToken = {
   id: string;
   userId: string;
+  raw: string;
 };
 
 @Injectable()
@@ -45,6 +51,7 @@ export class AuthService {
   constructor(
     private prisma: PrismaService,
     private jwtService: JwtService,
+    @Optional() private readonly configService?: ConfigService,
   ) {}
 
   async register(registerDto: RegisterDto) {
@@ -251,8 +258,14 @@ export class AuthService {
      * delegates, so claiming the predecessor and creating the successor either
      * both commit or neither does. Anything else (login, organization switch,
      * password change) creates its rows directly and starts a NEW family.
+     * `rotateFrom` derives the successor bearer; `reissue` replays one.
      */
-    session: { client?: AuthTransactionClient; familyId?: string } = {},
+    session: {
+      client?: AuthTransactionClient;
+      familyId?: string;
+      rotateFrom?: string;
+      reissue?: boolean;
+    } = {},
   ) {
     const client = session.client ?? this.prisma;
 
@@ -268,7 +281,9 @@ export class AuthService {
       expiresIn: ACCESS_TOKEN_TTL_SECONDS,
     });
 
-    const rawRefreshToken = crypto.randomBytes(40).toString('hex');
+    const rawRefreshToken = session.rotateFrom
+      ? this.deriveSuccessorRefreshToken(session.rotateFrom)
+      : crypto.randomBytes(40).toString('hex');
     const refreshTokenHash = crypto
       .createHash('sha256')
       .update(rawRefreshToken)
@@ -277,19 +292,21 @@ export class AuthService {
     const expiresAt = new Date();
     expiresAt.setDate(expiresAt.getDate() + 7);
 
-    await client.refreshToken.create({
-      data: {
-        userId: user.id,
-        token: refreshTokenHash,
-        organizationId: orgUser.organizationId,
-        // AUDIT-FINDING-001: one id per issuance chain. A rotation passes its
-        // predecessor's family and every new session gets a fresh one.
-        familyId: session.familyId ?? crypto.randomUUID(),
-        expiresAt,
-        ipAddress: ipAddress ?? null,
-        userAgent: userAgent ?? null,
-      },
-    });
+    const successorRow = {
+      userId: user.id,
+      token: refreshTokenHash,
+      organizationId: orgUser.organizationId,
+      // AUDIT-FINDING-001: one id per issuance chain. A rotation passes its
+      // predecessor's family and every new session gets a fresh one.
+      familyId: session.familyId ?? crypto.randomUUID(),
+      expiresAt,
+      ipAddress: ipAddress ?? null,
+      userAgent: userAgent ?? null,
+    };
+
+    if (!session.reissue) {
+      await client.refreshToken.create({ data: successorRow });
+    }
 
     // The browser needs the organization facts the bell, the billing banner and
     // the status interceptor read. Only `/auth/profile` used to return them, so a
@@ -339,7 +356,18 @@ export class AuthService {
       throw new UnauthorizedException('Invalid refresh token');
     }
 
-    return this.rotateRefreshSession(presented);
+    return this.rotateRefreshSession({ ...presented, raw: rawRefreshToken });
+  }
+
+  /** Successor bearer of a presented token; a missing key fails closed. */
+  private deriveSuccessorRefreshToken(presentedRaw: string): string {
+    const secret =
+      this.configService?.get<string>('JWT_SECRET') ?? process.env.JWT_SECRET;
+    if (!secret) {
+      throw new Error('JWT_SECRET is required to rotate');
+    }
+    const mac = crypto.createHmac('sha512', secret);
+    return mac.update(`${HANDOFF}${presentedRaw}`).digest('hex').slice(0, 80);
   }
 
   /**
@@ -347,10 +375,11 @@ export class AuthService {
    * one `ReadCommitted` transaction holding the user's session lock.
    *
    * Re-read the presented row before deciding grace, so a committed logout
-   * wins. Concurrent tabs can still use rotation grace: their claims run in
-   * sequence, and each commits the claim and successor together.
+   * wins. Concurrent tabs serialize on this lock: grace re-signs the exact
+   * successor of the presented row instead of claiming a rival.
    */
   private async rotateRefreshSession(presented: PresentedToken) {
+    const now = new Date();
     return this.prisma.$transaction(
       async (tx) => {
         await this.lockSessionWriter(tx, presented.userId);
@@ -371,27 +400,43 @@ export class AuthService {
             throw new UnauthorizedException('Refresh token revoked');
           }
 
-          const replacement = await tx.refreshToken.findFirst({
-            where: {
-              userId: current.userId,
-              revokedAt: null,
-              expiresAt: { gt: new Date() },
-              createdAt: {
-                gte: new Date(Date.now() - REFRESH_REUSE_GRACE_MS),
-              },
-            },
-            include: { user: true },
-            orderBy: { createdAt: 'desc' },
-          });
-
-          if (!replacement) {
+          if (
+            current.expiresAt <= now ||
+            now.getTime() - current.revokedAt.getTime() > REFRESH_REUSE_GRACE_MS
+          ) {
             throw new UnauthorizedException('Refresh token revoked');
           }
 
-          return this.claimAndIssue(tx, replacement);
+          // Re-sign the EXACT successor of this raw; nothing is written.
+          const successor = await tx.refreshToken.findUnique({
+            where: {
+              token: crypto
+                .createHash('sha256')
+                .update(this.deriveSuccessorRefreshToken(presented.raw))
+                .digest('hex'),
+              userId: current.userId,
+              familyId: current.familyId,
+              organizationId: current.organizationId,
+              revokedAt: null,
+              expiresAt: { gt: now },
+            },
+            include: { user: true },
+          });
+
+          if (!successor || !successor.user.active) {
+            throw new UnauthorizedException('Refresh token revoked');
+          }
+
+          return this.generateTokenPair(
+            successor.user,
+            await this.resolveRotationOrganization(tx, successor),
+            undefined,
+            undefined,
+            { client: tx, rotateFrom: presented.raw, reissue: true },
+          );
         }
 
-        return this.claimAndIssue(tx, current);
+        return this.claimAndIssue(tx, current, presented.raw);
       },
       { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted },
     );
@@ -406,6 +451,7 @@ export class AuthService {
   private async claimAndIssue(
     tx: AuthTransactionClient,
     refreshToken: RotationRow,
+    presentedRaw: string,
   ) {
     if (refreshToken.expiresAt < new Date()) {
       throw new UnauthorizedException('Refresh token expired');
@@ -420,7 +466,14 @@ export class AuthService {
     const familyId = refreshToken.familyId ?? refreshToken.id;
     const claimed = await tx.refreshToken.updateMany({
       where: { id: refreshToken.id, revokedAt: null },
-      data: { revokedAt: new Date(), revocationCause: 'rotated', familyId },
+      // Bind the resolved org to the predecessor so a legacy/null row and the
+      // successor it just produced agree on one exact session context.
+      data: {
+        revokedAt: new Date(),
+        revocationCause: 'rotated',
+        familyId,
+        organizationId: orgUser.organizationId,
+      },
     });
 
     if (claimed.count === 0) {
@@ -432,7 +485,7 @@ export class AuthService {
       orgUser,
       undefined,
       undefined,
-      { client: tx, familyId },
+      { client: tx, familyId, rotateFrom: presentedRaw },
     );
   }
 

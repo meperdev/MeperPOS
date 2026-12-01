@@ -43,9 +43,15 @@ the user row would invert that order and deadlock against a revocation.
 Under that lock `refresh()` re-reads the **presented** row — never a row a grace
 lookup picked outside the transaction, which is why a family revocation that
 committed in between is now observed — and re-checks its cause. Logout and
-revoke-all remain final. Concurrent tabs can still use the existing rotation
-grace: the locked transaction selects and claims a live row before issuing its
-successor, leaving at most one active replacement. The claim is a conditional
+revoke-all remain final. Concurrent tabs still get rotation grace, but only for
+the exact successor of the presented row: its bearer is derived as HMAC-SHA512
+of `JWT_SECRET`, a domain-separated prefix and the presented raw (80 hex), only
+its sha256 is stored, and the grace path re-derives it under the lock, matches
+that hash with the same user, family and organization, and re-signs the pair
+with no claim and no create. Both tabs get the same value, no other session is
+inherited, anything unprovable (a pre-change rotated token included) fails
+closed, and the claim also binds the resolved organization to the predecessor.
+The claim is a conditional
 `updateMany({ where: { id, revokedAt: null } })` and the successor is created
 with the same delegates: zero matches means no credentials, and a failed create
 rolls the claim back.
@@ -61,7 +67,8 @@ closed, with a conditional update that keeps any committed explicit revocation.
 `backend/src/auth/auth.refresh-rotation.spec.ts` pins the protocol with one
 in-memory stand-in whose `$transaction` serializes callbacks over a draft that
 commits only on success: a presented family revoked after the outside lookup
-(the regression), the sequential grace hand-off, two simultaneous refreshes
-leaving one active replacement, a claim that matches nothing, rollback on a failed
-create, and logout after a committed rotation. `auth.refresh.int.spec.ts` keeps
-the real-database grace and organization-preservation coverage.
+(the regression), grace repeating the stored successor without mutation, two
+simultaneous refreshes receiving that same successor while a newer unrelated
+session is ignored, a claim that matches nothing, rollback on a failed create,
+and logout after a committed rotation. `auth.refresh.int.spec.ts` keeps the
+real-database grace and organization-preservation coverage.
