@@ -21,6 +21,7 @@ import {
 import { useRouter } from "next/navigation";
 import { OrganizationSelectModal } from "@/components/auth/OrganizationSelectModal";
 import { useToast } from "@/contexts/ToastContext";
+import { clearPausedSalesForUser } from "@/hooks/usePausedSales";
 import { useQueryClient } from "@tanstack/react-query";
 import type { AppRole } from "@/lib/auth";
 
@@ -286,22 +287,44 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   );
 
   const logout = useCallback(() => {
-    // Best-effort server logout: revokes the refresh token and clears the
-    // httpOnly cookies. Errors are ignored — local cleanup happens anyway.
-    void api.post("/auth/logout").catch(() => undefined);
-    // One owner for the session residue, shared with the request layer's
-    // dead-session branch so neither path can forget a piece of it.
-    clearSessionState();
-    // Every cached query belongs to the identity that fetched it, and no query
-    // key is identity-scoped, so the whole cache dies with the session. Without
-    // this the next account is served the previous one's rows until a reload.
-    // Cleared here rather than inside clearSessionState because that module must
-    // not depend on React Query.
-    queryClient.clear();
-    setUser(null);
-    setPendingSelection(null);
-    router.push("/login");
-  }, [queryClient, router]);
+    const signingOutUserId = user?.id ?? null;
+
+    // Signing out is a transaction in two steps: the server must end the
+    // refresh family first, and only then may the client drop the residue.
+    // Tearing down before the answer (or despite an error) left the operator
+    // on /login while the session behind the httpOnly cookie was still live.
+    const endSession = async () => {
+      try {
+        await api.post("/auth/logout");
+      } catch (error) {
+        showError(
+          getApiErrorMessage(
+            error,
+            "No se pudo cerrar la sesión. Intenta de nuevo."
+          )
+        );
+        return;
+      }
+
+      // One owner for the session residue, shared with the request layer's
+      // dead-session branch so neither path can forget a piece of it.
+      clearSessionState();
+      // POS drafts are scoped by user, organization and site, so ending the
+      // session drops the ones this user paused anywhere, and nothing else.
+      if (signingOutUserId) clearPausedSalesForUser(signingOutUserId);
+      // Every cached query belongs to the identity that fetched it, and no
+      // query key is identity-scoped, so the whole cache dies with the
+      // session. Without this the next account is served the previous one's
+      // rows until a reload. Cleared here rather than inside
+      // clearSessionState because that module must not depend on React Query.
+      queryClient.clear();
+      setUser(null);
+      setPendingSelection(null);
+      router.push("/login");
+    };
+
+    void endSession();
+  }, [queryClient, router, showError, user?.id]);
 
   const value = useMemo(
     () => ({

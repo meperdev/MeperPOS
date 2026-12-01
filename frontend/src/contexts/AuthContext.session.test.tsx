@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { AxiosHeaders } from "axios";
@@ -36,6 +36,17 @@ const testUser = {
   active: true,
   organizationId: "org-b",
 };
+
+/** The exact key usePausedSales writes, spelled the way PosSiteGate builds it. */
+function draftKey(scope: string[]) {
+  return `pos_paused_sales:${JSON.stringify(scope)}`;
+}
+
+// The exact key the inventory page uses (useProducts -> ["products", rest]).
+const inventoryKey = [
+  "products",
+  { page: 1, limit: 10, status: "active", orderBy: "name" },
+];
 
 function TestHarness() {
   const { user, loading, login, logout, switchOrganization, isAuthenticated } =
@@ -223,13 +234,189 @@ describe("AuthContext - in-memory session migration (issue #48 slice C2)", () =>
 
       await userEvent.click(await screen.findByRole("button", { name: /Cerrar Sesion/i }));
 
+      // The server call is the transaction's first step, so the teardown is
+      // observable only after it settles: navigation to /login is the
+      // completion signal, not the click itself.
       expect(api.post).toHaveBeenCalledWith("/auth/logout");
+      await waitFor(() => {
+        expect(pushMock).toHaveBeenCalledWith("/login");
+      });
       expect(getAccessToken()).toBeNull();
       expect(localStorage.getItem("user")).toBeNull();
       await waitFor(() => {
         expect(screen.getByTestId("authenticated")).toHaveTextContent("false");
       });
-      expect(pushMock).toHaveBeenCalledWith("/login");
+    });
+
+    it("keeps the session and its residue when the server logout fails, and reports it", async () => {
+      routePostBy(async (url) => {
+        if (url === "/auth/refresh") {
+          return Promise.resolve({ data: { accessToken: "restore-token" } });
+        }
+        if (url === "/auth/logout") {
+          // A transport failure, not an Error with a server message: the
+          // operator sees the client's own sentence-case Spanish copy.
+          return Promise.reject({ response: { status: 503 } });
+        }
+        throw new Error(`Unexpected POST ${url}`);
+      });
+      (api.get as ReturnType<typeof vi.fn>).mockResolvedValue({
+        data: testUser,
+      });
+
+      // A SuperAdmin selection and a POS draft are identity-scoped residue that
+      // would be lost with the session, so a failed logout must not drop them.
+      localStorage.setItem("selectedOrganizationId", "org-a");
+      const draft = draftKey(["user-1", "org-b", "site-a"]);
+      const draftValue = JSON.stringify([{ id: "draft-1" }]);
+      localStorage.setItem(draft, draftValue);
+
+      const { queryClient } = renderHarness();
+
+      await waitFor(() => {
+        expect(getAccessToken()).toBe("restore-token");
+      });
+      queryClient.setQueryData(inventoryKey, {
+        data: [{ id: "product-from-account-a" }],
+      });
+
+      await userEvent.click(
+        await screen.findByRole("button", { name: /Cerrar Sesion/i })
+      );
+
+      // The failure reaches the operator through the repo's existing
+      // error-toast path, in sentence-case Spanish.
+      expect(
+        await screen.findByText(/No se pudo cerrar la sesión\. Intenta de nuevo\./i)
+      ).toBeInTheDocument();
+      expect(api.post).toHaveBeenCalledWith("/auth/logout");
+
+      // Nothing local was torn down: the server still answers for this session.
+      expect(getAccessToken()).toBe("restore-token");
+      expect(screen.getByTestId("authenticated")).toHaveTextContent("true");
+      expect(screen.getByTestId("user")).toHaveTextContent("ana@example.com");
+      expect(JSON.parse(localStorage.getItem("user") ?? "null")).toMatchObject({
+        id: "user-1",
+      });
+      expect(localStorage.getItem("selectedOrganizationId")).toBe("org-a");
+      expect(queryClient.getQueryData(inventoryKey)).toBeDefined();
+      expect(localStorage.getItem(draft)).toBe(draftValue);
+      expect(pushMock).not.toHaveBeenCalledWith("/login");
+    });
+
+    it("does not tear the session down while the server logout is still in flight", async () => {
+      let finishLogout: (() => void) | undefined;
+      routePostBy((url) => {
+        if (url === "/auth/refresh") {
+          return Promise.resolve({ data: { accessToken: "restore-token" } });
+        }
+        if (url === "/auth/logout") {
+          return new Promise<{ data: unknown }>((resolve) => {
+            finishLogout = () => resolve({ data: {} });
+          });
+        }
+        return Promise.reject(new Error(`Unexpected POST ${url}`));
+      });
+      (api.get as ReturnType<typeof vi.fn>).mockResolvedValue({
+        data: testUser,
+      });
+
+      const draft = draftKey(["user-1", "org-b", "site-a"]);
+      localStorage.setItem(draft, JSON.stringify([{ id: "draft-1" }]));
+
+      const { queryClient } = renderHarness();
+
+      await waitFor(() => {
+        expect(getAccessToken()).toBe("restore-token");
+      });
+      queryClient.setQueryData(inventoryKey, {
+        data: [{ id: "product-from-account-a" }],
+      });
+
+      await userEvent.click(
+        await screen.findByRole("button", { name: /Cerrar Sesion/i })
+      );
+      await waitFor(() => {
+        expect(api.post).toHaveBeenCalledWith("/auth/logout");
+      });
+
+      // The request is unanswered: the client still believes it is signed in.
+      expect(getAccessToken()).toBe("restore-token");
+      expect(screen.getByTestId("authenticated")).toHaveTextContent("true");
+      expect(queryClient.getQueryData(inventoryKey)).toBeDefined();
+      expect(localStorage.getItem(draft)).not.toBeNull();
+      expect(pushMock).not.toHaveBeenCalledWith("/login");
+
+      await act(async () => {
+        finishLogout?.();
+      });
+
+      await waitFor(() => {
+        expect(pushMock).toHaveBeenCalledWith("/login");
+      });
+      expect(getAccessToken()).toBeNull();
+      expect(localStorage.getItem(draft)).toBeNull();
+    });
+
+    it("removes the signing-out user's paused drafts across organizations and sites, keeping everyone else's", async () => {
+      routePostBy(async (url) => {
+        if (url === "/auth/refresh") {
+          return Promise.resolve({ data: { accessToken: "restore-token" } });
+        }
+        if (url === "/auth/logout") {
+          return Promise.resolve({ data: {} });
+        }
+        throw new Error(`Unexpected POST ${url}`);
+      });
+      (api.get as ReturnType<typeof vi.fn>).mockResolvedValue({
+        data: testUser,
+      });
+
+      const userDrafts = [
+        draftKey(["user-1", "org-b", "site-a"]),
+        draftKey(["user-1", "org-a", "site-b"]),
+      ];
+      const foreignDraft = draftKey(["user-2", "org-b", "site-a"]);
+      const malformedDrafts = [
+        "pos_paused_sales:not-json",
+        `pos_paused_sales:${JSON.stringify({ userId: "user-1" })}`,
+        "pos_paused_sales:",
+      ];
+      // Ownerless pre-scope drafts: hidden from every scope and never reassigned.
+      const legacy = JSON.stringify([{ id: "legacy", cart: [] }]);
+
+      for (const key of userDrafts) {
+        localStorage.setItem(key, JSON.stringify([{ id: "mine" }]));
+      }
+      localStorage.setItem(foreignDraft, JSON.stringify([{ id: "theirs" }]));
+      for (const key of malformedDrafts) {
+        localStorage.setItem(key, "keep-me");
+      }
+      localStorage.setItem("paused_sales", legacy);
+
+      renderHarness();
+
+      await waitFor(() => {
+        expect(getAccessToken()).toBe("restore-token");
+      });
+
+      await userEvent.click(
+        await screen.findByRole("button", { name: /Cerrar Sesion/i })
+      );
+      await waitFor(() => {
+        expect(pushMock).toHaveBeenCalledWith("/login");
+      });
+
+      for (const key of userDrafts) {
+        expect(localStorage.getItem(key)).toBeNull();
+      }
+      expect(localStorage.getItem(foreignDraft)).toBe(
+        JSON.stringify([{ id: "theirs" }])
+      );
+      for (const key of malformedDrafts) {
+        expect(localStorage.getItem(key)).toBe("keep-me");
+      }
+      expect(localStorage.getItem("paused_sales")).toBe(legacy);
     });
 
     it("drops the SuperAdmin organization selection so it cannot outlive the session", async () => {
@@ -261,7 +448,9 @@ describe("AuthContext - in-memory session migration (issue #48 slice C2)", () =>
 
       // The selection is identity-scoped client state that lib/api.ts injects as
       // X-Organization-Id, so the next session must not inherit it.
-      expect(localStorage.getItem("selectedOrganizationId")).toBeNull();
+      await waitFor(() => {
+        expect(localStorage.getItem("selectedOrganizationId")).toBeNull();
+      });
     });
   });
 
@@ -438,12 +627,6 @@ describe("AuthContext - in-memory session migration (issue #48 slice C2)", () =>
   });
 
   describe("query cache across the session boundary", () => {
-    // The exact key the inventory page uses (useProducts -> ["products", rest]).
-    const inventoryKey = [
-      "products",
-      { page: 1, limit: 10, status: "active", orderBy: "name" },
-    ];
-
     it("drops every cached query when the user logs out", async () => {
       routePostBy(async (url) => {
         if (url === "/auth/refresh") {
@@ -476,7 +659,9 @@ describe("AuthContext - in-memory session migration (issue #48 slice C2)", () =>
 
       // The cache is identity-scoped data: it must not outlive the session, or
       // the next account reads these rows until a manual page reload.
-      expect(queryClient.getQueryData(inventoryKey)).toBeUndefined();
+      await waitFor(() => {
+        expect(queryClient.getQueryData(inventoryKey)).toBeUndefined();
+      });
     });
 
     it("clears the cache from the logout teardown itself, not only from the identity change", async () => {
@@ -509,7 +694,9 @@ describe("AuthContext - in-memory session migration (issue #48 slice C2)", () =>
         await screen.findByRole("button", { name: /Cerrar Sesion/i })
       );
 
-      expect(queryClient.getQueryData(inventoryKey)).toBeUndefined();
+      await waitFor(() => {
+        expect(queryClient.getQueryData(inventoryKey)).toBeUndefined();
+      });
     });
 
     it("drops the previous account's cache when a different identity takes over", async () => {
