@@ -100,6 +100,13 @@ const MobileCartDrawer = dynamic(loadMobileCartDrawer, {
   loading: () => <DynamicFallback />,
 });
 
+// Resuming a paused draft used to replace the lines of a live cart and delete
+// the draft it came from, so the cashier lost both. The cart they are working on
+// wins: the resume answers with this instead, before any repricing request and
+// again if the cart gained a line while those requests were in flight.
+const RESUME_NEEDS_EMPTY_CART =
+  "Pausa o vacía el carrito actual antes de reanudar una venta";
+
 /**
  * The price the SERVER would charge for this line: the promotion-aware
  * `effectiveSalePrice` when one is active, otherwise the list price. This is
@@ -1172,6 +1179,13 @@ function POSWorkspace({
 
   const handleResumeSale = async (saleId: string) => {
     if (resumingRef.current || cartIsLocked()) return;
+    // The live cart belongs to the cashier: answer before the repricing
+    // requests go out and leave the cart, the draft, the customer and the
+    // sale-wide discount exactly as they are.
+    if (cartRef.current.length > 0) {
+      toast.info(RESUME_NEEDS_EMPTY_CART);
+      return;
+    }
     resumingRef.current = true;
     try {
       const resumedSale = getPausedSale(saleId);
@@ -1197,6 +1211,12 @@ function POSWorkspace({
         }),
       );
       if (!scopeIsCurrent() || cartIsLocked()) return;
+      // A grid tap or scan can fill the live cart while prices and availability
+      // load. Do not apply the draft over that cart or consume it.
+      if (cartRef.current.length > 0) {
+        toast.info(RESUME_NEEDS_EMPTY_CART);
+        return;
+      }
       // A tracked item is capped by THIS site's balance. Unknown availability is
       // never replaced by the aggregate: the resume stops and keeps the draft, so
       // the operator retries instead of charging units another site holds.
@@ -1236,6 +1256,10 @@ function POSWorkspace({
         };
       });
       setCart(repricedCart);
+      // The restored cart is a new sale: what the previous one could still take
+      // back no longer belongs in it. Cleared only now, so a resume that
+      // restores nothing leaves the cashier's own offer untouched.
+      cartUndo.clearUndo();
       setSelectedCustomer(resumedSale.customerId);
       setDiscountAmount(resumedSale.discountAmount);
       setShowPausedSalesModal(false);
