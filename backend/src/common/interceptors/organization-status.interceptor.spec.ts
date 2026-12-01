@@ -10,7 +10,11 @@ import {
 import { APP_INTERCEPTOR } from '@nestjs/core';
 import { Test } from '@nestjs/testing';
 import request from 'supertest';
-import { OrganizationStatusGuard } from '../guards/organization-status.guard';
+import type { App } from 'supertest/types';
+import {
+  AllowWhileOrganizationRestricted,
+  OrganizationStatusGuard,
+} from '../guards/organization-status.guard';
 import { OrganizationStatusInterceptor } from './organization-status.interceptor';
 
 /**
@@ -41,10 +45,17 @@ class ProbeController {
   write() {
     return { ok: 'write' };
   }
+
+  /** The only shape the exemption is meant for: an own-credential action. */
+  @Post('own-credential')
+  @AllowWhileOrganizationRestricted()
+  ownCredential() {
+    return { ok: 'own-credential' };
+  }
 }
 
 describe('OrganizationStatusInterceptor wiring', () => {
-  let app: INestApplication;
+  let app: INestApplication<App>;
 
   beforeAll(async () => {
     const moduleRef = await Test.createTestingModule({
@@ -125,5 +136,18 @@ describe('OrganizationStatusInterceptor wiring', () => {
     await request(app.getHttpServer())
       .post('/probe')
       .expect(201, { ok: 'write' });
+  });
+
+  it('lets an exempt route through the global interceptor while its sibling stays blocked', async () => {
+    currentUser = { ...currentUser, orgStatus: 'SUSPENDED' };
+
+    await request(app.getHttpServer())
+      .post('/probe/own-credential')
+      .expect(201, { ok: 'own-credential' });
+
+    const sibling = await request(app.getHttpServer())
+      .post('/probe')
+      .expect(403);
+    expect(sibling.body).toMatchObject({ status: 'SUSPENDED' });
   });
 });
