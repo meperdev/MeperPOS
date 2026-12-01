@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { safeGetItem, safeSetItem } from "@/lib/utils";
+import { safeGetItem, safeRemoveItem, safeSetItem } from "@/lib/utils";
 import { effectiveStock } from "@/lib/product-type";
 import type { CartItem } from "@/types";
 
@@ -15,6 +15,49 @@ export interface PausedSale {
 // Old `paused_sales` entries have no owner. Leave them byte-identical: they are
 // hidden from every scope and never reassigned or overwritten automatically.
 const PAUSED_SALES_PREFIX = "pos_paused_sales:";
+
+/**
+ * The user a stored draft belongs to, read from its key's scope tuple
+ * `[userId, organizationId, siteId]`. Anything that is not that tuple — a
+ * truncated or non-JSON scope, another shape — is not attributed to a user, so
+ * cleanup leaves it alone. The stored value is never parsed: drafts of another
+ * scope stay byte-identical.
+ */
+function pausedSalesOwner(key: string): string | null {
+  if (!key.startsWith(PAUSED_SALES_PREFIX)) return null;
+  try {
+    const scope = JSON.parse(key.slice(PAUSED_SALES_PREFIX.length)) as unknown;
+    if (!Array.isArray(scope) || scope.length !== 3) return null;
+    if (!scope.every((part) => typeof part === "string")) return null;
+    return scope[0] as string;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Drops every paused draft of `userId`, in every organization and site, when
+ * the session that owned them ends. Other users' drafts, malformed keys and
+ * the ownerless legacy store are untouched, so no signed-out cart is deleted
+ * by a logout that was not its owner's.
+ */
+export function clearPausedSalesForUser(userId: string): void {
+  let keys: string[];
+  try {
+    keys = [];
+    for (let index = 0; index < localStorage.length; index += 1) {
+      const key = localStorage.key(index);
+      if (key !== null) keys.push(key);
+    }
+  } catch {
+    // Private browsing or disabled storage: there is nothing to clean up.
+    return;
+  }
+
+  for (const key of keys) {
+    if (pausedSalesOwner(key) === userId) safeRemoveItem(key);
+  }
+}
 
 /**
  * Stable identity of a paused sale's content: same customer + same cart lines

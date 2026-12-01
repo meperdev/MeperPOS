@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { act, cleanup, renderHook } from "@testing-library/react";
-import { usePausedSales } from "./usePausedSales";
+import { clearPausedSalesForUser, usePausedSales } from "./usePausedSales";
 import type { CartItem, Product } from "@/types";
 
 const scope = JSON.stringify(["user-a", "org-a", "site-a"]);
@@ -154,5 +154,36 @@ describe("usePausedSales — deduplicate identical paused sales", () => {
 
     rerender({ current: scope });
     expect(result.current.pausedSales.map(({ id }) => id)).toEqual([draftId]);
+  });
+
+  it("clears only the drafts encoded for the signing-out user", () => {
+    // Written through the hook, so this test cannot pass on a key format the
+    // hook does not actually use.
+    const { result } = renderHook(() => usePausedSales(scope));
+    act(() => {
+      result.current.pauseSale([makeLine("p1", 8000)], "", 0);
+    });
+
+    const sameUserOtherOrg = `pos_paused_sales:${JSON.stringify(["user-a", "org-b", "site-b"])}`;
+    const otherUser = `pos_paused_sales:${JSON.stringify(["user-b", "org-a", "site-a"])}`;
+    const malformed = [
+      "pos_paused_sales:not-json",
+      `pos_paused_sales:${JSON.stringify(["user-a"])}`,
+      "pos_paused_sales:",
+    ];
+    localStorage.setItem(sameUserOtherOrg, "[]");
+    localStorage.setItem(otherUser, "[{\"id\":\"theirs\"}]");
+    for (const key of malformed) localStorage.setItem(key, "keep-me");
+    const legacy = JSON.stringify([{ id: "legacy", cart: [] }]);
+    localStorage.setItem("paused_sales", legacy);
+
+    clearPausedSalesForUser("user-a");
+
+    expect(localStorage.getItem(scopedStorageKey)).toBeNull();
+    expect(localStorage.getItem(sameUserOtherOrg)).toBeNull();
+    expect(localStorage.getItem(otherUser)).toBe("[{\"id\":\"theirs\"}]");
+    for (const key of malformed) expect(localStorage.getItem(key)).toBe("keep-me");
+    // The ownerless pre-scope store is never touched, not even to normalize it.
+    expect(localStorage.getItem("paused_sales")).toBe(legacy);
   });
 });
