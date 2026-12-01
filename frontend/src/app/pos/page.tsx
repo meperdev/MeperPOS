@@ -66,7 +66,7 @@ import type { ProductSiteStock } from "@/hooks/useProductStock";
 import { useToast } from "@/contexts/ToastContext";
 import { useAuth } from "@/contexts/AuthContext";
 import { hasAnyRole } from "@/lib/auth";
-import { api, getApiErrorMessage } from "@/lib/api";
+import { api, getApiErrorDetails, getApiErrorMessage } from "@/lib/api";
 import {
   guardOrganizationScopeChange,
   readOrganizationScope,
@@ -935,6 +935,55 @@ function POSWorkspace({
     );
   }, []);
 
+  const cartPriceReviewMessage = "Cambió el precio de un producto. Revisa el carrito y vuelve a finalizar la venta.";
+  const cartPriceCheckError = "No se pudieron verificar los precios del carrito. Intenta finalizar de nuevo.";
+
+  const refreshCatalogPrices = async (snapshot: CartItem[]) => {
+    const ids = snapshot.filter((item) => !cartItemPriceOverride(item)).map((item) => item.productId);
+    const products = new Map<string, Product>();
+    // Use the filtered catalog, not detail reads that load each product's
+    // movement history. Keep each query string small for large carts.
+    for (let index = 0; index < ids.length; index += 100) {
+      const batch = ids.slice(index, index + 100);
+      const { data } = await api.get<{ data: Product[] }>("/products", {
+        ids: batch.join(","),
+        limit: batch.length,
+      });
+      if (!scopeIsCurrent() || cartRef.current !== snapshot) return false;
+      for (const product of data.data) products.set(product.id, product);
+    }
+    if (!scopeIsCurrent() || cartRef.current !== snapshot) return false;
+
+    const refreshed = snapshot.map((item) => {
+      if (cartItemPriceOverride(item)) return item;
+      const product = products.get(item.productId);
+      const unitPrice = Number(product?.effectiveSalePrice ?? product?.salePrice);
+      if (!product || !Number.isFinite(unitPrice)) throw new Error("Catalog price unavailable");
+      if (toCheckoutCents(unitPrice) === toCheckoutCents(item.unitPrice)) return item;
+
+      const gross = unitPrice * item.quantity;
+      return {
+        ...item,
+        // The query uses organization-wide stock; keep the cart's site balance.
+        product: { ...item.product, salePrice: product.salePrice, effectiveSalePrice: product.effectiveSalePrice },
+        unitPrice,
+        originalUnitPrice: Number(product.salePrice),
+        discountAmount: Math.min(
+          item.discountPercent ? (gross * item.discountPercent) / 100 : item.discountAmount,
+          gross,
+        ),
+      };
+    });
+    if (refreshed.every((item, index) => item === snapshot[index])) return true;
+
+    cartRef.current = refreshed;
+    setCart(refreshed);
+    setPaymentMethods([]);
+    setAmountPaid(undefined);
+    toast.warning(cartPriceReviewMessage);
+    return false;
+  };
+
   const handleCheckout = async () => {
     if (checkingOutRef.current || financingRef.current || cartLockedRef.current) return;
     if (cart.length === 0) return;
@@ -974,21 +1023,17 @@ function POSWorkspace({
     setCheckingOut(true);
     // Freeze the payload the cashier confirmed before the preflight is awaited:
     // the sale that leaves must describe this cart, this customer and these
-    // tenders, never a later state that changed while it waited. One builder
-    // feeds both the request and its identity, so a payload change can never
-    // leave the pinned request key describing a different request.
+    // tenders, never a later state that changed while it waited.
     const request = {
       customerId: selectedCustomer || undefined,
       items: cart.map((item) => ({
         productId: item.productId,
         quantity: item.quantity,
-        // Sent only for a real override. For every other line the server
-        // derives the price itself, so a promotion applied after the line
-        // entered the cart is honoured instead of being read as an
-        // (unauthorized) override request.
+        // A catalog price is an assertion about the price the cashier saw,
+        // not an override of the value the server derives.
         ...(cartItemPriceOverride(item)
           ? { unitPrice: item.unitPrice }
-          : {}),
+          : { expectedUnitPrice: toCheckoutCents(item.unitPrice) / 100 }),
         discountAmount: item.discountAmount,
       })),
       discountAmount,
@@ -997,9 +1042,11 @@ function POSWorkspace({
         amount: method.amount,
       })),
     };
-    const signature = JSON.stringify(request);
-    // SEC-014: a retry of this exact body reuses its key so the server replays
-    // the sale it already persisted; anything else is a new intent.
+    // SEC-014: catalog assertions guard new writes but do not identify a sale.
+    // Keep the key for a retry of the same cart and tenders after a lost reply.
+    const signature = JSON.stringify(request, (key, value) =>
+      key === "expectedUnitPrice" ? undefined : value,
+    );
     const attempt =
       checkoutAttemptRef.current?.signature === signature
         ? checkoutAttemptRef.current
@@ -1028,10 +1075,28 @@ function POSWorkspace({
       setCurrentPage(1);
       setPaymentMethods([]);
       setShowPaymentModal(false);
+      setOpenedFromMobileCart(false);
       setShowReceiptModal(true);
     } catch (error) {
-      if (scopeIsCurrent()) {
-        toast.error(getApiErrorMessage(error, "Error al realizar la venta"));
+      if (!scopeIsCurrent()) return;
+      const details = getApiErrorDetails(error, "Error al realizar la venta");
+      if (details.code !== "SALE_PRICE_CHANGED") {
+        toast.error(details.message);
+        return;
+      }
+      // The server rejected this attempt before writing a sale. Discard its
+      // payment amounts and show the current prices; never resubmit on its behalf.
+      setShowPaymentModal(false);
+      setPaymentMethods([]);
+      setAmountPaid(undefined);
+      try {
+        if (await refreshCatalogPrices(cart)) toast.warning(cartPriceReviewMessage);
+      } catch {
+        if (scopeIsCurrent()) toast.error(cartPriceCheckError);
+      }
+      if (scopeIsCurrent() && openedFromMobileCart) {
+        setOpenedFromMobileCart(false);
+        setIsMobileCartOpen(true);
       }
     } finally {
       checkingOutRef.current = false;
@@ -1301,21 +1366,33 @@ function POSWorkspace({
     toast.success("Venta pausada eliminada");
   };
 
-  const openPaymentModal = () => {
-    // The mobile drawer's checkout lands here too, so the lock is taken at the
-    // entry point rather than only on the desktop button.
-    if (cartIsLocked()) return false;
-    // A line over its availability waits for the cashier's review, not for the
-    // payment dialog; the stored cart stays exactly as it was.
-    if (reviewCartBeforeCommit()) return false;
-    setPaymentMethods([
-      {
-        type: selectedPaymentMethod,
-        amount: selectedPaymentMethod === "CASH" ? (amountPaid ?? 0) : total,
-      },
-    ]);
-    setShowPaymentModal(true);
-    return true;
+  const selectPaymentMethod = (method: typeof selectedPaymentMethod) => {
+    if (!cartIsLocked()) setSelectedPaymentMethod(method);
+  };
+
+  const openPaymentModal = async () => {
+    if (cartIsLocked() || reviewCartBeforeCommit()) return false;
+    // Keep the same cart and tender while validating the catalog for either
+    // checkout entry. A changed cart total needs another deliberate click.
+    checkingOutRef.current = true;
+    setCheckingOut(true);
+    try {
+      if (!(await refreshCatalogPrices(cart))) return false;
+      setPaymentMethods([
+        {
+          type: selectedPaymentMethod,
+          amount: selectedPaymentMethod === "CASH" ? (amountPaid ?? 0) : total,
+        },
+      ]);
+      setShowPaymentModal(true);
+      return true;
+    } catch {
+      if (scopeIsCurrent()) toast.error(cartPriceCheckError);
+      return false;
+    } finally {
+      checkingOutRef.current = false;
+      if (mounted.current) setCheckingOut(false);
+    }
   };
 
   /**
@@ -1660,7 +1737,7 @@ function POSWorkspace({
               {/* Payment Method Segmented Control */}
               <PaymentMethodCards
                 selectedMethod={selectedPaymentMethod}
-                onMethodChange={setSelectedPaymentMethod}
+                onMethodChange={selectPaymentMethod}
               />
 
               {/* Totals Breakdown */}
@@ -1733,7 +1810,7 @@ function POSWorkspace({
           }}
           onPauseSale={handlePauseSale}
           selectedPaymentMethod={selectedPaymentMethod}
-          onPaymentMethodChange={(method) => setSelectedPaymentMethod(method)}
+          onPaymentMethodChange={selectPaymentMethod}
           onUpdateQuantity={updateQuantity}
           onOpenDiscountModal={(productId) => {
             setOpenedFromMobileCart(true);
@@ -1741,10 +1818,12 @@ function POSWorkspace({
             openDiscountModal(productId);
           }}
           onRemoveFromCart={removeFromCart}
-          onCheckout={() => {
-            // Close the drawer only once the payment dialog is actually open: a
-            // refused cart review must leave the cashier on the quantity.
-            if (openPaymentModal()) setIsMobileCartOpen(false);
+          onCheckout={async () => {
+            // Stay on the cart if a quantity or price still needs review.
+            if (await openPaymentModal()) {
+              setOpenedFromMobileCart(true);
+              setIsMobileCartOpen(false);
+            }
           }}
           onFinance={() => {
             if (!openFinanceConfirm()) return;
@@ -1887,6 +1966,7 @@ function POSWorkspace({
             // dialog would hide the only surface that reports the outcome.
             if (checkingOutRef.current || createSale.isPending) return;
             setShowPaymentModal(false);
+            setOpenedFromMobileCart(false);
           }}
           onConfirm={handleCheckout}
           cart={cart}

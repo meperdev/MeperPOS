@@ -1,4 +1,5 @@
 import { BadRequestException } from '@nestjs/common';
+import { classifyPublicError } from '../common/errors/public-error.model';
 import { SalesService } from './sales.service';
 
 // T3b: the site ledger is proven against real PostgreSQL in
@@ -105,10 +106,14 @@ describe('SalesService payment rule (S3)', () => {
       payments: [],
     });
 
-    const create = () =>
+    const create = (
+      price: { expectedUnitPrice?: number; unitPrice?: number } = {},
+    ) =>
       service.create(
         {
-          items: [{ productId: 'prod-1', quantity: 1, discountAmount: 0 }],
+          items: [
+            { productId: 'prod-1', quantity: 1, discountAmount: 0, ...price },
+          ],
           discountAmount,
           payments: payments as never,
         },
@@ -165,6 +170,47 @@ describe('SalesService payment rule (S3)', () => {
         }),
       );
       expect(tx.inventoryMovement.create).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  describe('confirmation of the catalog price', () => {
+    it('rejects a changed confirmed unit price before allocating a sale number', async () => {
+      const { create } = prime(1000, [{ method: 'CASH', amount: 1000 }]);
+
+      await expect(
+        create({ expectedUnitPrice: 999.99 }).catch(classifyPublicError),
+      ).resolves.toMatchObject({
+        status: 409,
+        code: 'SALE_PRICE_CHANGED',
+        message:
+          'El precio de un producto cambió. Revisa el carrito antes de cobrar.',
+      });
+      expect(sequenceServiceMock.nextNumber).not.toHaveBeenCalled();
+      expect(prismaMock.$transaction).not.toHaveBeenCalled();
+      expect(cacheMock.clear).not.toHaveBeenCalled();
+    });
+
+    it('does not accept a catalog assertion and a requested override together', async () => {
+      const { create } = prime(1000, [{ method: 'CASH', amount: 1000 }]);
+
+      await expect(
+        create({ expectedUnitPrice: 1000, unitPrice: 1000 }),
+      ).rejects.toMatchObject({
+        status: 400,
+        message:
+          'No se puede confirmar y modificar el precio de la misma línea',
+      });
+      expect(sequenceServiceMock.nextNumber).not.toHaveBeenCalled();
+      expect(prismaMock.$transaction).not.toHaveBeenCalled();
+    });
+
+    it('accepts an unchanged catalog assertion without auditing an override', async () => {
+      const { create } = prime(1000, [{ method: 'CASH', amount: 1000 }]);
+
+      await expect(create({ expectedUnitPrice: 1000 })).resolves.toMatchObject({
+        id: 'sale-new',
+      });
+      expect(tx.auditLog.create).not.toHaveBeenCalled();
     });
   });
 
