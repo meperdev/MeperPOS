@@ -328,6 +328,7 @@ export class SalesService {
     }
 
     let subtotal = 0;
+    let hasPositiveBasePrice = false;
     const pricedItems: PricedSaleItem[] = [];
 
     // Manager-approved price overrides awaiting their audit rows. Collected
@@ -364,8 +365,18 @@ export class SalesService {
         this.canOverridePrice(user),
       );
       if (override) priceOverrides.push(override);
+      // A positive catalog price can legitimately end at zero through a
+      // promotion or an authorized override. Do not inspect the net subtotal.
+      hasPositiveBasePrice ||=
+        Number(product.salePrice) > 0 || pricedItem.unitPrice > 0;
       subtotal += pricedItem.subtotal;
       pricedItems.push(pricedItem);
+    }
+
+    if (!hasPositiveBasePrice) {
+      throw new BadRequestException(
+        'La venta debe incluir al menos una línea con precio base mayor que $0',
+      );
     }
 
     // SEC-015: the sale-wide discount is a pre-tax discount. It may never

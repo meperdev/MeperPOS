@@ -75,10 +75,11 @@ describe('SalesService payment rule (S3)', () => {
   const sequenceServiceMock = { nextNumber: jest.fn() };
   const receiptsServiceMock = { generateSaleReceiptPdf: jest.fn() };
 
-  /** Primes a sale of `total` paid with `payments`; returns the tx mock. */
+  /** Primes a sale with a catalog price and an optional sale-wide discount. */
   const prime = (
-    total: number,
+    basePrice: number,
     payments: Array<{ method: string; amount: number }>,
+    discountAmount = 0,
   ) => {
     tx = buildTx();
     prismaMock.$transaction.mockImplementation(
@@ -88,7 +89,7 @@ describe('SalesService payment rule (S3)', () => {
       number: 88,
       formatted: '88',
     });
-    prismaMock.product.findFirst.mockResolvedValue(productFor(total));
+    prismaMock.product.findFirst.mockResolvedValue(productFor(basePrice));
     tx.sale.create.mockResolvedValue({
       id: 'sale-new',
       saleNumber: 88,
@@ -108,7 +109,7 @@ describe('SalesService payment rule (S3)', () => {
       service.create(
         {
           items: [{ productId: 'prod-1', quantity: 1, discountAmount: 0 }],
-          discountAmount: 0,
+          discountAmount,
           payments: payments as never,
         },
         'user-1',
@@ -127,6 +128,44 @@ describe('SalesService payment rule (S3)', () => {
       sequenceServiceMock as never,
       receiptsServiceMock as never,
     );
+  });
+
+  describe('zero-price sales', () => {
+    it('rejects a sale that starts at zero before numbering or changing stock', async () => {
+      const { create } = prime(0, [{ method: 'CASH', amount: 1000 }]);
+
+      await expect(create()).rejects.toMatchObject({
+        response: {
+          statusCode: 400,
+          message:
+            'La venta debe incluir al menos una línea con precio base mayor que $0',
+        },
+      });
+      expect(prismaMock.$transaction).not.toHaveBeenCalled();
+      expect(sequenceServiceMock.nextNumber).not.toHaveBeenCalled();
+      expect(cacheMock.clear).not.toHaveBeenCalled();
+    });
+
+    it('continues to accept a 100% catalog promotion on a positive price', async () => {
+      const { create } = prime(1000, [{ method: 'CASH', amount: 1000 }]);
+      prismaMock.product.findFirst.mockResolvedValue({
+        ...productFor(1000),
+        promotionType: 'PERCENTAGE',
+        promotionValue: 100,
+      });
+
+      await expect(create()).resolves.toMatchObject({ id: 'sale-new' });
+      expect(tx.sale.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            total: 0,
+            amountPaid: 1000,
+            change: 1000,
+          }),
+        }),
+      );
+      expect(tx.inventoryMovement.create).toHaveBeenCalledTimes(1);
+    });
   });
 
   describe('valid overpayments', () => {
@@ -185,7 +224,7 @@ describe('SalesService payment rule (S3)', () => {
     it('hands a cash tender back as change on a sale with nothing to collect', async () => {
       // A fully discounted sale (SEC-015) has total 0: no tender can be
       // "needed", so the needed-tender rule cannot apply. Cash still goes back.
-      const { create } = prime(0, [{ method: 'CASH', amount: 1000 }]);
+      const { create } = prime(1000, [{ method: 'CASH', amount: 1000 }], 1000);
 
       await create();
 
@@ -241,10 +280,14 @@ describe('SalesService payment rule (S3)', () => {
 
   describe('rejected overpayments', () => {
     it('rejects a non-cash tender on an overpaid zero-total sale', async () => {
-      const { create } = prime(0, [
-        { method: 'CASH', amount: 1000 },
-        { method: 'CARD', amount: 1000 },
-      ]);
+      const { create } = prime(
+        1000,
+        [
+          { method: 'CASH', amount: 1000 },
+          { method: 'CARD', amount: 1000 },
+        ],
+        1000,
+      );
 
       await expect(create()).rejects.toThrow(
         'Payment CARD (1000) is not needed: the other payments already cover the total (0)',
