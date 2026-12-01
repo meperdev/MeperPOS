@@ -5,7 +5,7 @@ import {
 } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import { Test, TestingModule } from '@nestjs/testing';
-import { OrgRole, OrgStatus, PlanType } from '@prisma/client';
+import { OrgRole, OrgStatus, PlanType, Prisma } from '@prisma/client';
 import * as bcrypt from 'bcryptjs';
 import { createHash } from 'crypto';
 import { AuthService } from './auth.service';
@@ -36,7 +36,11 @@ describe('AuthService', () => {
     refreshToken: {
       create: jest.fn(),
       updateMany: jest.fn(),
+      update: jest.fn(),
+      findUnique: jest.fn(),
     },
+    $queryRaw: jest.fn().mockResolvedValue([]),
+    $transaction: jest.fn(),
   };
 
   const mockJwtService = {
@@ -56,6 +60,12 @@ describe('AuthService', () => {
     service = module.get<AuthService>(AuthService);
     prisma = module.get<PrismaService>(PrismaService);
     jwtService = module.get<JwtService>(JwtService);
+
+    // Interactive transactions hand rotation/logout the same delegates.
+    mockPrisma.$transaction.mockImplementation(
+      (input: ((tx: unknown) => Promise<unknown>) | Promise<unknown>[]) =>
+        typeof input === 'function' ? input(mockPrisma) : Promise.all(input),
+    );
   });
 
   afterEach(() => {
@@ -308,6 +318,27 @@ describe('AuthService', () => {
           }),
         }),
       );
+    });
+
+    it('starts a new session family on every login', async () => {
+      mockPrisma.user.findUnique.mockResolvedValue(mockUser);
+      (bcrypt.compare as jest.Mock).mockResolvedValue(true);
+      mockPrisma.organizationUser.findFirst.mockResolvedValue(mockOrgUser);
+      mockPrisma.organization.findUnique.mockResolvedValue({
+        status: 'ACTIVE',
+      });
+      mockPrisma.refreshToken.create.mockResolvedValue({ id: 'rt-1' });
+
+      await service.login({ ...loginDto, organizationId: 'org-1' });
+      await service.login({ ...loginDto, organizationId: 'org-1' });
+
+      const families = mockPrisma.refreshToken.create.mock.calls.map(
+        ([args]: [{ data: { familyId?: string } }]) => args.data.familyId,
+      );
+      expect(families).toHaveLength(2);
+      expect(families[0]).toEqual(expect.any(String));
+      expect(families[1]).toEqual(expect.any(String));
+      expect(families[0]).not.toBe(families[1]);
     });
 
     it('should login SuperAdmin without requiring OrganizationUser', async () => {
@@ -683,36 +714,99 @@ describe('AuthService', () => {
     });
   });
 
-  describe('logout (issue #48 slice C1)', () => {
-    it('revokes the refresh token matching the sha256 of the raw value', async () => {
+  describe('logout (issue #48 slice C1 + AUDIT-FINDING-001)', () => {
+    const raw = 'raw-logout-token';
+    const expectedHash = createHash('sha256').update(raw).digest('hex');
+
+    it('revokes the whole session family the presented token belongs to', async () => {
+      mockPrisma.refreshToken.findUnique
+        // Presented-token lookup, before the lock.
+        .mockResolvedValueOnce({ id: 'rt-1', userId: 'user-1' })
+        // Re-read under the per-user lock.
+        .mockResolvedValueOnce({
+          id: 'rt-1',
+          familyId: 'family-1',
+          revokedAt: null,
+          revocationCause: null,
+        });
       mockPrisma.refreshToken.updateMany.mockResolvedValue({ count: 1 });
 
-      await service.logout('raw-logout-token');
+      await service.logout(raw);
 
-      const expectedHash = createHash('sha256')
-        .update('raw-logout-token')
-        .digest('hex');
-
+      expect(mockPrisma.refreshToken.findUnique).toHaveBeenNthCalledWith(1, {
+        where: { token: expectedHash },
+        select: { id: true, userId: true },
+      });
+      expect(mockPrisma.$transaction).toHaveBeenCalledWith(
+        expect.any(Function),
+        {
+          isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted,
+        },
+      );
+      // Active rows of the family, then the old rotated entry points, so the
+      // grace window cannot refill a closed session.
       expect(mockPrisma.refreshToken.updateMany).toHaveBeenCalledWith({
-        where: { token: expectedHash, revokedAt: null },
+        where: { familyId: 'family-1', revokedAt: null },
         data: {
           revokedAt: expect.any(Date),
           revocationCause: 'logout',
         },
       });
+      expect(mockPrisma.refreshToken.updateMany).toHaveBeenCalledWith({
+        where: {
+          familyId: 'family-1',
+          revokedAt: { not: null },
+          revocationCause: 'rotated',
+        },
+        data: { revocationCause: 'logout' },
+      });
+    });
+
+    it('conditionally closes a legacy token without overwriting another revocation', async () => {
+      mockPrisma.refreshToken.findUnique
+        .mockResolvedValueOnce({ id: 'legacy', userId: 'user-1' })
+        .mockResolvedValueOnce({
+          id: 'legacy',
+          familyId: null,
+          revokedAt: null,
+        });
+      mockPrisma.refreshToken.updateMany.mockResolvedValueOnce({ count: 0 });
+
+      await expect(service.logout(raw)).resolves.toBeUndefined();
+
+      expect(mockPrisma.refreshToken.updateMany).toHaveBeenCalledWith({
+        where: { id: 'legacy', revokedAt: null },
+        data: { revokedAt: expect.any(Date), revocationCause: 'logout' },
+      });
+      expect(mockPrisma.refreshToken.update).not.toHaveBeenCalled();
     });
 
     it('is a no-op without a token (cookie-less logout still succeeds)', async () => {
       await service.logout(undefined);
       await service.logout(null);
 
+      expect(mockPrisma.refreshToken.findUnique).not.toHaveBeenCalled();
       expect(mockPrisma.refreshToken.updateMany).not.toHaveBeenCalled();
     });
 
     it('does not throw when the token is unknown or already revoked', async () => {
-      mockPrisma.refreshToken.updateMany.mockResolvedValue({ count: 0 });
+      mockPrisma.refreshToken.findUnique.mockResolvedValueOnce(null);
 
       await expect(service.logout('unknown-token')).resolves.toBeUndefined();
+
+      mockPrisma.refreshToken.findUnique
+        .mockResolvedValueOnce({ id: 'rt-2', userId: 'user-1' })
+        .mockResolvedValueOnce({
+          id: 'rt-2',
+          familyId: null,
+          revokedAt: new Date(),
+          revocationCause: 'logout',
+        });
+
+      await expect(service.logout('logged-out-token')).resolves.toBeUndefined();
+
+      expect(mockPrisma.refreshToken.updateMany).not.toHaveBeenCalled();
+      expect(mockPrisma.refreshToken.update).not.toHaveBeenCalled();
     });
   });
 

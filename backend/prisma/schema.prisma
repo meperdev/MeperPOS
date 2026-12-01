@@ -480,6 +480,11 @@ model RefreshToken {
   /// window alive; 'logout' and 'revoke-all' are explicit session ends and
   /// must never refill (SEC-005).
   revocationCause String?
+  /// Session family this row belongs to: one id per login/issuance chain, so
+  /// the concurrent-tab grace can never refill across sessions or
+  /// organizations (AUDIT-FINDING-001). Null on rows that predate the column
+  /// until they are first rotated.
+  familyId       String?
   ipAddress      String?
   userAgent      String?
   createdAt      DateTime  @default(now())
@@ -488,6 +493,7 @@ model RefreshToken {
   @@index([userId])
   @@index([token])
   @@index([organizationId])
+  @@index([familyId])
 }
 
 model OrganizationSequence {
