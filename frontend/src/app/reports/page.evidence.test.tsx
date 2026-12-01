@@ -203,6 +203,7 @@ describe("Reports economics-first evidence", () => {
 
   afterEach(() => {
     cleanup();
+    vi.useRealTimers();
   });
 
   it("puts economics first and renders Decimal strings as presentation values", () => {
@@ -311,6 +312,9 @@ describe("Reports economics-first evidence", () => {
   });
 
   it("sends one explicit range to every analysis endpoint and none to Hoy", () => {
+    // Keep the monthly window distinct from the day and week presets.
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-03-15T17:00:00Z"));
     render(<ReportsPage />);
 
     const thisMonth = reportPeriodPresets(getBogotaDateInputValue()).find(

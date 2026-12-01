@@ -1,13 +1,12 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { getBogotaDateInputValue } from "@/lib/utils";
 import { reportPeriodPresets } from "@/lib/reportPresentation";
 import { PeriodFilter } from "./PeriodFilter";
 
 afterEach(cleanup);
 
-const today = getBogotaDateInputValue();
-const presets = reportPeriodPresets(today);
+// A mid-month date keeps each preset window distinct.
+const presets = reportPeriodPresets("2026-03-15");
 
 function renderFilter(overrides: Partial<Parameters<typeof PeriodFilter>[0]> = {}) {
   const onChange = vi.fn();
