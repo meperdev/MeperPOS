@@ -23,6 +23,7 @@ import {
 } from './dto/auth.dto';
 import { SelectOrganizationDto } from './dto/select-organization.dto';
 import { JwtAuthGuard } from './jwt.strategy';
+import { AllowWhileOrganizationRestricted } from '../common/guards/organization-status.guard';
 import { AuditAction } from '../common/decorators/audit.decorator';
 import { AuditInterceptor } from '../common/interceptors/audit.interceptor';
 import { Throttle } from '@nestjs/throttler';
@@ -177,6 +178,10 @@ export class AuthController {
   // eslint-disable-next-line meperpos/require-organization-guard -- user-scoped route: the caller's own password
   @UseGuards(JwtAuthGuard)
   @Post('change-password')
+  // The subscription-status boundary does not apply: a restricted organization
+  // must still be able to rotate its own credential (S2). Nothing else is
+  // exempt, and authentication stays mandatory.
+  @AllowWhileOrganizationRestricted()
   @ApiBearerAuth()
   @ApiOperation({ summary: 'Change user password' })
   @Throttle(throttle('changePassword'))
