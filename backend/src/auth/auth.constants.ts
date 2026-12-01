@@ -11,6 +11,9 @@
 export const ACCESS_TOKEN_TTL_SECONDS = 30 * 60;
 export const ACCESS_TOKEN_TTL_MS = ACCESS_TOKEN_TTL_SECONDS * 1000;
 
+/** Access JWT claim that names the refresh-token family for this session. */
+export const ACCESS_SESSION_CLAIM = 'sessionId';
+
 /**
  * Concurrent-tab refresh reuse grace (issue #48, amendment 2 / design D3.2).
  *

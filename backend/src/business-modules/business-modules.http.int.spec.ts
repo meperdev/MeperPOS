@@ -1,10 +1,12 @@
+import { randomUUID } from 'node:crypto';
 import { INestApplication } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import { Test } from '@nestjs/testing';
-import { PrismaClient } from '@prisma/client';
+import { Prisma, PrismaClient } from '@prisma/client';
 import request from 'supertest';
 import { AppModule } from '../app.module';
 import { configureApp, configureErrorHandling } from '../app-configuration';
+import { ACCESS_SESSION_CLAIM } from '../auth/auth.constants';
 
 describe('Organization modules (HTTP integration)', () => {
   let app: INestApplication;
@@ -80,15 +82,37 @@ describe('Organization modules (HTTP integration)', () => {
     customerA = ca.id;
     customerB = cb.id;
     const jwt = app.get(JwtService);
+    // Spec S1: an access token is authorized only while the session family it
+    // names still has a live refresh row, so each hand-signed fixture gets one
+    // real family, cascading away with its user in `afterAll`.
+    const sessions: Prisma.RefreshTokenCreateManyInput[] = [];
     const sign = (
       id: string,
       email: string,
       organizationId: string | null,
       role: string,
-    ) => jwt.sign({ sub: id, email, organizationId, role, tokenVersion: 0 });
+    ) => {
+      const sessionId = randomUUID();
+      sessions.push({
+        userId: id,
+        token: `business-modules-spec-${sessionId}`,
+        familyId: sessionId,
+        organizationId,
+        expiresAt: new Date(Date.now() + 60 * 60 * 1000),
+      });
+      return jwt.sign({
+        sub: id,
+        email,
+        organizationId,
+        role,
+        tokenVersion: 0,
+        [ACCESS_SESSION_CLAIM]: sessionId,
+      });
+    };
     adminToken = sign(userId, user.email, orgA, 'ADMIN');
     secondToken = sign(userId, user.email, orgB, 'ADMIN');
     superToken = sign(superId, superUser.email, null, 'SUPER_ADMIN');
+    await prisma.refreshToken.createMany({ data: sessions });
   });
 
   afterAll(async () => {

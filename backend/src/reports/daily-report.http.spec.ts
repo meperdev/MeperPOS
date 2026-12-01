@@ -5,6 +5,7 @@ import { PassportModule } from '@nestjs/passport';
 import { Test } from '@nestjs/testing';
 import { OrgRole, Prisma } from '@prisma/client';
 import request from 'supertest';
+import { ACCESS_SESSION_CLAIM } from '../auth/auth.constants';
 import { JwtStrategy } from '../auth/jwt.strategy';
 import { OrganizationRequiredGuard } from '../common/guards/organization-required.guard';
 import { RolesGuard } from '../common/guards/roles.guard';
@@ -16,6 +17,12 @@ import { DailyReportService } from './daily-report.service';
 // Synthetic credentials only. The real Passport strategy and route guards run;
 // Prisma is an in-memory boundary so this suite never connects to a database.
 const secret = 'daily-report-test-only-secret';
+/**
+ * Spec S1: the real JwtStrategy authorizes an access token only while the
+ * session family it names still has a live refresh row. The fixture keeps one
+ * live family per subject, and every signed token names it.
+ */
+const liveSessionFamily = (sub: string) => `${sub}-live-session`;
 const jwt = new JwtService({ secret });
 const token = (sub: string, organizationId: string | null, role = 'ADMIN') =>
   jwt.sign({
@@ -24,6 +31,7 @@ const token = (sub: string, organizationId: string | null, role = 'ADMIN') =>
     tokenVersion: 1,
     organizationId,
     role,
+    [ACCESS_SESSION_CLAIM]: liveSessionFamily(sub),
   });
 
 describe('daily report HTTP boundary', () => {
@@ -83,6 +91,16 @@ describe('daily report HTTP boundary', () => {
           tokenVersion: 1,
           isSuperAdmin: where.id === 'super',
         }),
+      ),
+    },
+    refreshToken: {
+      findFirst: jest.fn(
+        ({ where }: { where: { familyId: string; userId: string } }) =>
+          Promise.resolve(
+            where.familyId === liveSessionFamily(where.userId)
+              ? { id: where.familyId }
+              : null,
+          ),
       ),
     },
     organizationUser: {

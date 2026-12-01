@@ -3,10 +3,11 @@ import type { Server } from 'node:http';
 import type { INestApplication } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import { Test } from '@nestjs/testing';
-import { OrgRole, PrismaClient, ProductType } from '@prisma/client';
+import { OrgRole, Prisma, PrismaClient, ProductType } from '@prisma/client';
 import request, { type Response } from 'supertest';
 import { configureApp, configureErrorHandling } from '../app-configuration';
 import { AppModule } from '../app.module';
+import { ACCESS_SESSION_CLAIM } from '../auth/auth.constants';
 
 /**
  * T4 — stock transfers between sites, against real PostgreSQL.
@@ -266,18 +267,33 @@ interface SiteFixture {
       });
 
       const jwt = app.get(JwtService);
+      // Spec S1: an access token is authorized only while the session family it
+      // names still has a live refresh row, so each hand-signed fixture gets one
+      // real family. The rows belong to these users and cascade away with them in
+      // `afterAll`.
+      const sessions: Prisma.RefreshTokenCreateManyInput[] = [];
       const sign = (
         user: { id: string; email: string; tokenVersion: number },
         organizationId: string,
         role: OrgRole,
-      ) =>
-        `Bearer ${jwt.sign({
+      ) => {
+        const sessionId = randomUUID();
+        sessions.push({
+          userId: user.id,
+          token: `transfers-spec-${sessionId}`,
+          familyId: sessionId,
+          organizationId,
+          expiresAt: new Date(Date.now() + 60 * 60 * 1000),
+        });
+        return `Bearer ${jwt.sign({
           sub: user.id,
           email: user.email,
           tokenVersion: user.tokenVersion,
           organizationId,
           role,
+          [ACCESS_SESSION_CLAIM]: sessionId,
         })}`;
+      };
       admin = sign(adminUser, orgId, OrgRole.ADMIN);
       owner = sign(ownerUser, orgId, OrgRole.ADMIN);
       memberBothSites = sign(both, orgId, OrgRole.CASHIER);
@@ -286,6 +302,7 @@ interface SiteFixture {
       cashier = sign(cashierUser, orgId, OrgRole.CASHIER);
       destinationCashier = sign(receivingCashier, orgId, OrgRole.CASHIER);
       foreignAdmin = sign(foreign, otherOrgId, OrgRole.ADMIN);
+      await prisma.refreshToken.createMany({ data: sessions });
     });
 
     afterAll(async () => {
