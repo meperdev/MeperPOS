@@ -1,5 +1,17 @@
 import { ForbiddenException, ExecutionContext } from '@nestjs/common';
-import { OrganizationStatusGuard } from './organization-status.guard';
+import { Reflector } from '@nestjs/core';
+import {
+  AllowWhileOrganizationRestricted,
+  OrganizationStatusGuard,
+} from './organization-status.guard';
+
+/** A route that opts into the exemption, and one that does not. */
+class ExemptProbe {
+  @AllowWhileOrganizationRestricted()
+  exemptWrite(this: void): void {}
+
+  exemptRead(this: void): void {}
+}
 
 describe('OrganizationStatusGuard', () => {
   let guard: OrganizationStatusGuard;
@@ -9,6 +21,8 @@ describe('OrganizationStatusGuard', () => {
     orgStatus?: string;
     isSuperAdmin?: boolean;
     role?: string;
+    handler?: () => void;
+    controller?: new () => unknown;
   }): ExecutionContext =>
     ({
       switchToHttp: () => ({
@@ -21,12 +35,12 @@ describe('OrganizationStatusGuard', () => {
           },
         }),
       }),
-      getHandler: () => jest.fn(),
-      getClass: () => jest.fn(),
+      getHandler: () => options?.handler ?? jest.fn(),
+      getClass: () => options?.controller ?? jest.fn(),
     }) as unknown as ExecutionContext;
 
   beforeEach(() => {
-    guard = new OrganizationStatusGuard();
+    guard = new OrganizationStatusGuard(new Reflector());
   });
 
   it('should be defined', () => {
@@ -165,5 +179,54 @@ describe('OrganizationStatusGuard', () => {
       orgStatus: undefined,
     });
     await expect(guard.canActivate(context)).resolves.toBe(true);
+  });
+
+  it('allows an exempt handler to write while the organization is restricted', async () => {
+    for (const orgStatus of ['PAST_DUE', 'SUSPENDED']) {
+      const context = createMockContext({
+        method: 'POST',
+        orgStatus,
+        handler: ExemptProbe.prototype.exemptWrite,
+        controller: ExemptProbe,
+      });
+
+      await expect(guard.canActivate(context)).resolves.toBe(true);
+    }
+  });
+
+  it('keeps blocking the unmarked handlers of the same controller', async () => {
+    const context = createMockContext({
+      method: 'POST',
+      orgStatus: 'PAST_DUE',
+      handler: ExemptProbe.prototype.exemptRead,
+      controller: ExemptProbe,
+    });
+
+    for (const method of ['POST', 'PUT', 'PATCH', 'DELETE']) {
+      await expect(
+        guard.canActivate(
+          createMockContext({
+            method,
+            orgStatus: 'PAST_DUE',
+            handler: ExemptProbe.prototype.exemptRead,
+            controller: ExemptProbe,
+          }),
+        ),
+      ).rejects.toBeInstanceOf(ForbiddenException);
+    }
+
+    await expect(guard.canActivate(context)).rejects.toBeInstanceOf(
+      ForbiddenException,
+    );
+  });
+
+  it('keeps blocking every write of a restricted organization without the metadata', async () => {
+    for (const method of ['POST', 'PUT', 'PATCH', 'DELETE']) {
+      await expect(
+        guard.canActivate(
+          createMockContext({ method, orgStatus: 'SUSPENDED' }),
+        ),
+      ).rejects.toBeInstanceOf(ForbiddenException);
+    }
   });
 });
