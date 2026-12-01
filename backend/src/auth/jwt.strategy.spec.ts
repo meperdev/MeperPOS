@@ -7,7 +7,6 @@ import { PrismaService } from '../prisma/prisma.service';
 
 describe('JwtStrategy', () => {
   let strategy: JwtStrategy;
-  let prisma: PrismaService;
 
   const mockPrisma = {
     user: {
@@ -19,11 +18,16 @@ describe('JwtStrategy', () => {
     organization: {
       findUnique: jest.fn(),
     },
+    refreshToken: {
+      findFirst: jest.fn(),
+    },
   };
 
   const mockConfigService = {
     getOrThrow: jest.fn().mockReturnValue('test-secret'),
   };
+
+  const liveSession = { id: 'rt-live' };
 
   beforeEach(async () => {
     const module: TestingModule = await Test.createTestingModule({
@@ -35,7 +39,10 @@ describe('JwtStrategy', () => {
     }).compile();
 
     strategy = module.get<JwtStrategy>(JwtStrategy);
-    prisma = module.get<PrismaService>(PrismaService);
+
+    // Default: the session family behind the payload still has a live row, so
+    // each case below exercises only the branch it names.
+    mockPrisma.refreshToken.findFirst.mockResolvedValue(liveSession);
   });
 
   afterEach(() => {
@@ -53,6 +60,7 @@ describe('JwtStrategy', () => {
       tokenVersion: 1,
       organizationId: 'org-1',
       role: OrgRole.ADMIN,
+      sessionId: 'family-1',
     };
 
     it('should throw UnauthorizedException when user is not found', async () => {
@@ -175,6 +183,7 @@ describe('JwtStrategy', () => {
         tokenVersion: 1,
         organizationId: null,
         role: 'SUPER_ADMIN',
+        sessionId: 'family-sa',
       });
 
       expect(result).toEqual({
@@ -187,6 +196,93 @@ describe('JwtStrategy', () => {
       });
 
       expect(mockPrisma.organizationUser.findFirst).not.toHaveBeenCalled();
+    });
+
+    it('refuses a token without a session claim before any database lookup (spec S1 rollout)', async () => {
+      const legacyPayload = {
+        sub: 'user-1',
+        email: 'test@example.com',
+        tokenVersion: 1,
+        organizationId: 'org-1',
+        role: OrgRole.ADMIN,
+      };
+
+      await expect(strategy.validate(legacyPayload)).rejects.toThrow(
+        new UnauthorizedException(
+          'Invalid token: missing session claim. Please log in again.',
+        ),
+      );
+
+      // Fail closed: no unchecked compatibility path, no work done for it.
+      expect(mockPrisma.user.findUnique).not.toHaveBeenCalled();
+      expect(mockPrisma.refreshToken.findFirst).not.toHaveBeenCalled();
+    });
+
+    it('checks the liveness of the token own session family, bound to its user', async () => {
+      mockPrisma.user.findUnique.mockResolvedValue({
+        id: 'user-1',
+        email: 'test@example.com',
+        active: true,
+        tokenVersion: 1,
+      });
+      mockPrisma.organizationUser.findFirst.mockResolvedValue({
+        id: 'ou-1',
+        userId: 'user-1',
+        organizationId: 'org-1',
+        role: OrgRole.ADMIN,
+      });
+      mockPrisma.organization.findUnique.mockResolvedValue({
+        status: 'ACTIVE',
+      });
+
+      await strategy.validate(payload);
+
+      const where = mockPrisma.refreshToken.findFirst.mock.calls[0][0].where;
+      expect(where).toMatchObject({
+        familyId: 'family-1',
+        userId: 'user-1',
+        revokedAt: null,
+      });
+      expect(where.expiresAt?.gt).toBeInstanceOf(Date);
+    });
+
+    it('refuses an access token whose session family has no live row (spec S1)', async () => {
+      mockPrisma.user.findUnique.mockResolvedValue({
+        id: 'user-1',
+        email: 'test@example.com',
+        active: true,
+        tokenVersion: 1,
+      });
+      mockPrisma.refreshToken.findFirst.mockResolvedValue(null);
+
+      await expect(strategy.validate(payload)).rejects.toThrow(
+        new UnauthorizedException('Token revoked: session has ended'),
+      );
+      expect(mockPrisma.organizationUser.findFirst).not.toHaveBeenCalled();
+    });
+
+    it('applies the session check to SuperAdmin tokens too', async () => {
+      mockPrisma.user.findUnique.mockResolvedValue({
+        id: 'user-sa',
+        email: 'admin@sistema.com',
+        active: true,
+        tokenVersion: 0,
+        isSuperAdmin: true,
+      });
+      mockPrisma.refreshToken.findFirst.mockResolvedValue(null);
+
+      await expect(
+        strategy.validate({
+          sub: 'user-sa',
+          email: 'admin@sistema.com',
+          tokenVersion: 0,
+          organizationId: null,
+          role: 'SUPER_ADMIN',
+          sessionId: 'family-sa',
+        }),
+      ).rejects.toThrow(
+        new UnauthorizedException('Token revoked: session has ended'),
+      );
     });
   });
 });

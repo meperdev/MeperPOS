@@ -6,6 +6,7 @@ import { PrismaClient } from '@prisma/client';
 import request from 'supertest';
 import { AppModule } from '../app.module';
 import { configureApp, configureErrorHandling } from '../app-configuration';
+import { ACCESS_SESSION_CLAIM } from '../auth/auth.constants';
 
 describe('Initial location provisioning (HTTP integration)', () => {
   const prefix = `location-${randomUUID()}`;
@@ -35,12 +36,26 @@ describe('Initial location provisioning (HTTP integration)', () => {
     });
     superId = user.id;
     const jwt = app.get(JwtService);
+    // Spec S1: an access token is authorized only while the session family it
+    // names still has a live refresh row, so this hand-signed fixture gets one
+    // real family, cascading away with its user in `afterAll`.
+    const sessionId = randomUUID();
+    await prisma.refreshToken.create({
+      data: {
+        userId: user.id,
+        token: `admin-provisioning-spec-${sessionId}`,
+        familyId: sessionId,
+        organizationId: null,
+        expiresAt: new Date(Date.now() + 60 * 60 * 1000),
+      },
+    });
     authorization = `Bearer ${jwt.sign({
       sub: user.id,
       email: user.email,
       organizationId: null,
       role: 'SUPER_ADMIN',
       tokenVersion: user.tokenVersion,
+      [ACCESS_SESSION_CLAIM]: sessionId,
     })}`;
   });
 

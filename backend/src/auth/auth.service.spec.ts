@@ -272,6 +272,37 @@ describe('AuthService', () => {
       );
     });
 
+    it('binds the access token to the refresh-token family it creates (spec S1)', async () => {
+      mockPrisma.user.findUnique.mockResolvedValue(mockUser);
+      (bcrypt.compare as jest.Mock).mockResolvedValue(true);
+      mockPrisma.organizationUser.findFirst.mockResolvedValue({
+        ...mockOrgUser,
+        isPrimaryOwner: true,
+      });
+      mockPrisma.organization.findUnique.mockResolvedValue({
+        id: 'org-1',
+        plan: PlanType.BASIC,
+        status: 'ACTIVE',
+        trialEndsAt: null,
+        billingStatus: 'PAID',
+      });
+      mockPrisma.refreshToken.create.mockResolvedValue({ id: 'rt-1' });
+
+      await service.login({ ...loginDto, organizationId: 'org-1' });
+
+      // The signed claim and the row that keeps the session alive must name the
+      // same family, or the guard would refuse the pair it just handed out.
+      const signedPayload = mockJwtService.sign.mock.calls[0][0] as {
+        sessionId?: string;
+      };
+      const createdRow = mockPrisma.refreshToken.create.mock.calls[0][0] as {
+        data: { familyId?: string };
+      };
+
+      expect(signedPayload.sessionId).toEqual(expect.any(String));
+      expect(createdRow.data.familyId).toBe(signedPayload.sessionId);
+    });
+
     it('should login successfully using first organization when none provided and user has 1 org', async () => {
       mockPrisma.user.findUnique.mockResolvedValue(mockUser);
       (bcrypt.compare as jest.Mock).mockResolvedValue(true);

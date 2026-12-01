@@ -3,6 +3,7 @@ import { INestApplication } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { JwtService } from '@nestjs/jwt';
 import request from 'supertest';
+import { ACCESS_SESSION_CLAIM } from '../auth/auth.constants';
 import { JwtStrategy } from '../auth/jwt.strategy';
 import { PrismaService } from '../prisma/prisma.service';
 import { AdminModuleCatalogController } from './admin-module-catalog.controller';
@@ -11,6 +12,12 @@ import { BusinessModulesService } from './business-modules.service';
 // S3/S8: exercise signed tokens through the actual Passport/JWT boundary.
 describe('T10a independent signed-token catalog boundary', () => {
   const secret = 't10a-public-verification-only';
+  /**
+   * Spec S1: the real JwtStrategy authorizes an access token only while the
+   * session family it names still has a live refresh row. This fixture keeps
+   * that one family live for its single signed-token user.
+   */
+  const SESSION_ID = 't10a-live-session';
   const jwt = new JwtService({ secret });
   const catalog = [
     {
@@ -21,6 +28,14 @@ describe('T10a independent signed-token catalog boundary', () => {
   ];
   const prisma = {
     user: { findUnique: jest.fn() },
+    refreshToken: {
+      findFirst: ({ where }: { where: { familyId: string; userId: string } }) =>
+        Promise.resolve(
+          where.userId === 'u' && where.familyId === SESSION_ID
+            ? { id: SESSION_ID }
+            : null,
+        ),
+    },
     organizationUser: { findFirst: jest.fn() },
     organization: { findUnique: jest.fn() },
     organizationModule: {
@@ -74,6 +89,7 @@ describe('T10a independent signed-token catalog boundary', () => {
       tokenVersion: 0,
       role,
       organizationId,
+      [ACCESS_SESSION_CLAIM]: SESSION_ID,
       ...extra,
     });
   const get = (authorization?: string) => {

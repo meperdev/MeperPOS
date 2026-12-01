@@ -1,10 +1,12 @@
+import { randomUUID } from 'node:crypto';
 import { INestApplication } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import { Test } from '@nestjs/testing';
-import { PrismaClient } from '@prisma/client';
+import { Prisma, PrismaClient } from '@prisma/client';
 import request from 'supertest';
 import { AppModule } from '../app.module';
 import { configureApp, configureErrorHandling } from '../app-configuration';
+import { ACCESS_SESSION_CLAIM } from '../auth/auth.constants';
 import { PUBLIC_ERROR_CODES } from '../common/errors/public-error.model';
 
 /**
@@ -87,20 +89,36 @@ describe('module flag boundary (production HTTP wiring)', () => {
     });
 
     const jwt = app.get(JwtService);
-    adminToken = jwt.sign({
-      sub: adminUserId,
-      email: admin.email,
-      organizationId,
-      role: 'ADMIN',
-      tokenVersion: 0,
-    });
-    superToken = jwt.sign({
-      sub: superUserId,
-      email: superUser.email,
-      organizationId: null,
-      role: 'SUPER_ADMIN',
-      tokenVersion: 0,
-    });
+    // Spec S1: an access token is authorized only while the session family it
+    // names still has a live refresh row, so each hand-signed fixture gets one
+    // real family, cascading away with its user in `afterAll`.
+    const sessions: Prisma.RefreshTokenCreateManyInput[] = [];
+    const sign = (
+      userId: string,
+      email: string,
+      organizationId: string | null,
+      role: string,
+    ) => {
+      const sessionId = randomUUID();
+      sessions.push({
+        userId,
+        token: `module-flag-spec-${sessionId}`,
+        familyId: sessionId,
+        organizationId,
+        expiresAt: new Date(Date.now() + 60 * 60 * 1000),
+      });
+      return jwt.sign({
+        sub: userId,
+        email,
+        organizationId,
+        role,
+        tokenVersion: 0,
+        [ACCESS_SESSION_CLAIM]: sessionId,
+      });
+    };
+    adminToken = sign(adminUserId, admin.email, organizationId, 'ADMIN');
+    superToken = sign(superUserId, superUser.email, null, 'SUPER_ADMIN');
+    await prisma.refreshToken.createMany({ data: sessions });
   });
 
   afterAll(async () => {

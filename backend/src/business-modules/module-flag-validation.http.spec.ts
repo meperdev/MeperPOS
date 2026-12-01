@@ -4,6 +4,7 @@ import { JwtService } from '@nestjs/jwt';
 import { Test } from '@nestjs/testing';
 import request from 'supertest';
 import { configureApp, configureErrorHandling } from '../app-configuration';
+import { ACCESS_SESSION_CLAIM } from '../auth/auth.constants';
 import { JwtStrategy } from '../auth/jwt.strategy';
 import { PUBLIC_ERROR_CODES } from '../common/errors/public-error.model';
 import { OrganizationRequiredGuard } from '../common/guards/organization-required.guard';
@@ -59,6 +60,13 @@ interface UpsertArgs {
   update: { enabled: boolean };
 }
 
+/**
+ * Spec S1: the real JwtStrategy authorizes an access token only while the
+ * session family it names still has a live refresh row. The fixture keeps one
+ * live family per user, and every signed token names it.
+ */
+const liveSessionFamily = (userId: string) => `${userId}-live-session`;
+
 /** Ledger + store the service reads and writes, with write counters. */
 function createPrismaFixture() {
   const users = new Map<string, UserRecord>([
@@ -93,6 +101,15 @@ function createPrismaFixture() {
     user: {
       findUnique: async ({ where }: { where: { id: string } }) =>
         users.get(where.id) ?? null,
+    },
+    refreshToken: {
+      findFirst: ({ where }: { where: { familyId: string; userId: string } }) =>
+        Promise.resolve(
+          users.has(where.userId) &&
+            where.familyId === liveSessionFamily(where.userId)
+            ? { id: where.familyId }
+            : null,
+        ),
     },
     organizationUser: {
       findFirst: async ({
@@ -176,6 +193,7 @@ describe('module flag boundary (production HTTP wiring)', () => {
       tokenVersion: 0,
       role,
       organizationId,
+      [ACCESS_SESSION_CLAIM]: liveSessionFamily(userId),
     });
 
   let app: INestApplication;

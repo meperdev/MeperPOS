@@ -3,10 +3,11 @@ import type { Server } from 'node:http';
 import type { INestApplication } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import { Test } from '@nestjs/testing';
-import { OrgRole, PrismaClient } from '@prisma/client';
+import { OrgRole, Prisma, PrismaClient } from '@prisma/client';
 import request, { type Response } from 'supertest';
 import { configureApp, configureErrorHandling } from '../app-configuration';
 import { AppModule } from '../app.module';
+import { ACCESS_SESSION_CLAIM } from '../auth/auth.constants';
 import { ROLES_KEY } from '../common/decorators/roles.decorator';
 import { LocationsController } from './locations.controller';
 
@@ -134,18 +135,33 @@ describe('Location access (HTTP integration)', () => {
       },
     });
     const jwt = app.get(JwtService);
+    // Spec S1: an access token is authorized only while the session family it
+    // names still has a live refresh row, so each hand-signed fixture gets one
+    // real family. The rows belong to these users and cascade away with them in
+    // `afterAll`, matching the identity lifecycle the suite already owns.
+    const sessions: Prisma.RefreshTokenCreateManyInput[] = [];
     const sign = (
       user: { id: string; email: string; tokenVersion: number },
       organizationId: string | null,
       role: OrgRole | 'SUPER_ADMIN',
-    ) =>
-      `Bearer ${jwt.sign({
+    ) => {
+      const sessionId = randomUUID();
+      sessions.push({
+        userId: user.id,
+        token: `locations-spec-${sessionId}`,
+        familyId: sessionId,
+        organizationId,
+        expiresAt: new Date(Date.now() + 60 * 60 * 1000),
+      });
+      return `Bearer ${jwt.sign({
         sub: user.id,
         email: user.email,
         tokenVersion: user.tokenVersion,
         organizationId,
         role,
+        [ACCESS_SESSION_CLAIM]: sessionId,
       })}`;
+    };
     admin = sign(ana, first.id, OrgRole.ADMIN);
     adminId = ana.id;
     adminAsCashier = sign(ana, second.id, OrgRole.CASHIER);
@@ -193,6 +209,7 @@ describe('Location access (HTTP integration)', () => {
     inventoryUser = sign(inventoryAccount, first.id, OrgRole.INVENTORY_USER);
     foreignUserId = foreignAccount.id;
     superAdmin = sign(superAdminUser, null, 'SUPER_ADMIN');
+    await prisma.refreshToken.createMany({ data: sessions });
   });
 
   afterAll(async () => {

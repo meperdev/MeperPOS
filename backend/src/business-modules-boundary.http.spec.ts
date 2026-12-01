@@ -5,6 +5,7 @@ import { Test } from '@nestjs/testing';
 import { createHash } from 'crypto';
 import request from 'supertest';
 import { configureApp, configureErrorHandling } from './app-configuration';
+import { ACCESS_SESSION_CLAIM } from './auth/auth.constants';
 import { JwtStrategy } from './auth/jwt.strategy';
 import { AdminBusinessModulesController } from './business-modules/admin-business-modules.controller';
 import { BusinessModulesController } from './business-modules/business-modules.controller';
@@ -31,6 +32,12 @@ import { PrismaService } from './prisma/prisma.service';
  * and the bulk catalog projection.
  */
 const SECRET = 'public-fixture-independent-module-boundary';
+/**
+ * Spec S1: the real JwtStrategy authorizes an access token only while the
+ * session family it names still has a live refresh row. This fixture keeps that
+ * one family live for the signed-token users it represents.
+ */
+const SESSION_ID = 't9-live-session';
 const VEHICLES = {
   id: 'vehicles',
   name: 'Vehículos',
@@ -182,6 +189,11 @@ interface PrismaFixture {
   user: {
     findUnique: (args: { where: { id: string } }) => Promise<UserRow>;
   };
+  refreshToken: {
+    findFirst: (args: {
+      where: { familyId: string; userId: string };
+    }) => Promise<{ id: string } | null>;
+  };
   organizationUser: {
     findFirst: (args: { where: MembershipWhere }) => Promise<MembershipRow>;
   };
@@ -241,7 +253,13 @@ describe('T9 independent public capability interactions S1-S6', () => {
 
   const jwt = new JwtService({ secret: SECRET });
   const token = (role: string, organizationId = 'a') =>
-    jwt.sign({ sub: role, role, organizationId, tokenVersion: 0 });
+    jwt.sign({
+      sub: role,
+      role,
+      organizationId,
+      tokenVersion: 0,
+      [ACCESS_SESSION_CLAIM]: SESSION_ID,
+    });
 
   const http = (
     method: HttpMethod,
@@ -300,6 +318,14 @@ describe('T9 independent public capability interactions S1-S6', () => {
           tokenVersion: 0,
           isSuperAdmin: where.id === 'SUPER_ADMIN',
         }),
+      },
+      refreshToken: {
+        findFirst: ({ where }) =>
+          Promise.resolve(
+            where.familyId === SESSION_ID && where.userId.length > 0
+              ? { id: SESSION_ID }
+              : null,
+          ),
       },
       organizationUser: {
         findFirst: async ({ where }) => ({ ...where, role: where.userId }),

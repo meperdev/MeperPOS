@@ -20,6 +20,7 @@ import {
 } from './dto/auth.dto';
 import { OrgRole, OrgStatus, Prisma } from '@prisma/client';
 import {
+  ACCESS_SESSION_CLAIM,
   ACCESS_TOKEN_TTL_SECONDS,
   REFRESH_REUSE_GRACE_MS,
 } from './auth.constants';
@@ -258,7 +259,8 @@ export class AuthService {
      * delegates, so claiming the predecessor and creating the successor either
      * both commit or neither does. Anything else (login, organization switch,
      * password change) creates its rows directly and starts a NEW family.
-     * `rotateFrom` derives the successor bearer; `reissue` replays one.
+     * `rotateFrom` derives the successor bearer; `reissue` replays one, and
+     * both must pass the family the access claim will name.
      */
     session: {
       client?: AuthTransactionClient;
@@ -269,12 +271,16 @@ export class AuthService {
   ) {
     const client = session.client ?? this.prisma;
 
+    // Rotation keeps the family; a new session gets its own.
+    const familyId = session.familyId ?? crypto.randomUUID();
+
     const payload = {
       sub: user.id,
       email: user.email,
       organizationId: orgUser.organizationId,
       role: orgUser.role,
       tokenVersion: user.tokenVersion,
+      [ACCESS_SESSION_CLAIM]: familyId,
     };
 
     const accessToken = this.jwtService.sign(payload, {
@@ -296,9 +302,7 @@ export class AuthService {
       userId: user.id,
       token: refreshTokenHash,
       organizationId: orgUser.organizationId,
-      // AUDIT-FINDING-001: one id per issuance chain. A rotation passes its
-      // predecessor's family and every new session gets a fresh one.
-      familyId: session.familyId ?? crypto.randomUUID(),
+      familyId,
       expiresAt,
       ipAddress: ipAddress ?? null,
       userAgent: userAgent ?? null,
@@ -394,9 +398,8 @@ export class AuthService {
         }
 
         if (current.revokedAt) {
-          // SEC-005: only rotation qualifies for grace. Explicit session
-          // revocations remain final even if another tab can still refresh.
-          if (current.revocationCause !== 'rotated') {
+          // Only rotation with a verifiable family qualifies for grace.
+          if (current.revocationCause !== 'rotated' || !current.familyId) {
             throw new UnauthorizedException('Refresh token revoked');
           }
 
@@ -432,7 +435,12 @@ export class AuthService {
             await this.resolveRotationOrganization(tx, successor),
             undefined,
             undefined,
-            { client: tx, rotateFrom: presented.raw, reissue: true },
+            {
+              client: tx,
+              familyId: current.familyId,
+              rotateFrom: presented.raw,
+              reissue: true,
+            },
           );
         }
 
@@ -569,6 +577,10 @@ export class AuthService {
    * successor and closes it. Earlier rotated rows of the same family are
    * marked as logged out, so tab grace cannot refill the closed session
    * through another live one.
+   *
+   * Closing the family also revokes its access JWTs: JwtStrategy requires
+   * a live refresh row in the named family. Other sessions are untouched.
+   *
    * Idempotent: unknown or already-ended tokens resolve without error so logout
    * never fails for the client.
    */
