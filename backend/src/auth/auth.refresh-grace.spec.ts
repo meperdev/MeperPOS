@@ -1,3 +1,4 @@
+import { ConfigService } from '@nestjs/config';
 import { JwtService } from '@nestjs/jwt';
 import * as crypto from 'crypto';
 import { AuthService } from './auth.service';
@@ -14,10 +15,8 @@ import { REFRESH_REUSE_GRACE_MS } from './auth.constants';
  * inside its own lifetime.
  *
  * Every case drives the public `AuthService.refresh()` with mocked Prisma
- * delegates: the token the caller presents and the row a family-scoped
- * selector would return are fixed per test, so assertions read the credential
- * outcome (organization in the issued access token), the selector's scope and
- * whether anything was persisted at all.
+ * delegates. Grace may reissue the exact committed successor, but it cannot
+ * rotate that successor or write anything. The fixtures do not contact a DB.
  */
 
 const ORG_A = 'org-a';
@@ -93,191 +92,222 @@ function row(overrides: Partial<RefreshTokenRow> = {}): RefreshTokenRow {
   };
 }
 
+type RefreshLookup = Partial<
+  Pick<
+    RefreshTokenRow,
+    'id' | 'token' | 'userId' | 'familyId' | 'organizationId' | 'revokedAt'
+  >
+> & { expiresAt?: { gt: Date } };
+
 describe('AuthService.refresh — grace eligibility (spec S1)', () => {
   let service: AuthService;
   let jwtService: JwtService;
 
-  const prisma = {
+  const tx = {
+    $queryRaw: jest.fn(),
     refreshToken: {
-      findUnique: jest.fn(),
-      findFirst: jest.fn(),
-      create: jest.fn(),
-      update: jest.fn(),
-      updateMany: jest.fn(),
+      findUnique: jest.fn<
+        Promise<RefreshTokenRow | null>,
+        [{ where: RefreshLookup }]
+      >(),
+      create: jest.fn<
+        Promise<{ id: string }>,
+        [
+          {
+            data: Pick<
+              RefreshTokenRow,
+              'token' | 'familyId' | 'organizationId'
+            >;
+          },
+        ]
+      >(),
+      updateMany: jest.fn<
+        Promise<{ count: number }>,
+        [{ where: RefreshLookup; data: Partial<RefreshTokenRow> }]
+      >(),
     },
     organizationUser: { findFirst: jest.fn() },
     organization: { findUnique: jest.fn() },
-    user: { findUnique: jest.fn() },
+  };
+  const prisma = {
+    refreshToken: { findUnique: jest.fn() },
+    $transaction: jest.fn(),
   };
 
   beforeEach(() => {
     jest.resetAllMocks();
-    prisma.refreshToken.create.mockResolvedValue({ id: 'rt-new' });
-    prisma.refreshToken.update.mockResolvedValue({ id: 'rt-1' });
-    prisma.organizationUser.findFirst.mockResolvedValue({
+    prisma.$transaction.mockImplementation(
+      (work: (client: typeof tx) => unknown) => work(tx),
+    );
+    tx.$queryRaw.mockResolvedValue([]);
+    tx.refreshToken.create.mockResolvedValue({ id: 'rt-new' });
+    tx.refreshToken.updateMany.mockResolvedValue({ count: 1 });
+    tx.organizationUser.findFirst.mockResolvedValue({
       organizationId: ORG_B,
       role: 'CASHIER',
       isPrimaryOwner: false,
     });
-    prisma.organization.findUnique.mockResolvedValue({
+    tx.organization.findUnique.mockResolvedValue({
       id: ORG_B,
       plan: 'PRO',
       status: 'ACTIVE',
       trialEndsAt: null,
       billingStatus: 'ACTIVE',
     });
-    jwtService = new JwtService({ secret: 'refresh-grace-test-secret' });
-    service = new AuthService(prisma as never, jwtService);
+    const fixtureKey = 'refresh-grace-test-secret';
+    jwtService = new JwtService({ secret: fixtureKey });
+    service = new AuthService(
+      prisma as never,
+      jwtService,
+      new ConfigService({ JWT_SECRET: fixtureKey }),
+    );
   });
+
+  function seed(presented: RefreshTokenRow, ...otherRows: RefreshTokenRow[]) {
+    prisma.refreshToken.findUnique.mockResolvedValue({
+      id: presented.id,
+      userId: presented.userId,
+    });
+    tx.refreshToken.findUnique.mockImplementation(({ where }) => {
+      const { expiresAt, ...scope } = where;
+      return Promise.resolve(
+        [presented, ...otherRows].find(
+          (candidate) =>
+            (!expiresAt || candidate.expiresAt > expiresAt.gt) &&
+            Object.entries(scope).every(
+              ([key, value]) =>
+                candidate[key as keyof RefreshTokenRow] === value,
+            ),
+        ) ?? null,
+      );
+    });
+  }
+
+  function rotated(overrides: Partial<RefreshTokenRow> = {}) {
+    return row({
+      revokedAt: new Date(Date.now() - 1000),
+      revocationCause: 'rotated',
+      ...overrides,
+    });
+  }
+
+  async function issueSuccessor() {
+    seed(row());
+    const pair = await service.refresh(RAW_TOKEN);
+    return {
+      pair,
+      successor: row({ id: 'rt-2', token: sha256(pair.refreshToken) }),
+    };
+  }
+
+  function expectNoWrites() {
+    expect(tx.refreshToken.create).not.toHaveBeenCalled();
+    expect(tx.refreshToken.updateMany).not.toHaveBeenCalled();
+  }
+
+  async function expectGraceRejected() {
+    await expect(service.refresh(RAW_TOKEN)).rejects.toThrow(
+      'Refresh token revoked',
+    );
+    expectNoWrites();
+  }
 
   function decodeOrg(accessToken: string): string | null {
     return jwtService.verify<{ organizationId: string | null }>(accessToken)
       .organizationId;
   }
 
-  it('refills a rotated row only from its own user, family and organization, keeping the organization', async () => {
-    prisma.refreshToken.findUnique.mockResolvedValue(
-      row({
-        revokedAt: new Date(Date.now() - 1000),
-        revocationCause: 'rotated',
-      }),
-    );
-    prisma.refreshToken.findFirst.mockResolvedValue(
-      row({ id: 'rt-2', token: sha256('sibling-tab') }),
-    );
+  it('reissues the exact live successor in the same family and organization without writing again', async () => {
+    const { pair, successor } = await issueSuccessor();
+    expect(tx.refreshToken.create.mock.calls[0]?.[0].data).toMatchObject({
+      token: successor.token,
+      familyId: FAMILY,
+      organizationId: ORG_B,
+    });
+    tx.refreshToken.findUnique.mockClear();
+    seed(rotated(), successor);
 
-    const pair = await service.refresh(RAW_TOKEN);
+    const refill = await service.refresh(RAW_TOKEN);
 
-    expect(decodeOrg(pair.accessToken)).toBe(ORG_B);
-    expect(prisma.refreshToken.findFirst).toHaveBeenCalledWith(
-      expect.objectContaining({
-        where: expect.objectContaining({
-          userId: MEMBER.id,
-          familyId: FAMILY,
-          organizationId: ORG_B,
-          revokedAt: null,
-        }),
-      }),
-    );
-    // The successor itself must still be inside its own lifetime.
-    const selector = prisma.refreshToken.findFirst.mock.calls[0][0] as {
-      where: { expiresAt: { gt: Date } };
-    };
-    expect(selector.where.expiresAt.gt).toBeInstanceOf(Date);
-    expect(prisma.refreshToken.create).toHaveBeenCalledWith(
-      expect.objectContaining({
-        data: expect.objectContaining({
-          organizationId: ORG_B,
-          familyId: FAMILY,
-        }),
-      }),
-    );
-    expect(prisma.refreshToken.update).toHaveBeenCalledWith(
-      expect.objectContaining({
-        where: expect.objectContaining({ id: 'rt-2' }),
-        data: expect.objectContaining({
-          revocationCause: 'rotated',
-          familyId: FAMILY,
-        }),
-      }),
-    );
+    expect(refill.refreshToken).toBe(pair.refreshToken);
+    expect(decodeOrg(refill.accessToken)).toBe(ORG_B);
+    const lookup = tx.refreshToken.findUnique.mock.calls[1]?.[0].where;
+    expect(lookup).toMatchObject({
+      token: successor.token,
+      userId: MEMBER.id,
+      familyId: FAMILY,
+      organizationId: ORG_B,
+      revokedAt: null,
+    });
+    expect(lookup?.expiresAt?.gt).toBeInstanceOf(Date);
+    expect(tx.refreshToken.create).toHaveBeenCalledTimes(1);
+    expect(tx.refreshToken.updateMany).toHaveBeenCalledTimes(1);
   });
 
-  it('issues nothing when the presented family has no active row, even with other sessions active', async () => {
-    prisma.refreshToken.findUnique.mockResolvedValue(
-      row({
-        revokedAt: new Date(Date.now() - 1000),
-        revocationCause: 'rotated',
-      }),
-    );
-    prisma.refreshToken.findFirst.mockResolvedValue(null);
+  it.each([
+    ['another family', { familyId: 'other-family' }],
+    ['another organization', { organizationId: ORG_A }],
+  ])('rejects a candidate in %s without writing', async (_scope, overrides) => {
+    const { successor } = await issueSuccessor();
+    tx.refreshToken.create.mockClear();
+    tx.refreshToken.updateMany.mockClear();
+    seed(rotated(), { ...successor, ...overrides });
 
-    await expect(service.refresh(RAW_TOKEN)).rejects.toThrow(
-      'Refresh token revoked',
-    );
-    expect(prisma.refreshToken.create).not.toHaveBeenCalled();
+    await expectGraceRejected();
   });
 
-  it('still rejects a token revoked by logout before consulting the family selector', async () => {
-    prisma.refreshToken.findUnique.mockResolvedValue(
-      row({
-        revokedAt: new Date(Date.now() - 1000),
-        revocationCause: 'logout',
-      }),
-    );
+  it('rejects a token revoked by logout without looking for a successor', async () => {
+    seed(rotated({ revocationCause: 'logout' }));
 
-    await expect(service.refresh(RAW_TOKEN)).rejects.toThrow(
-      'Refresh token revoked',
-    );
-    expect(prisma.refreshToken.findFirst).not.toHaveBeenCalled();
-    expect(prisma.refreshToken.create).not.toHaveBeenCalled();
+    await expectGraceRejected();
+    expect(tx.refreshToken.findUnique).toHaveBeenCalledTimes(1);
   });
 
-  it('fails closed for a revoked row that carries no family provenance', async () => {
-    prisma.refreshToken.findUnique.mockResolvedValue(
-      row({
-        familyId: null,
-        revokedAt: new Date(Date.now() - 1000),
-        revocationCause: 'rotated',
-      }),
+  it('fails closed for a historical rotated row without a verifiable successor', async () => {
+    seed(
+      rotated({ familyId: null }),
+      row({ id: 'rt-legacy', familyId: null, token: sha256('unrelated') }),
     );
 
-    await expect(service.refresh(RAW_TOKEN)).rejects.toThrow(
-      'Refresh token revoked',
-    );
-    expect(prisma.refreshToken.create).not.toHaveBeenCalled();
+    await expectGraceRejected();
   });
 
-  it('rejects an expired presented rotated row inside the grace window and issues nothing', async () => {
-    prisma.refreshToken.findUnique.mockResolvedValue(
-      row({
-        expiresAt: new Date(Date.now() - 1000),
-        revokedAt: new Date(Date.now() - 1000),
-        revocationCause: 'rotated',
-      }),
-    );
-    prisma.refreshToken.findFirst.mockResolvedValue(row({ id: 'rt-2' }));
+  it('rejects an expired presented rotated row inside the grace window', async () => {
+    seed(rotated({ expiresAt: new Date(Date.now() - 1000) }));
 
-    await expect(service.refresh(RAW_TOKEN)).rejects.toThrow(
-      'Refresh token expired',
-    );
-    expect(prisma.refreshToken.create).not.toHaveBeenCalled();
+    await expectGraceRejected();
+    expect(tx.refreshToken.findUnique).toHaveBeenCalledTimes(1);
   });
 
   it('rejects an expired active token (unchanged)', async () => {
-    prisma.refreshToken.findUnique.mockResolvedValue(
-      row({ expiresAt: new Date(Date.now() - 1000) }),
-    );
+    seed(row({ expiresAt: new Date(Date.now() - 1000) }));
 
     await expect(service.refresh(RAW_TOKEN)).rejects.toThrow(
       'Refresh token expired',
     );
-    expect(prisma.refreshToken.create).not.toHaveBeenCalled();
+    expectNoWrites();
   });
 
   it('rejects a rotated row beyond the grace window instead of stretching the deadline', async () => {
-    prisma.refreshToken.findUnique.mockResolvedValue(
-      row({
+    seed(
+      rotated({
         revokedAt: new Date(Date.now() - REFRESH_REUSE_GRACE_MS - 1000),
-        revocationCause: 'rotated',
       }),
     );
 
-    await expect(service.refresh(RAW_TOKEN)).rejects.toThrow(
-      'Refresh token revoked',
-    );
-    expect(prisma.refreshToken.create).not.toHaveBeenCalled();
+    await expectGraceRejected();
+    expect(tx.refreshToken.findUnique).toHaveBeenCalledTimes(1);
   });
 
   it('rotates an active legacy row under a deterministic family and records the resolved organization', async () => {
     const legacy = row({ organizationId: null, familyId: null });
-    prisma.refreshToken.findUnique.mockResolvedValue(legacy);
-    prisma.organizationUser.findFirst.mockResolvedValue({
+    seed(legacy);
+    tx.organizationUser.findFirst.mockResolvedValue({
       organizationId: ORG_A,
       role: 'CASHIER',
       isPrimaryOwner: false,
     });
-    prisma.organization.findUnique.mockResolvedValue({
+    tx.organization.findUnique.mockResolvedValue({
       id: ORG_A,
       plan: 'PRO',
       status: 'ACTIVE',
@@ -288,41 +318,31 @@ describe('AuthService.refresh — grace eligibility (spec S1)', () => {
     const pair = await service.refresh(RAW_TOKEN);
 
     expect(decodeOrg(pair.accessToken)).toBe(ORG_A);
-    expect(prisma.refreshToken.create).toHaveBeenCalledWith(
-      expect.objectContaining({
-        data: expect.objectContaining({
-          organizationId: ORG_A,
-          familyId: legacy.id,
-        }),
-      }),
-    );
-    expect(prisma.refreshToken.update).toHaveBeenCalledWith(
-      expect.objectContaining({
-        where: expect.objectContaining({ id: legacy.id }),
-        data: expect.objectContaining({
-          familyId: legacy.id,
-          organizationId: ORG_A,
-        }),
-      }),
-    );
+    expect(tx.refreshToken.create.mock.calls[0]?.[0].data).toMatchObject({
+      organizationId: ORG_A,
+      familyId: legacy.id,
+    });
+    const claim = tx.refreshToken.updateMany.mock.calls[0]?.[0];
+    expect(claim?.where).toEqual({ id: legacy.id, revokedAt: null });
+    expect(claim?.data).toMatchObject({
+      familyId: legacy.id,
+      organizationId: ORG_A,
+      revocationCause: 'rotated',
+    });
   });
 
   it('keeps the platform null organization and the family for a SuperAdmin rotation', async () => {
-    prisma.refreshToken.findUnique.mockResolvedValue(
-      row({ user: SUPER_ADMIN, organizationId: null }),
+    seed(
+      row({ user: SUPER_ADMIN, userId: SUPER_ADMIN.id, organizationId: null }),
     );
 
     const pair = await service.refresh(RAW_TOKEN);
 
     expect(decodeOrg(pair.accessToken)).toBeNull();
-    expect(prisma.organizationUser.findFirst).not.toHaveBeenCalled();
-    expect(prisma.refreshToken.create).toHaveBeenCalledWith(
-      expect.objectContaining({
-        data: expect.objectContaining({
-          organizationId: null,
-          familyId: FAMILY,
-        }),
-      }),
-    );
+    expect(tx.organizationUser.findFirst).not.toHaveBeenCalled();
+    expect(tx.refreshToken.create.mock.calls[0]?.[0].data).toMatchObject({
+      organizationId: null,
+      familyId: FAMILY,
+    });
   });
 });
