@@ -18,12 +18,14 @@ export const UNLIMITED_STOCK = Number.MAX_SAFE_INTEGER;
  * Minimal structural shape the helpers read. `type` also accepts a plain
  * `string` so raw API payloads and structural card props stay assignable
  * without a cast: only this module decides what the value means. An absent
- * `tracksStock` means tracked, matching the database default.
+ * `tracksStock` means tracked, matching the database default. An absent
+ * `availableStock` means the payload predates the server figure.
  */
 export type StockSubject = {
   type?: ProductType | string | null;
   tracksStock?: boolean | null;
   stock?: number;
+  availableStock?: number | null;
 };
 
 /** True only for sold labour. An item with no type is merchandise. */
@@ -47,4 +49,16 @@ export function tracksStock(item: StockSubject): boolean {
 export function effectiveStock(item: StockSubject): number {
   if (!tracksStock(item)) return UNLIMITED_STOCK;
   return item.stock ?? 0;
+}
+
+/**
+ * The units that may still leave: the server's `availableStock` (physical stock
+ * minus the units other orders reserved, projected for the active site), which
+ * is the only authority on reservations — never recompute it here. A real zero
+ * is a zero, so the physical stock is a fallback only for payloads that predate
+ * the field, and a service or untracked item keeps its unbounded ceiling.
+ */
+export function sellableStock(item: StockSubject): number {
+  if (!tracksStock(item)) return UNLIMITED_STOCK;
+  return item.availableStock ?? effectiveStock(item);
 }
