@@ -16,9 +16,11 @@ export const ACCESS_TOKEN_TTL_MS = ACCESS_TOKEN_TTL_SECONDS * 1000;
  *
  * Tabs sharing a session keep per-tab in-memory access tokens that expire
  * simultaneously; the losing tab presents a refresh token another tab's
- * rotation just revoked. While a NEWER active refresh-token row for the same
- * user exists within this window, refresh() rotates from that row instead of
- * failing the tab with 401. Beyond the window, presentation of a revoked
- * token is a genuine reuse signal and stays a 401.
+ * rotation just revoked. While the presented row's own session family still
+ * has an active row with the same user and organization, refresh() rotates
+ * from that row instead of failing the tab with 401. The window starts at the
+ * rotation of the presented row, so later rotations of the family never
+ * stretch an older token's deadline; beyond the window, presentation of a
+ * revoked token is a genuine reuse signal and stays a 401 (AUDIT-FINDING-001).
  */
 export const REFRESH_REUSE_GRACE_MS = 60_000;
