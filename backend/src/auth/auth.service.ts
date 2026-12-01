@@ -228,6 +228,12 @@ export class AuthService {
     },
     ipAddress?: string,
     userAgent?: string,
+    /**
+     * Session family carried over by a rotation. A fresh issuance (login,
+     * organization selection, password change) starts a new random family so
+     * its lineage is never shared with another session.
+     */
+    familyId: string = crypto.randomBytes(16).toString('hex'),
   ) {
     const payload = {
       sub: user.id,
@@ -255,6 +261,7 @@ export class AuthService {
         userId: user.id,
         token: refreshTokenHash,
         organizationId: orgUser.organizationId,
+        familyId,
         expiresAt,
         ipAddress: ipAddress ?? null,
         userAgent: userAgent ?? null,
@@ -310,10 +317,10 @@ export class AuthService {
 
     if (refreshToken.revokedAt) {
       // Concurrent-tab reuse grace (design D3.2): tabs sharing a session may
-      // present a token another tab's rotation just revoked. While a NEWER
-      // active row for the same user was created within the grace window,
-      // rotate from that row instead of killing the tab with 401. Beyond the
-      // window this is a genuine reuse signal.
+      // present a token another tab's rotation just revoked. While the
+      // presented row's OWN session family still has an active row, rotate
+      // from that row instead of killing the tab with 401. Beyond the window
+      // this is a genuine reuse signal.
       //
       // SEC-005: the grace applies ONLY to revocations caused by rotation.
       // A token revoked by logout or by a global revocation is an explicit
@@ -323,12 +330,38 @@ export class AuthService {
         throw new UnauthorizedException('Refresh token revoked');
       }
 
+      // The presented row must still be inside its own lifetime: a rotated
+      // token that already expired grants nothing, however fresh the family's
+      // active row is.
+      if (refreshToken.expiresAt < new Date()) {
+        throw new UnauthorizedException('Refresh token expired');
+      }
+
+      // AUDIT-FINDING-001: the grace is family- and organization-scoped. A
+      // revoked row whose lineage predates the family column cannot prove it
+      // belongs to any session, so it fails closed rather than recovering
+      // through another session's active row.
+      if (!refreshToken.familyId) {
+        throw new UnauthorizedException('Refresh token revoked');
+      }
+
+      // The window starts at the moment THIS row was rotated, not at the
+      // creation of whatever row is active now: a family that keeps rotating
+      // must not stretch an old revoked token's deadline indefinitely.
+      if (
+        refreshToken.revokedAt.getTime() <
+        Date.now() - REFRESH_REUSE_GRACE_MS
+      ) {
+        throw new UnauthorizedException('Refresh token revoked');
+      }
+
       const replacement = await this.prisma.refreshToken.findFirst({
         where: {
           userId: refreshToken.userId,
+          familyId: refreshToken.familyId,
+          organizationId: refreshToken.organizationId,
           revokedAt: null,
           expiresAt: { gt: new Date() },
-          createdAt: { gte: new Date(Date.now() - REFRESH_REUSE_GRACE_MS) },
         },
         include: { user: true },
         orderBy: { createdAt: 'desc' },
@@ -364,18 +397,34 @@ export class AuthService {
       throw new UnauthorizedException('User inactive');
     }
 
+    // Legacy rows (and pre-family rows rotated by this code path) acquire
+    // their lineage here: the row's own id is the deterministic family, and
+    // both the revoked predecessor and its successor persist it, so a later
+    // replay can only refill inside this chain.
+    const familyId = refreshToken.familyId ?? refreshToken.id;
+
     // SuperAdmin bypass
     if (refreshToken.user.isSuperAdmin) {
       // Revocar token anterior
       await this.prisma.refreshToken.update({
         where: { id: refreshToken.id },
-        data: { revokedAt: new Date(), revocationCause: 'rotated' },
+        data: {
+          revokedAt: new Date(),
+          revocationCause: 'rotated',
+          familyId,
+        },
       });
 
-      return this.generateTokenPair(refreshToken.user, {
-        organizationId: null,
-        role: 'SUPER_ADMIN' as const,
-      });
+      return this.generateTokenPair(
+        refreshToken.user,
+        {
+          organizationId: null,
+          role: 'SUPER_ADMIN' as const,
+        },
+        undefined,
+        undefined,
+        familyId,
+      );
     }
 
     // Resolve the org context from the token row (design D3.1): rows issued
@@ -413,13 +462,28 @@ export class AuthService {
       throw new UnauthorizedException('Organization is suspended');
     }
 
-    // Revocar token anterior
+    // Revocar token anterior. A legacy row whose organization was null gets
+    // the resolved organization recorded here — only when it rotates — so the
+    // revoked predecessor and its successor describe the same session scope.
     await this.prisma.refreshToken.update({
       where: { id: refreshToken.id },
-      data: { revokedAt: new Date(), revocationCause: 'rotated' },
+      data: {
+        revokedAt: new Date(),
+        revocationCause: 'rotated',
+        familyId,
+        ...(refreshToken.organizationId === null
+          ? { organizationId: orgUser.organizationId }
+          : {}),
+      },
     });
 
-    return this.generateTokenPair(refreshToken.user, orgUser);
+    return this.generateTokenPair(
+      refreshToken.user,
+      orgUser,
+      undefined,
+      undefined,
+      familyId,
+    );
   }
 
   /**
