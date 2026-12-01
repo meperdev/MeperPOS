@@ -39,14 +39,14 @@ come from the site the till sells from, and the product detail payload carries
 the organization aggregate, which hides a shortage that another site's units
 would cover. Each resumed line therefore loads
 `GET /products/:id/stock-by-site` alongside the existing detail read: a tracked
-item is capped by the row whose `locationId` is the active site (a real `0` is a
-zero), and if that row is absent or the read fails the resume stops with
-`No se pudo confirmar la disponibilidad en esta sede. Intenta reanudar la venta
-de nuevo.` The aggregate is never substituted, the cart is never replaced and
-the paused draft is never deleted, so the operator can retry. A service or
+item is capped by the row whose `locationId` is the active site. A missing row
+or a product reported missing (HTTP 404) restores that line at zero available,
+so the cashier can remove it and keep the rest of the sale. If the read fails
+otherwise, the resume stops with `No se pudo confirmar la disponibilidad en esta
+sede. Intenta reanudar la venta de nuevo.` The aggregate is never substituted;
+that failure leaves the cart and draft untouched for retry. A service or
 untracked item needs no site row and keeps its unbounded ceiling, and a failed
-detail read still falls back to the paused snapshot for pricing once the site
-availability is known.
+detail read can still use the paused snapshot for pricing.
 
 With the site figure loaded, a resume keeps every stored line and quantity and
 — only when a line now exceeds that availability — shows the existing warning
@@ -68,5 +68,6 @@ resumed draft whose detail payload says 10 organization-wide while its own site
 reports 2, keeping the five paused units, warning about the two available ones,
 and refusing both the payment dialog and the financing confirmation until the
 line is reviewed down; the phone drawer staying open through that refusal; a
-site read that fails leaving the draft intact and succeeding on retry; and the
-legacy paused-line backfill using the server figure.
+missing row or product removable without losing other lines; a temporary read
+failure leaving the draft intact for retry; and the legacy backfill using the
+server figure.

@@ -1,5 +1,6 @@
 "use client";
 
+import { isAxiosError } from "axios";
 import {
   useState,
   useCallback,
@@ -1205,7 +1206,9 @@ function POSWorkspace({
             api
               .get<ProductSiteStock[]>(`/products/${item.productId}/stock-by-site`)
               .then((res) => res.data)
-              .catch(() => null),
+              .catch((error: unknown) =>
+                isAxiosError(error) && error.response?.status === 404 ? [] : null,
+              ),
           ]);
           return { freshProduct, siteBalance };
         }),
@@ -1217,9 +1220,8 @@ function POSWorkspace({
         toast.info(RESUME_NEEDS_EMPTY_CART);
         return;
       }
-      // A tracked item is capped by THIS site's balance. Unknown availability is
-      // never replaced by the aggregate: the resume stops and keeps the draft, so
-      // the operator retries instead of charging units another site holds.
+      // A failed read keeps the draft for retry. A confirmed absence stays in
+      // the restored cart at zero, so the cashier can remove just that line.
       const availability: number[] = [];
       for (const { freshProduct, siteBalance } of freshLines) {
         if (!tracksStock(freshProduct)) {
@@ -1227,16 +1229,14 @@ function POSWorkspace({
           availability.push(sellableStock(freshProduct));
           continue;
         }
-        const siteRow = siteBalance?.find(
-          (site) => site.locationId === activeSiteId,
-        );
-        if (!siteRow) {
+        if (siteBalance === null) {
           toast.error(
             "No se pudo confirmar la disponibilidad en esta sede. Intenta reanudar la venta de nuevo.",
           );
           return;
         }
-        availability.push(siteRow.availableStock);
+        const siteRow = siteBalance.find((site) => site.locationId === activeSiteId);
+        availability.push(siteRow?.availableStock ?? 0);
       }
       const repricedCart = resumedSale.cart.map((item, index) => {
         const freshProduct = freshLines[index].freshProduct;

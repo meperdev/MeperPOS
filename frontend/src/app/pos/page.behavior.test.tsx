@@ -2934,6 +2934,54 @@ describe("POS reserved availability (S6)", () => {
     expect(screen.queryByRole("dialog", { name: "Carrito de compras" })).not.toBeNull();
   });
 
+  it.each(["missing site row", "deleted product"])(
+    "allows removing a permanently unavailable line without losing the draft's other lines: %s",
+    async (absence) => {
+      const removed = makeProduct("removed", "Producto sin saldo", { salePrice: 1000 });
+      const healthy = makeProduct("healthy", "Producto disponible", { salePrice: 2000 });
+      const draft = pausedSaleWith(removed, 2);
+      draft.cart.push(pausedSaleWith(healthy, 1).cart[0]);
+      pausedSalesState.list = [draft];
+      resumeSaleMock.mockReturnValue(draft);
+      apiGetMock.mockImplementation((url: string) => {
+        if (url.startsWith("/products/removed")) {
+          if (absence === "deleted product") {
+            return Promise.reject(Object.assign(new Error("Not found"), {
+              isAxiosError: true,
+              response: { status: 404 },
+            }));
+          }
+          return Promise.resolve(url.endsWith("/stock-by-site")
+            ? { data: [siteStockRow("site-b", 10)] }
+            : { data: removed });
+        }
+        return Promise.resolve(url.endsWith("/stock-by-site")
+          ? { data: [siteStockRow("site-a", 2)] }
+          : { data: healthy });
+      });
+      renderWithProducts([healthy]);
+      await userEvent.click(screen.getByRole("button", { name: "Reanudar (1)" }));
+      await userEvent.click(screen.getByRole("button", { name: "Reanudar" }));
+
+      const remove = await screen.findByRole("button", { name: "Eliminar Producto sin saldo" });
+      expect(deletePausedSaleMock).toHaveBeenCalledWith("paused-reserved");
+      expect(toastState.warning).toHaveBeenCalledWith(
+        "La disponibilidad cambió desde que pausaste la venta",
+        { description: "Producto sin saldo: 0 disponibles de 2 Revisa el carrito antes de cobrar." },
+      );
+      const checkout = screen.getByRole("button", { name: /finalizar venta/i });
+      await userEvent.click(checkout);
+      expect(screen.queryByRole("button", { name: "Confirmar pago" })).toBeNull();
+      expect(createSaleMutateMock).not.toHaveBeenCalled();
+
+      await userEvent.click(remove);
+      expect(screen.getByRole("button", { name: "Eliminar Producto disponible" })).toBeTruthy();
+      expect(screen.getByTestId("pos-cart-total").textContent).toBe(formatCurrency(2000));
+      await userEvent.click(checkout);
+      expect(await screen.findByRole("button", { name: "Confirmar pago" })).toBeTruthy();
+    },
+  );
+
   it("keeps the draft and lets the resume retry when the site balance is unavailable", async () => {
     const pausedProduct = makeProduct("paused", "Producto Pausado", { salePrice: 1000 });
     const draft = pausedSaleWith(pausedProduct, 2);
