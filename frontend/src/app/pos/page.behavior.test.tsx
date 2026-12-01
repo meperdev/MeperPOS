@@ -3140,6 +3140,181 @@ describe("POS paused sale removal (inline confirm)", () => {
   });
 });
 
+describe("POS paused sale resume keeps the live cart (S8)", () => {
+  // Scope tuple the page derives: [userId, organizationId, siteId].
+  const DRAFT_KEY = `pos_paused_sales:${JSON.stringify(["user-a", "org-a", "site-a"])}`;
+  const RESUME_BLOCKED_MESSAGE =
+    "Pausa o vacía el carrito actual antes de reanudar una venta";
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    pausedSalesState.list = [];
+    // The real hook owns the drafts here: the bug deleted the stored draft, and
+    // a mocked hook could not show that deletion at all.
+    pausedSalesState.real = true;
+    localStorage.removeItem(DRAFT_KEY);
+  });
+
+  afterEach(() => {
+    cleanup();
+    pausedSalesState.real = false;
+    localStorage.removeItem(DRAFT_KEY);
+  });
+
+  function draftOf(product: Product) {
+    return {
+      id: "paused-live-guard",
+      customerId: "",
+      // A draft-level discount: applying the draft to the live cart would
+      // change its total even when the lines were not replaced.
+      discountAmount: 500,
+      pausedAt: "2026-08-25T10:00:00.000Z",
+      cart: [
+        {
+          productId: product.id,
+          product,
+          quantity: 1,
+          unitPrice: product.salePrice,
+          originalUnitPrice: product.salePrice,
+          discountAmount: 0,
+          availableStock: 10,
+        },
+      ],
+    };
+  }
+
+  function renderWithProducts(list: Product[]) {
+    useProductsMock.mockReturnValue({
+      data: { data: list, meta: { total: list.length, page: 1, limit: 20, totalPages: 1 } },
+      isLoading: false,
+      isFetching: false,
+    });
+    return render(<POSPage />);
+  }
+
+  it("refuses to resume over a live cart and keeps that cart and the draft", async () => {
+    const liveProduct = makeProduct("live-1", "Producto en curso", { salePrice: 1000 });
+    const pausedProduct = makeProduct("paused-guard", "Producto Pausado", { salePrice: 7000 });
+    const draft = draftOf(pausedProduct);
+    localStorage.setItem(DRAFT_KEY, JSON.stringify([draft]));
+    // The repricing request is available: what the fix must prevent is the
+    // cart write that followed it, not a failing fetch.
+    apiGetMock.mockResolvedValue({ data: pausedProduct });
+
+    renderWithProducts([liveProduct]);
+    await userEvent.click(screen.getByRole("button", { name: "Producto en curso" }));
+    expect(screen.getByText("1 en carrito")).toBeTruthy();
+
+    await userEvent.click(screen.getByRole("button", { name: "Reanudar (1)" }));
+    await userEvent.click(screen.getByRole("button", { name: "Reanudar" }));
+
+    // The live cart still holds exactly its own line, at its own total: the
+    // draft's line and its discount never reached it.
+    expect(screen.getAllByTestId("line-unit-price")).toHaveLength(1);
+    expect(screen.getByTestId("line-unit-price").textContent).toContain(
+      formatCurrency(1000),
+    );
+    expect(screen.getByTestId("pos-cart-total").textContent).toBe(formatCurrency(1000));
+    // The draft is still stored for this scope…
+    expect(localStorage.getItem(DRAFT_KEY)).toBe(JSON.stringify([draft]));
+    // …the refusal comes before any repricing request leaves the page…
+    expect(apiGetMock).not.toHaveBeenCalled();
+    // …and the cashier is told what to do first.
+    expect(toastState.info).toHaveBeenCalledWith(RESUME_BLOCKED_MESSAGE);
+  });
+
+  it("keeps the cart and the draft when a tile tap lands during the awaited repricing", async () => {
+    const liveProduct = makeProduct("live-2", "Producto en curso", { salePrice: 1000 });
+    const pausedProduct = makeProduct("paused-late", "Producto Pausado", { salePrice: 7000 });
+    const draft = draftOf(pausedProduct);
+    localStorage.setItem(DRAFT_KEY, JSON.stringify([draft]));
+
+    let resolveProduct!: (value: { data: Product }) => void;
+    const response = new Promise<{ data: Product }>((resolve) => { resolveProduct = resolve; });
+    apiGetMock.mockImplementationOnce(() => response);
+
+    renderWithProducts([liveProduct]);
+    await userEvent.click(screen.getByRole("button", { name: "Reanudar (1)" }));
+    await userEvent.click(screen.getByRole("button", { name: "Reanudar" }));
+    expect(apiGetMock).toHaveBeenCalledWith("/products/paused-late");
+
+    // The repricing waits one request per line, and the grid stays live while it
+    // does: this tap is a real cart producer running inside that window.
+    await userEvent.click(screen.getByRole("button", { name: "Producto en curso" }));
+    expect(screen.getByText("1 en carrito")).toBeTruthy();
+
+    await act(async () => resolveProduct({ data: pausedProduct }));
+
+    // The line the cashier added meanwhile survives the settled repricing…
+    expect(screen.getAllByTestId("line-unit-price")).toHaveLength(1);
+    expect(screen.getByTestId("pos-cart-total").textContent).toBe(formatCurrency(1000));
+    // …the draft it came from is still stored…
+    expect(localStorage.getItem(DRAFT_KEY)).toBe(JSON.stringify([draft]));
+    // …and the second refusal is announced the same way as the first.
+    expect(toastState.info).toHaveBeenCalledWith(RESUME_BLOCKED_MESSAGE);
+  });
+
+  it("drops the previous cart's undo offer when a resume replaces it", async () => {
+    const liveProduct = makeProduct("live-3", "Producto en curso", { salePrice: 1000 });
+    const pausedProduct = makeProduct("paused-undo", "Producto Pausado", { salePrice: 7000 });
+    const draft = draftOf(pausedProduct);
+    localStorage.setItem(DRAFT_KEY, JSON.stringify([draft]));
+    apiGetMock.mockResolvedValue({ data: pausedProduct });
+
+    renderWithProducts([liveProduct]);
+    await userEvent.click(screen.getByRole("button", { name: "Producto en curso" }));
+    // Emptying the cart by deleting its last line is the documented way into a
+    // resume, and it leaves the removal offer open behind it.
+    await userEvent.click(
+      screen.getByRole("button", { name: "Eliminar Producto en curso" }),
+    );
+    expect(screen.getByRole("button", { name: "Deshacer" })).toBeTruthy();
+
+    await userEvent.click(screen.getByRole("button", { name: "Reanudar (1)" }));
+    await userEvent.click(screen.getByRole("button", { name: "Reanudar" }));
+
+    await waitFor(() => {
+      expect(screen.getByTestId("line-unit-price").textContent).toContain(
+        formatCurrency(7000),
+      );
+    });
+    // The offer belonged to the sale that was just replaced, so it is gone…
+    expect(screen.queryByRole("button", { name: "Deshacer" })).toBeNull();
+    expect(screen.queryByText("Producto en curso eliminado")).toBeNull();
+    // …and its line cannot be applied into the resumed cart.
+    expect(screen.getAllByTestId("line-unit-price")).toHaveLength(1);
+    expect(screen.getByTestId("pos-cart-total").textContent).toBe(formatCurrency(6500));
+  });
+
+  it("keeps the current undo offer when the resume does not complete", async () => {
+    const liveProduct = makeProduct("live-4", "Producto en curso", { salePrice: 1000 });
+    const pausedProduct = makeProduct("paused-fail", "Producto Pausado", { salePrice: 7000 });
+    // This resume dies before it can restore anything: the draft it names is no
+    // longer readable, so the page takes its existing error path.
+    pausedSalesState.real = false;
+    pausedSalesState.list = [draftOf(pausedProduct)];
+    resumeSaleMock.mockImplementation(() => {
+      throw new Error("Paused sale not found");
+    });
+
+    renderWithProducts([liveProduct]);
+    await userEvent.click(screen.getByRole("button", { name: "Producto en curso" }));
+    await userEvent.click(
+      screen.getByRole("button", { name: "Eliminar Producto en curso" }),
+    );
+    expect(screen.getByRole("button", { name: "Deshacer" })).toBeTruthy();
+
+    await userEvent.click(screen.getByRole("button", { name: "Reanudar (1)" }));
+    await userEvent.click(screen.getByRole("button", { name: "Reanudar" }));
+    expect(toastState.error).toHaveBeenCalledWith("Paused sale not found");
+
+    // A resume that restored nothing must not take the current offer away.
+    await userEvent.click(screen.getByRole("button", { name: "Deshacer" }));
+    expect(screen.getAllByTestId("line-unit-price")).toHaveLength(1);
+    expect(screen.getByTestId("pos-cart-total").textContent).toBe(formatCurrency(1000));
+  });
+});
+
 describe("POS phone layout (S3.3)", () => {
   afterEach(() => {
     cleanup();
