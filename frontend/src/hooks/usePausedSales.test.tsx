@@ -156,6 +156,35 @@ describe("usePausedSales — deduplicate identical paused sales", () => {
     expect(result.current.pausedSales.map(({ id }) => id)).toEqual([draftId]);
   });
 
+  it("backfills a legacy line from the server availability, not the physical stock", () => {
+    // A draft saved before lines carried `availableStock`: 10 on the shelf, 2 free.
+    const product = { ...makeProduct("p1", 8000), stock: 10, availableStock: 2 };
+    localStorage.setItem(
+      scopedStorageKey,
+      JSON.stringify([
+        {
+          id: "legacy-line",
+          customerId: "",
+          discountAmount: 0,
+          pausedAt: "2026-08-25T16:37:24.000Z",
+          cart: [
+            {
+              productId: "p1",
+              product,
+              quantity: 1,
+              unitPrice: 8000,
+              originalUnitPrice: 8000,
+              discountAmount: 0,
+            },
+          ],
+        },
+      ]),
+    );
+    const { result } = renderHook(() => usePausedSales(scope));
+
+    expect(result.current.getPausedSale("legacy-line").cart[0].availableStock).toBe(2);
+  });
+
   it("clears only the drafts encoded for the signing-out user", () => {
     // Written through the hook, so this test cannot pass on a key format the
     // hook does not actually use.

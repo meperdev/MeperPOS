@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   effectiveStock,
   isService,
+  sellableStock,
   tracksStock,
   UNLIMITED_STOCK,
 } from "./product-type";
@@ -44,6 +45,41 @@ describe("product-type (frontend twin of the backend stock rule)", () => {
 
   it("keeps a real zero stock for an untyped item", () => {
     expect(effectiveStock({ stock: 0 })).toBe(0);
+  });
+});
+
+describe("sellableStock", () => {
+  it("prefers the server's reservation-aware availability", () => {
+    expect(
+      sellableStock({ type: "PRODUCT", stock: 10, availableStock: 3 }),
+    ).toBe(3);
+  });
+
+  it("keeps a real zero availability instead of falling back to physical stock", () => {
+    expect(
+      sellableStock({ type: "PRODUCT", stock: 10, availableStock: 0 }),
+    ).toBe(0);
+  });
+
+  it("falls back to the physical stock only when the payload has no availability", () => {
+    expect(sellableStock({ type: "PRODUCT", stock: 10 })).toBe(10);
+    expect(
+      sellableStock({ type: "PRODUCT", stock: 10, availableStock: null }),
+    ).toBe(10);
+  });
+
+  it("keeps a service and untracked merchandise sellable whatever the numbers say", () => {
+    expect(
+      sellableStock({ type: "SERVICE", stock: 0, availableStock: 0 }),
+    ).toBe(UNLIMITED_STOCK);
+    expect(
+      sellableStock({
+        type: "PRODUCT",
+        tracksStock: false,
+        stock: 4,
+        availableStock: 0,
+      }),
+    ).toBe(UNLIMITED_STOCK);
   });
 });
 

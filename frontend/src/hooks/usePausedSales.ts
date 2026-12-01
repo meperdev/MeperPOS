@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { safeGetItem, safeRemoveItem, safeSetItem } from "@/lib/utils";
-import { effectiveStock } from "@/lib/product-type";
+import { sellableStock } from "@/lib/product-type";
 import type { CartItem } from "@/types";
 
 export interface PausedSale {
@@ -184,7 +184,7 @@ export function usePausedSales(scope: string) {
     // Backfill availableStock for paused sales saved before the field existed
     const migratedCart = sale.cart.map((item) => ({
       ...item,
-      availableStock: item.availableStock ?? effectiveStock(item.product),
+      availableStock: item.availableStock ?? sellableStock(item.product),
     }));
 
     return { ...sale, cart: migratedCart };

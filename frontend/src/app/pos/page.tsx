@@ -59,8 +59,9 @@ import {
 import { cn, formatCurrency, safeGetItem, safeSetItem } from "@/lib/utils";
 import { toCheckoutCents } from "@/lib/pos-checkout-money";
 import { haptic } from "@/lib/haptics";
-import { effectiveStock } from "@/lib/product-type";
+import { sellableStock, tracksStock } from "@/lib/product-type";
 import type { CartItem, Product, Sale } from "@/types";
+import type { ProductSiteStock } from "@/hooks/useProductStock";
 import { useToast } from "@/contexts/ToastContext";
 import { useAuth } from "@/contexts/AuthContext";
 import { hasAnyRole } from "@/lib/auth";
@@ -145,7 +146,8 @@ function addCartLine(
   product: Product,
   quantity: number,
 ): { cart: CartItem[]; changed: boolean } {
-  const stock = effectiveStock(product);
+  // The server's availability, not the shelf count: reserved units cannot leave.
+  const stock = sellableStock(product);
   if (stock <= 0) return { cart, changed: false };
 
   const existing = cart.find((item) => item.productId === product.id);
@@ -461,6 +463,19 @@ function POSWorkspace({
     if (!scopeIsCurrent()) return false;
     if (!eligible) toast.error("El cobro no está habilitado para esta sede");
     return eligible;
+  };
+  /**
+   * A resumed draft can hold more units than the server now lets leave. Both
+   * ways of committing the cart — payment and financing — wait for the cashier
+   * to review the line down to the availability, so both entry points answer
+   * with this one gate instead of a copy each.
+   */
+  const reviewCartBeforeCommit = () => {
+    if (!cart.some((item) => item.quantity > item.availableStock)) return false;
+    toast.error(
+      "Revisa el carrito: hay líneas con más cantidad que la disponible",
+    );
+    return true;
   };
   const posLoanAttemptRef = useRef<{ key: string; signature: string } | null>(
     null,
@@ -810,7 +825,7 @@ function POSWorkspace({
         return;
       }
 
-      if (effectiveStock(product) <= 0) {
+      if (sellableStock(product) <= 0) {
         setScanFeedback({
           tone: "warning",
           message: `${product.name} no tiene stock disponible.`,
@@ -820,7 +835,7 @@ function POSWorkspace({
       }
 
       const existingItem = cart.find((item) => item.productId === product.id);
-      if (existingItem && existingItem.quantity >= effectiveStock(product)) {
+      if (existingItem && existingItem.quantity >= sellableStock(product)) {
         setScanFeedback({
           tone: "warning",
           message: `${product.name} ya alcanzó el stock máximo en el carrito.`,
@@ -1163,23 +1178,55 @@ function POSWorkspace({
       // Re-derive each line's price from the product's CURRENT state so a
       // promo changed/removed while the sale sat paused reprices before
       // checkout (stale rebates shrink to the new unit price instead of
-      // going negative). Mirrors the availableStock backfill precedent.
-      const freshProducts = await Promise.all(
-        resumedSale.cart.map((item) =>
-          api
-            .get<Product>(`/products/${item.productId}`)
-            .then((res) => res.data)
-            .catch(() => item.product),
-        ),
+      // going negative). Mirrors the availableStock backfill precedent. The
+      // active site's balance is read alongside it: the detail payload carries
+      // the organization aggregate, which can hide this site's shortage.
+      const freshLines = await Promise.all(
+        resumedSale.cart.map(async (item) => {
+          const [freshProduct, siteBalance] = await Promise.all([
+            api
+              .get<Product>(`/products/${item.productId}`)
+              .then((res) => res.data)
+              .catch(() => item.product),
+            api
+              .get<ProductSiteStock[]>(`/products/${item.productId}/stock-by-site`)
+              .then((res) => res.data)
+              .catch(() => null),
+          ]);
+          return { freshProduct, siteBalance };
+        }),
       );
       if (!scopeIsCurrent() || cartIsLocked()) return;
+      // A tracked item is capped by THIS site's balance. Unknown availability is
+      // never replaced by the aggregate: the resume stops and keeps the draft, so
+      // the operator retries instead of charging units another site holds.
+      const availability: number[] = [];
+      for (const { freshProduct, siteBalance } of freshLines) {
+        if (!tracksStock(freshProduct)) {
+          // A service or untracked item has no ceiling and needs no site row.
+          availability.push(sellableStock(freshProduct));
+          continue;
+        }
+        const siteRow = siteBalance?.find(
+          (site) => site.locationId === activeSiteId,
+        );
+        if (!siteRow) {
+          toast.error(
+            "No se pudo confirmar la disponibilidad en esta sede. Intenta reanudar la venta de nuevo.",
+          );
+          return;
+        }
+        availability.push(siteRow.availableStock);
+      }
       const repricedCart = resumedSale.cart.map((item, index) => {
-        const freshProduct = freshProducts[index] ?? item.product;
+        const freshProduct = freshLines[index].freshProduct;
         const unitPrice = freshProduct.effectiveSalePrice ?? freshProduct.salePrice;
         return {
           ...item,
           product: freshProduct,
-          availableStock: effectiveStock(freshProduct),
+          // The active site's net availability, re-read for this resume:
+          // reservations taken while the sale sat paused can leave less.
+          availableStock: availability[index],
           unitPrice,
           originalUnitPrice: freshProduct.salePrice,
           discountAmount: Math.min(
@@ -1192,6 +1239,25 @@ function POSWorkspace({
       setSelectedCustomer(resumedSale.customerId);
       setDiscountAmount(resumedSale.discountAmount);
       setShowPausedSalesModal(false);
+      // The stored quantities are kept as they were: the cashier reviews the
+      // shortage here, and checkout waits for that review, so a draft is never
+      // silently clamped or thrown away behind their back.
+      const shortages = repricedCart.filter(
+        (item) => item.quantity > item.availableStock,
+      );
+      if (shortages.length > 0) {
+        toast.warning(
+          "La disponibilidad cambió desde que pausaste la venta",
+          {
+            description: `${shortages
+              .map(
+                (item) =>
+                  `${item.product.name}: ${item.availableStock} disponibles de ${item.quantity}`,
+              )
+              .join(" ")} Revisa el carrito antes de cobrar.`,
+          },
+        );
+      }
       // The source draft leaves its scope only once the awaited cart has been
       // restored here; an interrupted resume must keep the original draft.
       deletePausedSale(saleId);
@@ -1214,7 +1280,10 @@ function POSWorkspace({
   const openPaymentModal = () => {
     // The mobile drawer's checkout lands here too, so the lock is taken at the
     // entry point rather than only on the desktop button.
-    if (cartIsLocked()) return;
+    if (cartIsLocked()) return false;
+    // A line over its availability waits for the cashier's review, not for the
+    // payment dialog; the stored cart stays exactly as it was.
+    if (reviewCartBeforeCommit()) return false;
     setPaymentMethods([
       {
         type: selectedPaymentMethod,
@@ -1222,6 +1291,18 @@ function POSWorkspace({
       },
     ]);
     setShowPaymentModal(true);
+    return true;
+  };
+
+  /**
+   * The cart panel and the phone drawer both reach the financing confirmation
+   * here. It reports whether the dialog opened, so the drawer can keep itself
+   * (and its origin flag) untouched when the review gate refuses.
+   */
+  const openFinanceConfirm = () => {
+    if (reviewCartBeforeCommit()) return false;
+    setShowFinanceConfirm(true);
+    return true;
   };
 
   const selectedCustomerName = selectedCustomer
@@ -1534,7 +1615,7 @@ function POSWorkspace({
                 {/* Financed sale: quiet secondary action, far from the checkout button */}
                 <button
                   type="button"
-                  onClick={() => setShowFinanceConfirm(true)}
+                  onClick={openFinanceConfirm}
                   disabled={cart.length === 0 || !selectedCustomer || cartLocked}
                   title={
                     !selectedCustomer
@@ -1637,13 +1718,14 @@ function POSWorkspace({
           }}
           onRemoveFromCart={removeFromCart}
           onCheckout={() => {
-            setIsMobileCartOpen(false);
-            openPaymentModal();
+            // Close the drawer only once the payment dialog is actually open: a
+            // refused cart review must leave the cashier on the quantity.
+            if (openPaymentModal()) setIsMobileCartOpen(false);
           }}
           onFinance={() => {
+            if (!openFinanceConfirm()) return;
             setOpenedFromMobileCart(true);
             setIsMobileCartOpen(false);
-            setShowFinanceConfirm(true);
           }}
           canFinance={Boolean(selectedCustomer) && !cartLocked}
           isFinancing={createPosLoan.isPending}

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, cleanup, fireEvent, render, renderHook, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import userEvent from "@testing-library/user-event";
 import {
@@ -430,6 +430,7 @@ vi.mock("@/hooks/useSettings", () => ({
 const toastState = vi.hoisted(() => ({
   success: vi.fn(),
   error: vi.fn(),
+  warning: vi.fn(),
   info: vi.fn(),
 }));
 
@@ -527,6 +528,52 @@ function makeSale(): Sale {
     updatedAt: "2026-01-01T00:00:00.000Z",
   };
 }
+
+/** One row of `GET /products/:id/stock-by-site`, the resume's per-site balance. */
+function siteStockRow(locationId: string, availableStock: number) {
+  return {
+    locationId,
+    name: `Sede ${locationId}`,
+    type: "STORE",
+    isDefault: locationId === "site-a",
+    stock: availableStock,
+    reservedStock: 0,
+    availableStock,
+  };
+}
+
+/**
+ * The resume reads the detail payload for pricing and the active site's balance
+ * for availability. Route both, so a fixture that only cares about prices does
+ * not have to answer the site read.
+ */
+function mockResumeReads(
+  product: Product,
+  availableStock = product.availableStock ?? product.stock,
+) {
+  apiGetMock.mockImplementation((url: unknown) =>
+    Promise.resolve(
+      typeof url === "string" && url.endsWith("/stock-by-site")
+        ? { data: [siteStockRow("site-a", availableStock)] }
+        : { data: product },
+    ),
+  );
+}
+
+/**
+ * A resume reads the active site's balance next to the product detail. Default
+ * that balance to plenty so only the fixtures that pin a real site shortage, or
+ * an unavailable site read, have to answer it; per-test overrides still win.
+ */
+beforeEach(() => {
+  apiGetMock.mockImplementation((url: unknown) =>
+    Promise.resolve(
+      typeof url === "string" && url.endsWith("/stock-by-site")
+        ? { data: [siteStockRow("site-a", 10)] }
+        : { data: makeProduct("fresh", "Producto fresco") },
+    ),
+  );
+});
 
 describe("POS site scope", () => {
   beforeEach(() => {
@@ -1885,7 +1932,7 @@ describe("POS behavior evidence (#19, #18)", () => {
     };
     pausedSalesState.list = [pausedSale];
     resumeSaleMock.mockReturnValue(pausedSale);
-    apiGetMock.mockResolvedValue({ data: product });
+    mockResumeReads(product);
     useProductsMock.mockReturnValue({
       data: { data: [product], meta: { total: 1, page: 1, limit: 20, totalPages: 1 } },
       isLoading: false,
@@ -2696,9 +2743,9 @@ describe("POS promotion pricing (#74)", () => {
       ],
     });
     // Promo was removed while paused: list price is now 5000, no offer.
-    apiGetMock.mockResolvedValue({
-      data: makeProduct("promo-stale", "Producto Pausado", { salePrice: 5000 }),
-    });
+    mockResumeReads(
+      makeProduct("promo-stale", "Producto Pausado", { salePrice: 5000 }),
+    );
 
     await userEvent.click(screen.getByRole("button", { name: "Reanudar (1)" }));
     await userEvent.click(screen.getByRole("button", { name: "Reanudar" }));
@@ -2715,6 +2762,213 @@ describe("POS promotion pricing (#74)", () => {
     expect(screen.getByTestId("line-discount").textContent).toContain(
       formatCurrency(5000),
     );
+  });
+});
+
+describe("POS reserved availability (S6)", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    resetDynamicChunks();
+    pausedSalesState.list = [];
+  });
+
+  afterEach(() => {
+    cleanup();
+    pausedSalesState.list = [];
+  });
+
+  function renderWithProducts(list: Product[]) {
+    useProductsMock.mockReturnValue({
+      data: { data: list, meta: { total: list.length, page: 1, limit: 20, totalPages: 1 } },
+      isLoading: false,
+      isFetching: false,
+    });
+    return render(<POSPage />);
+  }
+
+  it("caps the cart at the server availability instead of the physical stock", async () => {
+    // 10 on the shelf, 3 already reserved by other orders: only 3 can leave.
+    renderWithProducts([
+      makeProduct("reserved", "Producto Reservado", { stock: 10, availableStock: 3 }),
+    ]);
+
+    const tile = screen.getByRole("button", { name: "Producto Reservado" });
+    for (let tap = 0; tap < 8; tap += 1) await userEvent.click(tile);
+
+    expect(screen.getByRole<HTMLInputElement>("textbox", { name: "Cantidad" })).toHaveValue("3");
+  });
+
+  it("refuses a scanned product whose whole physical stock is reserved", async () => {
+    renderWithProducts([makeProduct("base", "Producto Base")]);
+    quickSearchMutateMock.mockResolvedValue(
+      makeProduct("scanned", "Producto Reservado", { stock: 10, availableStock: 0 }),
+    );
+
+    await userEvent.type(
+      screen.getByPlaceholderText("Escanear o buscar por nombre, SKU o código..."),
+      "7701234567890{enter}",
+    );
+
+    expect(
+      await screen.findByText("Producto Reservado no tiene stock disponible."),
+    ).toBeTruthy();
+    expect(screen.queryByText("1 en carrito")).toBeNull();
+  });
+
+  function pausedSaleWith(product: Product, quantity: number) {
+    return {
+      id: "paused-reserved",
+      customerId: "",
+      discountAmount: 0,
+      pausedAt: "2026-08-25T10:00:00.000Z",
+      cart: [
+        {
+          productId: product.id,
+          product,
+          quantity,
+          unitPrice: product.salePrice,
+          originalUnitPrice: product.salePrice,
+          discountAmount: 0,
+          availableStock: 10,
+        },
+      ],
+    };
+  }
+
+  // The audit case: 5 units were paused, this site now has only 2 free while the
+  // organization-wide aggregate still shows 10 — another site holds the rest.
+  async function resumeIntoShortage() {
+    const pausedProduct = makeProduct("paused", "Producto Pausado", { salePrice: 1000 });
+    const draft = pausedSaleWith(pausedProduct, 5);
+    pausedSalesState.list = [draft];
+    resumeSaleMock.mockReturnValue(draft);
+    apiGetMock.mockImplementation((url: unknown) =>
+      Promise.resolve(
+        typeof url === "string" && url.endsWith("/stock-by-site")
+          ? { data: [siteStockRow("site-b", 50), siteStockRow("site-a", 2)] }
+          : { data: { ...pausedProduct, stock: 10, availableStock: 10 } },
+      ),
+    );
+    renderWithProducts([makeProduct("base", "Producto Base")]);
+
+    await userEvent.click(screen.getByRole("button", { name: "Reanudar (1)" }));
+    await userEvent.click(screen.getByRole("button", { name: "Reanudar" }));
+    await waitFor(() => {
+      expect(apiGetMock).toHaveBeenCalledWith("/products/paused");
+    });
+  }
+
+  it("keeps a resumed cart's stored quantity and reports the shortage", async () => {
+    await resumeIntoShortage();
+
+    // The stored cart is reviewed, never silently clamped or discarded.
+    expect(screen.getByRole<HTMLInputElement>("textbox", { name: "Cantidad" })).toHaveValue("5");
+    expect(toastState.warning).toHaveBeenCalledTimes(1);
+    const [title, options] = toastState.warning.mock.calls[0] as [
+      string,
+      { description: string },
+    ];
+    expect(title).toBe("La disponibilidad cambió desde que pausaste la venta");
+    expect(options.description).toContain("Producto Pausado: 2 disponibles de 5");
+  });
+
+  it("requires reviewing an over-availability line before checkout", async () => {
+    await resumeIntoShortage();
+
+    await userEvent.click(screen.getByRole("button", { name: /finalizar venta/i }));
+
+    expect(createSaleMutateMock).not.toHaveBeenCalled();
+    expect(screen.queryByRole("button", { name: "Confirmar pago" })).toBeNull();
+    expect(toastState.error).toHaveBeenCalledWith(
+      "Revisa el carrito: hay líneas con más cantidad que la disponible",
+    );
+
+    // The cashier reviews the line down to the availability; checkout opens.
+    const quantity = screen.getByRole<HTMLInputElement>("textbox", { name: "Cantidad" });
+    await userEvent.clear(quantity);
+    await userEvent.type(quantity, "2");
+    await userEvent.click(screen.getByRole("button", { name: /finalizar venta/i }));
+
+    expect(await screen.findByRole("button", { name: "Confirmar pago" })).toBeTruthy();
+  });
+
+  it("blocks the finance confirmation while a line exceeds the availability", async () => {
+    await resumeIntoShortage();
+    await userEvent.click(screen.getByRole("button", { name: /sin cliente/i }));
+    await userEvent.click(screen.getByText("Ana Perez"));
+
+    await userEvent.click(screen.getByRole("button", { name: "Financiar" }));
+
+    // The phone drawer's finance action goes through the same gate as this one.
+    expect(screen.queryByRole("dialog", { name: "Confirmar venta financiada" })).toBeNull();
+    expect(createPosLoanMutateMock).not.toHaveBeenCalled();
+    expect(toastState.error).toHaveBeenCalledWith(
+      "Revisa el carrito: hay líneas con más cantidad que la disponible",
+    );
+  });
+
+  it("keeps the phone cart drawer open when the shortage refuses financing", async () => {
+    await resumeIntoShortage();
+    const openCartDrawer = async () => {
+      await userEvent.click(screen.getByRole("button", { name: /ver carrito/i }));
+      return screen.findByRole("dialog", { name: "Carrito de compras" });
+    };
+
+    // Pick a customer in the drawer, which closes it, then reopen it.
+    const drawer = await openCartDrawer();
+    await userEvent.click(
+      within(drawer).getByRole("button", { name: /sin cliente/i }),
+    );
+    await userEvent.click(screen.getByText("Ana Perez"));
+    const reopened = await openCartDrawer();
+
+    await userEvent.click(
+      within(reopened).getByRole("button", { name: "Financiar" }),
+    );
+
+    expect(toastState.error).toHaveBeenCalledWith(
+      "Revisa el carrito: hay líneas con más cantidad que la disponible",
+    );
+    // The same guard, and the drawer stays where the cashier can fix the quantity.
+    expect(screen.queryByRole("dialog", { name: "Confirmar venta financiada" })).toBeNull();
+    expect(screen.queryByRole("dialog", { name: "Carrito de compras" })).not.toBeNull();
+  });
+
+  it("keeps the draft and lets the resume retry when the site balance is unavailable", async () => {
+    const pausedProduct = makeProduct("paused", "Producto Pausado", { salePrice: 1000 });
+    const draft = pausedSaleWith(pausedProduct, 2);
+    pausedSalesState.list = [draft];
+    resumeSaleMock.mockReturnValue(draft);
+    let siteReads = 0;
+    apiGetMock.mockImplementation((url: unknown) => {
+      if (typeof url === "string" && url.endsWith("/stock-by-site")) {
+        siteReads += 1;
+        return siteReads === 1
+          ? Promise.reject(new Error("site read failed"))
+          : Promise.resolve({ data: [siteStockRow("site-a", 2)] });
+      }
+      return Promise.resolve({ data: { ...pausedProduct, stock: 10, availableStock: 10 } });
+    });
+    renderWithProducts([makeProduct("base", "Producto Base")]);
+
+    await userEvent.click(screen.getByRole("button", { name: "Reanudar (1)" }));
+    await userEvent.click(screen.getByRole("button", { name: "Reanudar" }));
+
+    // Never the organization aggregate, and never a dropped draft: the operator retries.
+    await waitFor(() => {
+      expect(toastState.error).toHaveBeenCalledWith(
+        "No se pudo confirmar la disponibilidad en esta sede. Intenta reanudar la venta de nuevo.",
+      );
+    });
+    expect(deletePausedSaleMock).not.toHaveBeenCalled();
+    expect(screen.queryByText("1 en carrito")).toBeNull();
+
+    await userEvent.click(screen.getByRole("button", { name: "Reanudar" }));
+
+    await waitFor(() => {
+      expect(screen.getByRole("textbox", { name: "Cantidad" })).toHaveValue("2");
+    });
+    expect(deletePausedSaleMock).toHaveBeenCalledWith("paused-reserved");
   });
 });
 
@@ -2776,7 +3030,7 @@ describe("POS cart financing (pos-loan-initiation)", () => {
     };
     pausedSalesState.list = [paused];
     resumeSaleMock.mockReturnValue(paused);
-    apiGetMock.mockResolvedValue({ data: product });
+    mockResumeReads(product);
   }
 
   async function resumePausedCart() {
@@ -3128,7 +3382,7 @@ describe("POS paused sale removal (inline confirm)", () => {
   it("removes the source draft only after the resumed cart is restored", async () => {
     const product = renderWithPausedSale();
     resumeSaleMock.mockReturnValue(pausedSale(product));
-    apiGetMock.mockResolvedValue({ data: product });
+    mockResumeReads(product);
     await openPausedSales();
 
     await userEvent.click(screen.getByRole("button", { name: "Reanudar" }));
