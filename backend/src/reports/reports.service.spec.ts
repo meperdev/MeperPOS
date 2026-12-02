@@ -33,6 +33,7 @@ describe('ReportsService', () => {
     expensePayment: {
       findMany: jest.fn(),
     },
+    expense: { findMany: jest.fn() },
     payrollCashOutflow: {
       findMany: jest.fn(),
     },
@@ -86,6 +87,93 @@ describe('ReportsService', () => {
     await expect(
       service.getSalesByPaymentMethod('org-1', '2026-03-10', '2026-03-05'),
     ).rejects.toBeInstanceOf(BadRequestException);
+  });
+
+  it.each([
+    ['2024-01-01', '2025-01-01'],
+    ['2024-01-01', undefined],
+    ['2024-01-01', 'not-a-date'],
+  ])(
+    'rejects an economic report over one year before querying data (%s → %s)',
+    async (start, end) => {
+      jest.useFakeTimers().setSystemTime(new Date('2025-01-02T05:00:00.000Z'));
+      prismaMock.sale.findMany.mockResolvedValue([]);
+      prismaMock.expense.findMany.mockResolvedValue([]);
+      try {
+        await expect(
+          service.getFinancialOverview('org-1', start, end),
+        ).rejects.toMatchObject({
+          status: 400,
+          message: 'El rango del reporte no puede superar 366 días.',
+        });
+        expect(prismaMock.sale.findMany).not.toHaveBeenCalled();
+        expect(prismaMock.expense.findMany).not.toHaveBeenCalled();
+      } finally {
+        jest.useRealTimers();
+      }
+    },
+  );
+
+  it('runs exactly two scoped sales and expense reads for a leap-year economic report', async () => {
+    prismaMock.sale.findMany.mockResolvedValue([]);
+    prismaMock.expense.findMany.mockResolvedValue([]);
+    const result = await service.getFinancialOverview(
+      'org-1',
+      '2024-01-01',
+      '2024-12-31',
+    );
+    expect(result.appliedRange).toMatchObject({
+      startDate: '2024-01-01',
+      endDate: '2024-12-31',
+    });
+    expect(result.comparisonRange).toMatchObject({
+      startDate: '2022-12-31',
+      endDate: '2023-12-31',
+    });
+    expect(prismaMock.sale.findMany).toHaveBeenCalledTimes(2);
+    expect(prismaMock.expense.findMany).toHaveBeenCalledTimes(2);
+    for (const [gte, lte] of [
+      [new Date('2024-01-01T05:00:00Z'), new Date('2025-01-01T04:59:59.999Z')],
+      [new Date('2022-12-31T05:00:00Z'), new Date('2024-01-01T04:59:59.999Z')],
+    ]) {
+      const window = { gte, lte };
+      expect(prismaMock.sale.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: {
+            organizationId: 'org-1',
+            OR: [
+              { createdAt: window },
+              { cancelledAt: window },
+              {
+                inventoryMovements: {
+                  some: { type: 'RETURN', createdAt: window },
+                },
+              },
+            ],
+          },
+        }),
+      );
+    }
+    expect(
+      prismaMock.expense.findMany.mock.calls.map(([query]) => query.where),
+    ).toEqual([
+      {
+        organizationId: 'org-1',
+        active: true,
+        date: {
+          gte: new Date('2024-01-01T00:00:00Z'),
+          lte: new Date('2024-12-31T23:59:59.999Z'),
+        },
+      },
+      {
+        organizationId: 'org-1',
+        active: true,
+        date: {
+          gte: new Date('2022-12-31T00:00:00Z'),
+          lte: new Date('2023-12-31T23:59:59.999Z'),
+        },
+      },
+    ]);
   });
 
   it('rejects dashboard KPIs without an organization context', async () => {

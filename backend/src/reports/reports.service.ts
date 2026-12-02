@@ -154,6 +154,15 @@ export interface AppliedRangeMeta {
 
 const DEFAULT_COMPARISON_DAYS = 30;
 const ONE_DAY_MS = 24 * 60 * 60 * 1000;
+export const MAX_REPORT_RANGE_DAYS = 366;
+
+function validateReportDuration(durationMs: number): void {
+  if (durationMs > MAX_REPORT_RANGE_DAYS * ONE_DAY_MS) {
+    throw new BadRequestException(
+      `El rango del reporte no puede superar ${MAX_REPORT_RANGE_DAYS} días.`,
+    );
+  }
+}
 
 // ─── Helper ───────────────────────────────────────────────────────────────────
 
@@ -161,11 +170,13 @@ function validateDateRange(startDate?: string, endDate?: string): void {
   const start = parseBogotaStartOfDay(startDate);
   const end = parseBogotaEndOfDay(endDate);
 
-  if (start && end && end < start) {
+  if (!start || !end) return;
+  if (end < start) {
     throw new BadRequestException(
       'La fecha de fin no puede ser anterior a la fecha de inicio.',
     );
   }
+  validateReportDuration(end.getTime() - start.getTime() + 1);
 }
 
 function buildAppliedRange(
@@ -227,12 +238,12 @@ function buildComparisonPeriod(
 ): ComparisonPeriod {
   const now = new Date();
   const parsedStart = parseBogotaStartOfDay(startDate);
-  const parsedEnd = parseBogotaEndOfDay(endDate) ?? now;
+  const parsedEnd = parseBogotaEndOfDay(endDate);
 
+  let currentEnd = parsedEnd ?? now;
   let currentStart =
     parsedStart ??
-    new Date(parsedEnd.getTime() - DEFAULT_COMPARISON_DAYS * ONE_DAY_MS + 1);
-  let currentEnd = parsedEnd;
+    new Date(currentEnd.getTime() - DEFAULT_COMPARISON_DAYS * ONE_DAY_MS + 1);
 
   if (currentStart.getTime() > currentEnd.getTime()) {
     const temp = currentStart;
@@ -244,6 +255,8 @@ function buildComparisonPeriod(
     ONE_DAY_MS,
     currentEnd.getTime() - currentStart.getTime() + 1,
   );
+  // A start-only comparison ends today; bound it as well as explicit ranges.
+  if (parsedStart && !parsedEnd) validateReportDuration(durationMs);
 
   const previousEnd = new Date(currentStart.getTime() - 1);
   const previousStart = new Date(previousEnd.getTime() - durationMs + 1);
