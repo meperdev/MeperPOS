@@ -1836,9 +1836,12 @@ describe("POS behavior evidence (#19, #18)", () => {
     expect(await screen.findByRole("region", { name: "Venta registrada" })).toBeTruthy();
   });
 
-  it("mints a new request key when only the payment split changes after a failure", async () => {
+  it("mints a new request key when only the payment split changes after a definitive rejection", async () => {
     createSaleMutateMock
-      .mockRejectedValueOnce(new Error("network"))
+      .mockRejectedValueOnce(Object.assign(new Error("Rejected"), {
+        isAxiosError: true,
+        response: { status: 400, data: { message: "Pago rechazado" } },
+      }))
       .mockResolvedValueOnce(makeSale());
     useProductsMock.mockReturnValue({
       data: { data: [makeProduct("1", "Producto Checkout")], meta: { total: 1, page: 1, limit: 20, totalPages: 1 } },
@@ -2781,33 +2784,39 @@ describe("POS promotion pricing (#74)", () => {
     expect(newRequest.requestKey).not.toBe(oldRequest.requestKey);
   });
 
-  it("reuses the checkout key after a lost response if only the catalog assertion changes", async () => {
-    const product = makeProduct("promo-replay", "Producto vigente");
+  it.each([
+    { tender: "Efectivo", percentage: false },
+    { tender: "Tarjeta", percentage: true },
+  ])("recovers the original $tender attempt before reviewing a changed catalog", async ({ tender, percentage }) => {
+    const initial = percentage ? 10000 : 1000;
+    const product = makeProduct("promo-replay", "Producto vigente", { salePrice: initial });
     renderWithProducts([product]);
     createSaleMutateMock.mockRejectedValueOnce(new Error("network")).mockResolvedValue(makeSale());
     const open = () => userEvent.click(screen.getByRole("button", { name: /finalizar venta/i }));
-    const payWithSameCash = async () => {
-      await userEvent.click(await screen.findByRole("button", { name: "Entregar efectivo" }));
-      await userEvent.click(screen.getByRole("button", { name: "Confirmar pago" }));
-    };
 
     await userEvent.click(screen.getByRole("button", { name: product.name }));
+    if (percentage) {
+      await userEvent.click(screen.getByTitle("Descuento"));
+      await userEvent.click(screen.getByRole("button", { name: "10%" }));
+      await userEvent.click(screen.getByRole("button", { name: "Aplicar descuento" }));
+    }
+    await userEvent.click(screen.getByRole("button", { name: tender }));
     await open();
-    await payWithSameCash();
-    await waitFor(() => expect(toastState.error).toHaveBeenCalledWith("Error al realizar la venta"));
-    await userEvent.click(screen.getByRole("button", { name: "Cerrar pago" }));
-    makeProduct(product.id, product.name, { effectiveSalePrice: 999.99 });
-    await open();
-    await waitFor(() => expect(screen.getByTestId("pos-cart-total").textContent).toBe(formatCurrency(999.99)));
+    if (!percentage) await userEvent.click(await screen.findByRole("button", { name: "Entregar efectivo" }));
+    await userEvent.click(screen.getByRole("button", { name: "Confirmar pago" }));
+    await waitFor(() => expect(toastState.error).toHaveBeenCalled());
     expect(createSaleMutateMock).toHaveBeenCalledTimes(1);
+    await userEvent.click(screen.getByRole("button", { name: "Cerrar pago" }));
+    makeProduct(product.id, product.name, { effectiveSalePrice: initial * 0.8 });
+    apiGetMock.mockClear();
     await open();
-    await payWithSameCash();
 
+    await waitFor(() => expect(createSaleMutateMock).toHaveBeenCalledTimes(2));
     const [first, retry] = createSaleMutateMock.mock.calls.map(([request]) => request);
-    expect(first.items[0].expectedUnitPrice).toBe(1000);
-    expect(retry.items[0].expectedUnitPrice).toBe(999.99);
-    expect(retry.payments).toEqual(first.payments);
-    expect(retry.requestKey).toBe(first.requestKey);
+    expect(first.items[0]).toMatchObject({ expectedUnitPrice: initial, discountAmount: percentage ? 1000 : 0 });
+    expect(first.requestKey).toBeTruthy();
+    expect(retry).toEqual(first);
+    expect(apiGetMock).not.toHaveBeenCalled();
     expect(await screen.findByRole("region", { name: "Venta registrada" })).toBeTruthy();
   });
 
@@ -2833,13 +2842,14 @@ describe("POS promotion pricing (#74)", () => {
     }));
   });
 
-  it("returns mobile checkout to the cart when the server refuses a stale price", async () => {
+  it.each([false, true])("returns mobile checkout to the cart on a stale price (recovery: %s)", async (recovery) => {
     const product = makeProduct("promo-mobile", "Producto vigente", { salePrice: 10000 });
     renderWithProducts([product]);
+    if (recovery) createSaleMutateMock.mockRejectedValueOnce(new Error("network"));
     createSaleMutateMock.mockRejectedValueOnce(Object.assign(new Error("Conflict"), {
       isAxiosError: true,
       response: { status: 409, data: { code: "SALE_PRICE_CHANGED" } },
-    }));
+    })).mockResolvedValueOnce(makeSale());
 
     await userEvent.click(screen.getByRole("button", { name: product.name }));
     await userEvent.click(screen.getByRole("button", { name: /ver carrito/i }));
@@ -2850,11 +2860,24 @@ describe("POS promotion pricing (#74)", () => {
     expect(screen.queryByRole("dialog", { name: "Carrito de compras" })).toBeNull();
     makeProduct(product.id, product.name, { salePrice: 10000, effectiveSalePrice: 8000 });
     await userEvent.click(confirm);
+    if (recovery) {
+      await waitFor(() => expect(toastState.error).toHaveBeenCalled());
+      await userEvent.click(confirm);
+      await waitFor(() => expect(createSaleMutateMock).toHaveBeenCalledTimes(2));
+      expect(createSaleMutateMock.mock.calls[1][0]).toEqual(createSaleMutateMock.mock.calls[0][0]);
+    }
 
     const reopened = await screen.findByRole("dialog", { name: "Carrito de compras" });
     expect(within(reopened).getByTestId("line-unit-price").textContent).toContain(formatCurrency(8000));
     expect(screen.queryByRole("button", { name: "Confirmar pago" })).toBeNull();
-    expect(createSaleMutateMock).toHaveBeenCalledTimes(1);
+    const refusedAttempts = recovery ? 2 : 1;
+    expect(createSaleMutateMock).toHaveBeenCalledTimes(refusedAttempts);
+    await userEvent.click(within(reopened).getByRole("button", { name: /cobrar/i }));
+    await userEvent.click(await screen.findByRole("button", { name: "Confirmar pago" }));
+    expect(await screen.findByRole("region", { name: "Venta registrada" })).toBeTruthy();
+    const next = createSaleMutateMock.mock.calls[refusedAttempts][0];
+    expect(next.requestKey).not.toBe(createSaleMutateMock.mock.calls[0][0].requestKey);
+    expect(next.payments).toEqual([{ method: "CARD", amount: 8000 }]);
   });
 
   it("keeps the cart and refuses checkout when the catalog price cannot be checked", async () => {

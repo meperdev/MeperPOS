@@ -416,6 +416,9 @@ function POSWorkspace({
     [scopeUserId, organizationId],
   );
   const createSale = useCreateSale(posScope, activeSiteId);
+  // Once dispatched, this body (including the key) owns the cart until the
+  // outcome is known. Promotions and their derived amounts cannot change it.
+  const checkoutAttemptRef = useRef<Parameters<typeof createSale.mutateAsync>[0] | null>(null);
   const [checkingOut, setCheckingOut] = useState(false);
   const checkingOutRef = useRef(false);
   const createPosLoan = useCreatePosLoan(posScope, activeSiteId);
@@ -441,7 +444,7 @@ function POSWorkspace({
   // re-render, so the refs set synchronously at the entry points are part of
   // the same answer.
   const cartIsLocked = () =>
-    cartLockedRef.current || checkingOutRef.current || financingRef.current;
+    cartLockedRef.current || checkingOutRef.current || financingRef.current || checkoutAttemptRef.current !== null;
   // Same reason as `cartLockedRef`: `addToCart` has to answer "did this change
   // anything?" before React has re-rendered, and the answer decides whether the
   // phone buzzes (S4.2). The mirror is synced in an effect to keep the render
@@ -486,14 +489,6 @@ function POSWorkspace({
     return true;
   };
   const posLoanAttemptRef = useRef<{ key: string; signature: string } | null>(
-    null,
-  );
-  // The ordinary checkout pins its idempotency key the same way: the key
-  // belongs to the exact request body it was minted for, so a retry of that same
-  // body after a lost response replays instead of selling twice, while any edit
-  // to the cart, customer, discount or payment split mints a new one. A success
-  // clears it so a second, deliberate sale never reuses the key.
-  const checkoutAttemptRef = useRef<{ key: string; signature: string } | null>(
     null,
   );
   const quickSearchProduct = useQuickSearchProduct({
@@ -986,45 +981,49 @@ function POSWorkspace({
 
   const handleCheckout = async () => {
     if (checkingOutRef.current || financingRef.current || cartLockedRef.current) return;
-    if (cart.length === 0) return;
-    const paidCents = paymentMethods.reduce(
-      (sum, method) => sum + toCheckoutCents(method.amount),
-      0,
-    );
-    if (paidCents < totalCents) {
-      toast.error("El monto total pagado debe cubrir el total de la venta");
-      return;
-    }
-    if (paymentMethods.length === 0) {
-      toast.error("Debes seleccionar al menos un metodo de pago");
-      return;
-    }
-    // Mirrors `SalesService.create` (S3 / D1). The server is the authority and
-    // rejects these splits anyway; answering here turns a 400 into the sentence
-    // that tells the cashier what to fix. Change is only ever cash, and on a
-    // positive total no tender may be surplus on its own.
-    const overpaidCents = paidCents - totalCents;
-    if (overpaidCents > 0 && !paymentMethods.some((method) => method.type === "CASH")) {
-      toast.error("Las tarjetas y transferencias no dan cambio");
-      return;
-    }
-    if (
-      overpaidCents > 0 &&
-      paymentMethods.some((method) =>
-        totalCents > 0
-          ? toCheckoutCents(method.amount) <= overpaidCents
-          : method.type !== "CASH",
-      )
-    ) {
-      toast.error("Sobra un pago: con los demás métodos ya se cubre el total");
-      return;
+    const pending = checkoutAttemptRef.current;
+    if (!pending) {
+      if (cart.length === 0) return;
+      const paidCents = paymentMethods.reduce(
+        (sum, method) => sum + toCheckoutCents(method.amount),
+        0,
+      );
+      if (paidCents < totalCents) {
+        toast.error("El monto total pagado debe cubrir el total de la venta");
+        return;
+      }
+      if (paymentMethods.length === 0) {
+        toast.error("Debes seleccionar al menos un metodo de pago");
+        return;
+      }
+      // Mirrors `SalesService.create` (S3 / D1). The server is the authority and
+      // rejects these splits anyway; answering here turns a 400 into the sentence
+      // that tells the cashier what to fix. Change is only ever cash, and on a
+      // positive total no tender may be surplus on its own.
+      const overpaidCents = paidCents - totalCents;
+      if (overpaidCents > 0 && !paymentMethods.some((method) => method.type === "CASH")) {
+        toast.error("Las tarjetas y transferencias no dan cambio");
+        return;
+      }
+      if (
+        overpaidCents > 0 &&
+        paymentMethods.some((method) =>
+          totalCents > 0
+            ? toCheckoutCents(method.amount) <= overpaidCents
+            : method.type !== "CASH",
+        )
+      ) {
+        toast.error("Sobra un pago: con los demás métodos ya se cubre el total");
+        return;
+      }
     }
     checkingOutRef.current = true;
     setCheckingOut(true);
     // Freeze the payload the cashier confirmed before the preflight is awaited:
     // the sale that leaves must describe this cart, this customer and these
     // tenders, never a later state that changed while it waited.
-    const request = {
+    const request = pending ?? {
+      requestKey: crypto.randomUUID(),
       customerId: selectedCustomer || undefined,
       items: cart.map((item) => ({
         productId: item.productId,
@@ -1042,26 +1041,14 @@ function POSWorkspace({
         amount: method.amount,
       })),
     };
-    // SEC-014: catalog assertions guard new writes but do not identify a sale.
-    // Keep the key for a retry of the same cart and tenders after a lost reply.
-    const signature = JSON.stringify(request, (key, value) =>
-      key === "expectedUnitPrice" ? undefined : value,
-    );
-    const attempt =
-      checkoutAttemptRef.current?.signature === signature
-        ? checkoutAttemptRef.current
-        : { key: crypto.randomUUID(), signature };
-    checkoutAttemptRef.current = attempt;
     try {
-      if (!(await verifySiteForPayment())) return;
-      // The intent that survived the preflight must still be the live one: an
-      // unmounted workspace or a superseded checkout must not charge.
+      if (!pending && !(await verifySiteForPayment())) return;
       if (!checkingOutRef.current || !scopeIsCurrent()) return;
-      const result = await createSale.mutateAsync({
-        ...request,
-        requestKey: attempt.key,
-      });
-      if (checkoutAttemptRef.current === attempt) checkoutAttemptRef.current = null;
+      checkoutAttemptRef.current = request;
+      // Server replay runs before catalog pricing or stock checks. Reuse the
+      // complete request, not a repriced body with the same key.
+      const result = await createSale.mutateAsync(request);
+      checkoutAttemptRef.current = null;
       if (!scopeIsCurrent()) return;
       setLastSale(result);
       setCart([]);
@@ -1075,12 +1062,24 @@ function POSWorkspace({
       setCurrentPage(1);
       setPaymentMethods([]);
       setShowPaymentModal(false);
+      setIsMobileCartOpen(false);
       setOpenedFromMobileCart(false);
       setShowReceiptModal(true);
     } catch (error) {
       if (!scopeIsCurrent()) return;
+      const status = isAxiosError(error) ? error.response?.status : undefined;
+      const submitted = checkoutAttemptRef.current === request;
       const details = getApiErrorDetails(error, "Error al realizar la venta");
-      if (details.code !== "SALE_PRICE_CHANGED") {
+      // Only the price conflict proves the retry reached pricing after finding
+      // no existing sale. A rejection before that lookup proves nothing.
+      const priceChanged = status === 409 && details.code === "SALE_PRICE_CHANGED";
+      const uncertainResponse = status === undefined || status === 408 || status >= 500;
+      if (submitted && (pending ? !priceChanged : uncertainResponse)) {
+        toast.error("No se pudo confirmar el cobro. Vuelve a finalizar la venta para recuperar el comprobante.");
+        return;
+      }
+      if (submitted) checkoutAttemptRef.current = null;
+      if (!priceChanged) {
         toast.error(details.message);
         return;
       }
@@ -1135,7 +1134,7 @@ function POSWorkspace({
    */
   const handleFinanceSale = async () => {
     // Single flight: a second confirmation must not start another initiation.
-    if (financingRef.current || checkingOutRef.current || cartLockedRef.current) return;
+    if (cartIsLocked()) return;
     if (cart.length === 0 || !selectedCustomer) return;
     financingRef.current = true;
     setFinancing(true);
@@ -1371,6 +1370,10 @@ function POSWorkspace({
   };
 
   const openPaymentModal = async () => {
+    if (checkoutAttemptRef.current) {
+      await handleCheckout();
+      return false;
+    }
     if (cartIsLocked() || reviewCartBeforeCommit()) return false;
     // Keep the same cart and tender while validating the catalog for either
     // checkout entry. A changed cart total needs another deliberate click.
@@ -1401,7 +1404,7 @@ function POSWorkspace({
    * (and its origin flag) untouched when the review gate refuses.
    */
   const openFinanceConfirm = () => {
-    if (reviewCartBeforeCommit()) return false;
+    if (cartIsLocked() || reviewCartBeforeCommit()) return false;
     setShowFinanceConfirm(true);
     return true;
   };
@@ -1975,7 +1978,9 @@ function POSWorkspace({
           total={total}
           selectedMethod={selectedPaymentMethod}
           paymentMethods={paymentMethods}
-          onPaymentMethodChange={setPaymentMethods}
+          onPaymentMethodChange={(methods) => {
+            if (!cartIsLocked()) setPaymentMethods(methods);
+          }}
           loading={checkingOut || createSale.isPending}
           customerName={
             selectedCustomer
