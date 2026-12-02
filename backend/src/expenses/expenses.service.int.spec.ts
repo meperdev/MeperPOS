@@ -1,3 +1,7 @@
+import { Test } from '@nestjs/testing';
+import { CacheService } from '../common/services/cache.service';
+import { CloudinaryService } from '../cloudinary/cloudinary.service';
+import { PrismaService } from '../prisma/prisma.service';
 import { formatDateInBogota } from '../common/utils/bogota-date';
 import { ExpensesService } from './expenses.service';
 import {
@@ -17,6 +21,7 @@ describe('ExpensesService — Integration (Isolation + Payments + Summary)', () 
   let userAId: string;
   let userBId: string;
   let service: ExpensesService;
+  const reportCache = new CacheService();
   let fixture: TwoOrgFixture;
   let labelArriendoId: string;
   let labelCajaMenorId: string;
@@ -56,10 +61,15 @@ describe('ExpensesService — Integration (Isolation + Payments + Summary)', () 
     userAId = fixture.userAId;
     userBId = fixture.userBId;
 
-    service = new ExpensesService(
-      prisma as never,
-      cloudinaryServiceMock as never,
-    );
+    const module = await Test.createTestingModule({
+      providers: [
+        ExpensesService,
+        { provide: PrismaService, useValue: prisma },
+        { provide: CloudinaryService, useValue: cloudinaryServiceMock },
+        { provide: CacheService, useValue: reportCache },
+      ],
+    }).compile();
+    service = module.get(ExpensesService);
 
     const [groupA, groupB] = await Promise.all([
       prisma.expenseGroup.create({
@@ -253,6 +263,42 @@ describe('ExpensesService — Integration (Isolation + Payments + Summary)', () 
       { labelId: labelCajaMenorId, name: 'Caja menor INT', total: '300000' },
     ]);
   });
+
+  it.each(['create', 'update', 'duplicate', 'remove'] as const)(
+    'invalidates only financial reports for the changed organization on expense %s',
+    async (operation) => {
+      const create = () =>
+        service.create(
+          buildCreateDto(labelArriendoId, { total: 1000 }),
+          userAId,
+          orgAId,
+        );
+      const original = operation === 'create' ? undefined : await create();
+      const financial = `financial:${orgAId}:start:end`;
+      const untouched = [
+        `dashboard:${orgAId}:start:end`,
+        `financial:${orgBId}:start:end`,
+      ];
+      for (const key of [financial, ...untouched])
+        reportCache.set(key, 'cached');
+      try {
+        if (operation === 'create') await create();
+        if (operation === 'update')
+          await service.update(original!.id, { total: 2000 }, userAId, orgAId);
+        if (operation === 'duplicate')
+          await service.duplicate(original!.id, userAId, orgAId);
+        if (operation === 'remove')
+          await service.remove(original!.id, userAId, orgAId);
+        expect(reportCache.get(financial)).toBeNull();
+        expect(untouched.map((key) => reportCache.get(key))).toEqual([
+          'cached',
+          'cached',
+        ]);
+      } finally {
+        reportCache.clear();
+      }
+    },
+  );
 
   it('counts the first and the last stored day of a month, and not the next month first day', async () => {
     // `Expense.date` carries a calendar day, not an instant: the API writes

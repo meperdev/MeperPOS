@@ -669,8 +669,9 @@ describePostgres(
       replacement = new PayrollReplacementPaymentService(prisma);
       replacementSecond = new PayrollReplacementPaymentService(prismaSecond);
       obligations = new PayrollObligationsService(prisma);
-      expenses = new ExpensesService(prisma, {} as never);
-      reports = new ReportsService(prisma, new CacheService());
+      const cache = new CacheService();
+      expenses = new ExpensesService(prisma, {} as never, cache);
+      reports = new ReportsService(prisma, cache);
 
       // ---------------------------------------------------------------------
       // Scenarios 5-8. Every scenario owns its employees, so its payroll row set

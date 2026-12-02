@@ -1,3 +1,4 @@
+import { CacheService } from '../common/services/cache.service';
 import { BadRequestException, NotFoundException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { ExpensesService } from './expenses.service';
@@ -11,7 +12,7 @@ describe('Expenses taxonomy validation and reporting', () => {
     supplier: { findFirst: jest.fn() }, purchaseOrder: { findFirst: jest.fn() },
   };
   const cloudinary = {};
-  const service = new ExpensesService(prisma as never, cloudinary as never);
+  const service = new ExpensesService(prisma as never, cloudinary as never, new CacheService());
 
   beforeEach(() => jest.clearAllMocks());
 

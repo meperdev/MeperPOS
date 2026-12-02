@@ -1,7 +1,10 @@
 import { BadRequestException, Injectable } from '@nestjs/common';
 import { Prisma, ProductType } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
-import { CacheService } from '../common/services/cache.service';
+import {
+  CacheService,
+  reportCachePrefix,
+} from '../common/services/cache.service';
 import {
   formatDateInBogota,
   parseBogotaEndOfDay,
@@ -597,10 +600,16 @@ export class ReportsService {
     validateDateRange(startDate, endDate);
 
     const period = buildFinancialComparisonPeriod(startDate, endDate);
-    const cacheKey = `financial:${organizationId}:${period.current.gte?.toISOString()}:${period.current.lte?.toISOString()}`;
-    const cached = this.cache.get(cacheKey);
-    if (cached) return cached as FinancialOverviewResponse;
+    const cacheKey = `${reportCachePrefix('financial', organizationId)}${period.current.gte?.toISOString()}:${period.current.lte?.toISOString()}`;
+    return this.cache.getOrLoad(cacheKey, () =>
+      this.loadFinancialOverview(organizationId, period),
+    );
+  }
 
+  private async loadFinancialOverview(
+    organizationId: string,
+    period: ComparisonPeriod,
+  ): Promise<FinancialOverviewResponse> {
     const [currentSales, previousSales, currentExpenses] = await Promise.all([
       this.findFinancialSales(organizationId, period.current),
       this.findFinancialSales(organizationId, period.previous),
@@ -616,15 +625,13 @@ export class ReportsService {
       ),
     );
 
-    const result = {
+    return {
       current,
       previous,
       deltas: compareFinancialReports(current, previous),
       appliedRange: buildFinancialRangeMeta(period.current),
       comparisonRange: buildComparisonRangeMeta(period),
     };
-    this.cache.set(cacheKey, result, 5 * 60 * 1000);
-    return result;
   }
 
   async getCashFlow(
@@ -1032,15 +1039,20 @@ export class ReportsService {
 
     // One cache entry per site, and the organization key stays exactly what it
     // was for every caller that never passes one.
-    const cacheKey = `dashboard:${orgId}:${startDate || ''}:${endDate || ''}${
+    const cacheKey = `${reportCachePrefix('dashboard', orgId)}${startDate || ''}:${endDate || ''}${
       locationId ? `:${locationId}` : ''
     }`;
-    const cached = this.cache.get(cacheKey);
+    return this.cache.getOrLoad(cacheKey, () =>
+      this.loadDashboardKPIs(orgId, startDate, endDate, locationId),
+    );
+  }
 
-    if (cached) {
-      return cached;
-    }
-
+  private async loadDashboardKPIs(
+    orgId: string,
+    startDate?: string,
+    endDate?: string,
+    locationId?: string,
+  ) {
     const dateFilter = buildDateFilter(startDate, endDate);
     const comparisonPeriod = buildComparisonPeriod(startDate, endDate);
     // The catalog counters below (products, customers, low stock) describe the
@@ -1158,7 +1170,7 @@ export class ReportsService {
       previousPeriodRevenue._sum.total || 0,
     );
 
-    const result = {
+    return {
       totalSales,
       totalRevenue: Number(totalRevenue._sum.total || 0),
       totalProducts,
@@ -1186,10 +1198,6 @@ export class ReportsService {
       appliedRange: buildAppliedRange(startDate, endDate),
       comparisonRange: buildComparisonRangeMeta(comparisonPeriod),
     };
-
-    this.cache.set(cacheKey, result, 5 * 60 * 1000); // 5 minutes
-
-    return result;
   }
 
   async getSalesByPaymentMethod(

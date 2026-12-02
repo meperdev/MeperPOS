@@ -1,3 +1,4 @@
+import { CacheService } from '../common/services/cache.service';
 import { BadRequestException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { ReportsService } from './reports.service';
@@ -43,15 +44,11 @@ describe('ReportsService', () => {
     },
     $queryRaw: jest.fn(),
   };
-  const cacheMock = {
-    get: jest.fn(),
-    set: jest.fn(),
-  };
 
   beforeEach(() => {
     jest.clearAllMocks();
     prismaMock.payrollCashReturn.findMany.mockResolvedValue([]);
-    service = new ReportsService(prismaMock as never, cacheMock as never);
+    service = new ReportsService(prismaMock as never, new CacheService());
   });
 
   it('deducts a real payroll return on its own day and real payment method', async () => {

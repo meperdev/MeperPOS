@@ -10,6 +10,10 @@ import {
   parseBogotaMonthRange,
 } from '../common/utils/bogota-date';
 import { CloudinaryService } from '../cloudinary/cloudinary.service';
+import {
+  CacheService,
+  reportCachePrefix,
+} from '../common/services/cache.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { CreateExpenseDto } from './dto/create-expense.dto';
 import { CreateExpensePaymentDto } from './dto/create-expense-payment.dto';
@@ -89,7 +93,12 @@ export class ExpensesService {
   constructor(
     private prisma: PrismaService,
     private cloudinaryService: CloudinaryService,
+    private cache: CacheService,
   ) {}
+
+  private invalidateFinancialReport(organizationId: string): void {
+    this.cache.clear(reportCachePrefix('financial', organizationId));
+  }
 
   private requireOrganizationId(organizationId: string | undefined): string {
     if (!organizationId) {
@@ -266,7 +275,7 @@ export class ExpensesService {
 
     const status = deriveExpensePaymentStatus(total, paymentsSum);
 
-    return this.prisma.$transaction(async (tx) => {
+    const result = await this.prisma.$transaction(async (tx) => {
       const expense = await tx.expense.create({
         data: {
           organizationId: orgId,
@@ -317,6 +326,9 @@ export class ExpensesService {
 
       return expense;
     });
+
+    this.invalidateFinancialReport(orgId);
+    return result;
   }
 
   async findAll(query: QueryExpensesDto, organizationId: string | undefined) {
@@ -555,7 +567,7 @@ export class ExpensesService {
       );
     }
 
-    return this.prisma.$transaction(async (tx) => {
+    const result = await this.prisma.$transaction(async (tx) => {
       await this.lockExpenseForGuardedMutation(tx, id, orgId);
 
       // The pre-transaction read only fast-fails. The amount, payment limits and
@@ -638,6 +650,9 @@ export class ExpensesService {
 
       return updated;
     });
+
+    this.invalidateFinancialReport(orgId);
+    return result;
   }
 
   async addPayment(
@@ -787,7 +802,7 @@ export class ExpensesService {
     const status = deriveExpensePaymentStatus(existing.total, paymentsSum);
     const today = new Date(formatDateInBogota(new Date()));
 
-    return this.prisma.$transaction(async (tx) => {
+    const result = await this.prisma.$transaction(async (tx) => {
       const duplicated = await tx.expense.create({
         data: {
           organizationId: orgId,
@@ -834,6 +849,9 @@ export class ExpensesService {
 
       return duplicated;
     });
+
+    this.invalidateFinancialReport(orgId);
+    return result;
   }
 
   async getHistory(id: string, organizationId: string | undefined) {
@@ -925,7 +943,7 @@ export class ExpensesService {
       throw new NotFoundException('Salida no encontrada');
     }
 
-    return this.prisma.$transaction(async (tx) => {
+    const result = await this.prisma.$transaction(async (tx) => {
       await this.lockExpenseForGuardedMutation(tx, id, orgId);
 
       // The audited total comes from the post-lock reread, not from the
@@ -960,5 +978,8 @@ export class ExpensesService {
 
       return updated;
     });
+
+    this.invalidateFinancialReport(orgId);
+    return result;
   }
 }

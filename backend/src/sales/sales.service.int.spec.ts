@@ -24,6 +24,7 @@ describe('SalesService — Integration (Numbering + Isolation)', () => {
   let prisma: TwoOrgFixture['prisma'];
   let fixture: TwoOrgFixture;
   let salesService: SalesService;
+  const reportCache = new CacheService();
   let productId: string;
   let customerId: string;
   let productBOrgId: string;
@@ -44,12 +45,11 @@ describe('SalesService — Integration (Numbering + Isolation)', () => {
       prisma as never,
       cloudinaryServiceMock as never,
     );
-    const cacheService = new CacheService();
     const sequenceService = new SequenceService();
 
     salesService = new SalesService(
       prisma as never,
-      cacheService,
+      reportCache,
       settingsService,
       sequenceService,
       new ReceiptsService(),
@@ -214,6 +214,51 @@ describe('SalesService — Integration (Numbering + Isolation)', () => {
     expect(sale1.saleNumber).toBe(1);
     expect(sale2.saleNumber).toBe(2);
   });
+
+  it.each(['create', 'cancel'] as const)(
+    'invalidates only this organization’s reports after sale %s',
+    async (operation) => {
+      const create = () =>
+        salesService.create(
+          buildSaleDto(productId, customerId),
+          fixture.userAId,
+          fixture.orgAId,
+        );
+      const original = operation === 'cancel' ? await create() : undefined;
+      const reportKeys = (orgId: string) => [
+        `financial:${orgId}:start:end`,
+        `dashboard:${orgId}:start:end`,
+        `dashboard:${orgId}:start:end:site`,
+      ];
+      const keysA = reportKeys(fixture.orgAId);
+      const keysB = reportKeys(fixture.orgBId);
+      for (const key of [...keysA, ...keysB]) reportCache.set(key, 'cached');
+      try {
+        if (original) {
+          await salesService.update(
+            original.id,
+            { status: 'CANCELLED' },
+            fixture.userAId,
+            fixture.orgAId,
+          );
+        } else {
+          await create();
+        }
+        expect(keysA.map((key) => reportCache.get(key))).toEqual([
+          null,
+          null,
+          null,
+        ]);
+        expect(keysB.map((key) => reportCache.get(key))).toEqual([
+          'cached',
+          'cached',
+          'cached',
+        ]);
+      } finally {
+        reportCache.clear();
+      }
+    },
+  );
 
   it('cross-org detail read returns 404 and leaks no foreign data', async () => {
     await expect(
