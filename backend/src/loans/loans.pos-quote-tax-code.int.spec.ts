@@ -291,6 +291,7 @@ describe('POS loan quote trigger — taxCode migration (real PostgreSQL)', () =>
 
   it('still accepts a pre-feature six-key quote row without a tax code', async () => {
     const intent = await insertQuote(active, quoteItem(active, false));
+    expect(intent.usesLineTaxPricing).toBe(false);
     const stored = intent.quoteSnapshot as { items: Record<string, unknown>[] };
     expect(Object.keys(stored.items[0]).sort()).toEqual([
       'costPriceSnapshot',

@@ -58,14 +58,12 @@ export function useCreateSale(
   return useMutation({
     mutationFn: (data: {
       customerId?: string;
-      // `unitPrice` is optional and should be sent ONLY for a deliberate
-      // manager override: the server derives the effective (promotion-aware)
-      // price itself and rejects an override from a non-ADMIN. Echoing the
-      // cart price back on every line would turn a promotion edited after the
-      // line was added into a spurious "override".
       items: Array<
         Pick<CartItem, "productId" | "quantity" | "discountAmount"> & {
+          /** Deliberate, authorized price override; never echo the catalog price here. */
           unitPrice?: number;
+          /** Confirmed catalog price; the server rejects a mismatch instead of overriding. */
+          expectedUnitPrice?: number;
         }
       >;
       discountAmount?: number;

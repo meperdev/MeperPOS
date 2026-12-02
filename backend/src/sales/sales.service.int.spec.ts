@@ -687,6 +687,44 @@ describe('SalesService — Integration (Numbering + Isolation)', () => {
     expect(persisted.requestKeyHash).not.toContain(dto.requestKey);
   });
 
+  it('replays an already registered sale even if a same-key retry refreshes the catalog assertion', async () => {
+    const product = await createProduct({
+      name: 'Confirmed price replay',
+      stock: 5,
+      salePrice: 1000,
+    });
+    const dto = {
+      customerId,
+      items: [{ productId: product.id, quantity: 1, expectedUnitPrice: 1000 }],
+      payments: [{ method: 'CASH' as const, amount: 2000 }],
+      requestKey: `price-replay-${Date.now()}`,
+    };
+    const create = (request: typeof dto) =>
+      salesService.create(request, fixture.userAId, fixture.orgAId);
+
+    const first = await create(dto);
+    await prisma.product.update({
+      where: { id: product.id },
+      data: { salePrice: 999.99 },
+    });
+    await expect(create(dto)).resolves.toMatchObject({
+      id: first.id,
+      saleNumber: first.saleNumber,
+    });
+
+    await expect(
+      create({
+        ...dto,
+        items: [{ ...dto.items[0], expectedUnitPrice: 999.99 }],
+      }),
+    ).resolves.toMatchObject({ id: first.id, saleNumber: first.saleNumber });
+    const stock = await prisma.product.findUniqueOrThrow({
+      where: { id: product.id },
+      select: { stock: true },
+    });
+    expect(stock.stock).toBe(4);
+  });
+
   it('SEC-012: answers 409, never 500, when concurrent sales race for the last unit', async () => {
     const product = await createProduct({
       name: 'Last Unit',

@@ -5,6 +5,7 @@ import {
 } from '@nestjs/common';
 import { OrgRole, type Category, type Product } from '@prisma/client';
 import { Decimal } from '@prisma/client/runtime/library';
+import { PUBLIC_ERROR_CODES } from '../common/errors/public-error.model';
 import type { RequestUser } from '../common/interfaces/request-user.interface';
 import {
   type DianTaxCode,
@@ -12,7 +13,7 @@ import {
   resolveEffectiveTaxRate,
 } from '../common/utils/tax.util';
 import { computeEffectiveSalePrice } from '../products/products.service';
-import type { SaleItemDto } from './dto/sales.dto';
+import type { CheckoutSaleItemDto } from './dto/sales.dto';
 
 export type SalePricingProduct = Pick<
   Product,
@@ -44,7 +45,10 @@ export function canOverrideSalePrice(user: RequestUser | undefined): boolean {
 /** Server-resolved POS pricing; override permission stays with the caller. */
 export function resolveSaleItemPricing(
   product: SalePricingProduct,
-  item: Pick<SaleItemDto, 'quantity' | 'unitPrice' | 'discountAmount'>,
+  item: Pick<
+    CheckoutSaleItemDto,
+    'quantity' | 'unitPrice' | 'expectedUnitPrice' | 'discountAmount'
+  >,
   canOverride: boolean,
 ) {
   const serverUnitPrice = Number(
@@ -54,6 +58,23 @@ export function resolveSaleItemPricing(
     item.unitPrice === undefined || item.unitPrice === null
       ? null
       : Number(item.unitPrice);
+
+  if (item.expectedUnitPrice != null) {
+    if (requestedUnitPrice !== null) {
+      throw new BadRequestException(
+        'No se puede confirmar y modificar el precio de la misma línea',
+      );
+    }
+    // Catalog unit prices are canonical to the cent. This is an assertion, not
+    // an override: even a one-cent change needs a new confirmation.
+    if (item.expectedUnitPrice !== serverUnitPrice) {
+      throw new ConflictException({
+        code: PUBLIC_ERROR_CODES.SALE_PRICE_CHANGED,
+        message:
+          'El precio de un producto cambió. Revisa el carrito antes de cobrar.',
+      });
+    }
+  }
 
   // Service callers may bypass the DTO's nonnegative-price validation.
   if (requestedUnitPrice !== null && requestedUnitPrice < 0) {
@@ -150,8 +171,8 @@ export interface PersistedLineTax {
  * sale path, whose tax is a JS float: `0.40499999999999997 * 100` is exactly
  * 40.5, so the established answer is 0.41, while `new Decimal(0.40499999999999997)`
  * re-reads the binary value as 0.40499999999999997 and would answer 0.40. The
- * financed path does not depend on this rounding: `reconcileLineTaxes` derives
- * its cents from exact `Decimal` values and only hands whole cents here.
+ * historical financed path instead uses `reconcileLineTaxes` to allocate
+ * exact `Decimal` tax and only hands whole cents here.
  */
 export function toPersistedLineTax(
   taxCode: DianTaxCode | null,
@@ -452,7 +473,6 @@ export function buildSaleQuote(
       | 'costPriceSnapshot'
     >
   >,
-  agreedCustomerTotal: number,
 ) {
   const items = rows.map((row) =>
     Object.freeze({
@@ -467,5 +487,5 @@ export function buildSaleQuote(
       costPriceSnapshot: row.costPriceSnapshot,
     }),
   );
-  return Object.freeze({ items: Object.freeze(items), agreedCustomerTotal });
+  return Object.freeze({ items: Object.freeze(items) });
 }

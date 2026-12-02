@@ -110,6 +110,7 @@ function saleRequestKeyHash(dto: CreateSaleDto, userId: string): string | null {
         item.unitPrice === undefined || item.unitPrice === null
           ? null
           : money(item.unitPrice),
+      // expectedUnitPrice is a precondition on new writes, not sale identity.
       discountAmount: money(item.discountAmount ?? 0),
     })),
     payments: payments.map((payment) => ({

@@ -52,6 +52,28 @@ export class SaleItemDto {
   discountAmount?: number;
 }
 
+export class CheckoutSaleItemDto extends SaleItemDto {
+  @ApiPropertyOptional({
+    example: 150.0,
+    description:
+      'Confirmed catalog unit price. Not an override; omit unitPrice.',
+  })
+  @Transform(
+    ({ obj, key }) => {
+      const value: unknown = obj[key];
+      // Reject sub-cent input without coercion or string-based decimal counting.
+      return typeof value === 'number' && value !== Number(value.toFixed(2))
+        ? Number.NaN
+        : value;
+    },
+    { toClassOnly: true },
+  )
+  @ValidateIf((_dto, value) => value !== undefined)
+  @IsNumber()
+  @Min(0)
+  expectedUnitPrice?: number;
+}
+
 export class PaymentDto {
   @ApiProperty({ enum: ['CASH', 'CARD', 'TRANSFER'], example: 'CASH' })
   @IsEnum(['CASH', 'CARD', 'TRANSFER'])
@@ -83,11 +105,11 @@ export class CreateSaleDto {
   @IsOptional()
   customerId?: string;
 
-  @ApiProperty({ type: [SaleItemDto] })
+  @ApiProperty({ type: [CheckoutSaleItemDto] })
   @IsArray()
   @ValidateNested({ each: true })
-  @Type(() => SaleItemDto)
-  items: SaleItemDto[];
+  @Type(() => CheckoutSaleItemDto)
+  items: CheckoutSaleItemDto[];
 
   @ApiProperty({ example: 0, required: false })
   @IsNumber()

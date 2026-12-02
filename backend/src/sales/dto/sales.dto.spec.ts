@@ -82,6 +82,37 @@ describe('sales DTO contract', () => {
     );
   });
 
+  describe('confirmed catalog unit price', () => {
+    const pipe = new ValidationPipe({
+      whitelist: true,
+      forbidNonWhitelisted: true,
+      transform: true,
+      transformOptions: { enableImplicitConversion: true },
+    });
+    const create = (expectedUnitPrice: unknown) =>
+      pipe.transform(
+        {
+          items: [{ ...validItems[0], expectedUnitPrice }],
+          payments: validPayments,
+        },
+        { type: 'body', metatype: CreateSaleDto },
+      );
+
+    it.each([undefined, 0, 100.01])('accepts %j', async (expectedUnitPrice) => {
+      const dto = await create(expectedUnitPrice);
+      expect(dto.items[0].expectedUnitPrice).toBe(expectedUnitPrice);
+    });
+
+    it.each([-0.01, 100.001, 1e-7, '100.01', true, null])(
+      'rejects invalid price %j before calling the service',
+      async (expectedUnitPrice) => {
+        await expect(create(expectedUnitPrice)).rejects.toThrow(
+          BadRequestException,
+        );
+      },
+    );
+  });
+
   describe('SaleItemDto quantity', () => {
     // The same pipe `configureErrorHandling` installs on the running server, so
     // implicit conversion and whitelisting behave as in production.
