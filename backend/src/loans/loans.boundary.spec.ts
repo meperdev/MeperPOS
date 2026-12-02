@@ -134,6 +134,23 @@ describe('Financed POS cart quantity compatibility', () => {
     reason: 'Compra financiada',
   };
 
+  it('does not accept the cash checkout catalog confirmation field', async () => {
+    await expect(
+      pipe.transform(
+        {
+          ...posLoan,
+          items: [{ productId: 'coffee', quantity: 1, expectedUnitPrice: 2 }],
+        },
+        { type: 'body', metatype: CreatePosLoanDto },
+      ),
+    ).rejects.toMatchObject({
+      status: 400,
+      response: {
+        message: ['items.0.property expectedUnitPrice should not exist'],
+      },
+    });
+  });
+
   it.each([
     [2, 2],
     ['2', 2],
