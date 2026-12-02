@@ -1,7 +1,11 @@
 import { BadRequestException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { DianTaxCode } from '../common/utils/tax.util';
-import type { buildSaleQuote } from './sale-pricing';
+import {
+  allocateSaleDiscount,
+  type buildSaleQuote,
+  toPersistedLineTax,
+} from './sale-pricing';
 
 export type PreparedSaleQuote = Readonly<{
   snapshot: Prisma.InputJsonObject & {
@@ -33,30 +37,68 @@ const TAX_CODES: readonly string[] = [
 ];
 
 /** Normalize server numbers only at this Decimal(10,2) persistence boundary. */
-function normalizeMoney(value: number): Prisma.Decimal {
-  if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) {
+function normalizeMoney(value: number | Prisma.Decimal): Prisma.Decimal {
+  if (typeof value !== 'number' && !Prisma.Decimal.isDecimal(value)) {
     throw new BadRequestException('Quote money must be finite and nonnegative');
   }
-  const normalized = new Prisma.Decimal(value).toDecimalPlaces(
-    2,
-    Prisma.Decimal.ROUND_HALF_UP,
-  );
+  const amount = new Prisma.Decimal(value);
+  if (!amount.isFinite() || amount.lt(0)) {
+    throw new BadRequestException('Quote money must be finite and nonnegative');
+  }
+  const normalized = amount.toDecimalPlaces(2, Prisma.Decimal.ROUND_HALF_UP);
   if (normalized.greaterThan(MAX_STORED_MONEY)) {
     throw new BadRequestException('Quote money exceeds Decimal(10,2) storage');
   }
   return normalized;
 }
 
-/** Pure server-owned quote projection for future persistence, not sale pricing. */
+/** Price normalized, frozen lines with the same discount and tax rules as cash. */
+export function priceFinancedQuote(
+  lines: ReadonlyArray<{
+    subtotal: Prisma.Decimal;
+    taxRate: number;
+    taxCode: DianTaxCode | null;
+  }>,
+  discountAmount: Prisma.Decimal,
+) {
+  const subtotal = lines.reduce(
+    (sum, line) => sum.plus(line.subtotal),
+    new Prisma.Decimal(0),
+  );
+  if (discountAmount.gt(subtotal)) {
+    return null;
+  }
+
+  const shares = allocateSaleDiscount(
+    lines.map((line) => line.subtotal),
+    discountAmount,
+  );
+  const pricedLines = lines.map((line, index) => {
+    const base = line.subtotal.minus(shares[index]);
+    const tax = toPersistedLineTax(
+      line.taxCode,
+      base.toNumber() * (line.taxRate / 100),
+    );
+    return { tax, total: base.plus(tax.taxAmount ?? 0) };
+  });
+  const taxAmount = pricedLines.reduce(
+    (sum, line) => sum.plus(line.tax.taxAmount ?? 0),
+    new Prisma.Decimal(0),
+  );
+  return {
+    lines: pricedLines,
+    subtotal,
+    taxAmount,
+    total: subtotal.plus(taxAmount).minus(discountAmount),
+  };
+}
+
+/** Freeze the amounts before computing the debt that these exact rows support. */
 export function prepareSaleQuoteForStorage(
   quote: ReturnType<typeof buildSaleQuote> & { discountAmount?: number },
 ): PreparedSaleQuote {
   if (!Array.isArray(quote.items) || quote.items.length === 0) {
     throw new BadRequestException('A stored quote requires at least one item');
-  }
-  const agreedCustomerTotal = normalizeMoney(quote.agreedCustomerTotal);
-  if (!agreedCustomerTotal.greaterThan(0)) {
-    throw new BadRequestException('A stored quote requires a positive total');
   }
 
   const items = quote.items.map((item: QuoteItem) => {
@@ -111,10 +153,30 @@ export function prepareSaleQuoteForStorage(
       ),
     });
   });
+  const discountAmount = normalizeMoney(quote.discountAmount ?? 0);
+  const lines = items.map((item) => ({
+    subtotal: normalizeMoney(
+      new Prisma.Decimal(item.resolvedUnitPrice)
+        .times(item.quantity)
+        .minus(item.discountAmount),
+    ),
+    taxRate: item.taxRate,
+    taxCode: item.taxCode,
+  }));
+  const priced = priceFinancedQuote(lines, discountAmount);
+  if (!priced) {
+    throw new BadRequestException('El descuento no puede exceder el subtotal');
+  }
+  normalizeMoney(priced.subtotal);
+  normalizeMoney(priced.taxAmount);
+  const agreedCustomerTotal = normalizeMoney(priced.total);
+  if (!agreedCustomerTotal.greaterThan(0)) {
+    throw new BadRequestException('A stored quote requires a positive total');
+  }
   const snapshot = Object.freeze({
     items: Object.freeze(items),
     agreedCustomerTotal: agreedCustomerTotal.toFixed(2),
-    discountAmount: normalizeMoney(quote.discountAmount ?? 0).toFixed(2),
+    discountAmount: discountAmount.toFixed(2),
   });
   // Freeze only owned JSON/container objects; Decimal internals remain mutable.
   return Object.freeze({ snapshot, agreedCustomerTotal });

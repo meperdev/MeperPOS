@@ -318,6 +318,7 @@ function fixture() {
       ),
     },
     $executeRaw: jest.fn(executeSiteDelta),
+    $queryRaw: jest.fn().mockResolvedValue([]),
     moneyLoan: {
       create: jest.fn(async ({ data }: { data: Row }) => {
         pending.loan = { ...pending.loan, ...data };
@@ -591,6 +592,7 @@ describe('POS financing through LoansService (unwired)', () => {
       initiationRequestHash: expect.stringMatching(/^[0-9a-f]{64}$/),
       initiationResult: result,
       quoteSnapshot: result.quoteSnapshot,
+      usesLineTaxPricing: true,
     });
     expect(f.tx.customer.findFirst).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -1232,6 +1234,92 @@ describe('POS financing through LoansService (unwired)', () => {
     noSaleEffects(f.tx);
   });
 
+  it('rounds IVA for each financed line before summing the agreed principal', async () => {
+    const f = fixture();
+    const threeCentProduct = {
+      promotionType: 'FIXED_PRICE',
+      promotionValue: new Prisma.Decimal('0.03'),
+    };
+    Object.assign(f.state().products[0], threeCentProduct);
+    f.state().products.push({
+      ...product('tea'),
+      ...threeCentProduct,
+      tracksStock: false,
+    });
+
+    await expect(
+      f.initiate(
+        request({
+          items: [
+            { productId: 'coffee', quantity: 1 },
+            { productId: 'tea', quantity: 1 },
+          ],
+        }),
+      ),
+    ).resolves.toMatchObject({
+      agreedCustomerTotal: '0.08',
+      quoteSnapshot: { agreedCustomerTotal: '0.08' },
+    });
+    expect(f.state().loan.amount.toFixed(2)).toBe('0.08');
+    noSaleEffects(f.tx);
+
+    await f.collect();
+    await expect(f.complete()).resolves.toMatchObject({ status: 'CLOSED' });
+    expect(f.tx.sale.create.mock.calls[0][0].data).toMatchObject({
+      subtotal: new Prisma.Decimal('0.06'),
+      taxAmount: new Prisma.Decimal('0.02'),
+      total: new Prisma.Decimal('0.08'),
+    });
+    expect(f.tx.saleItem.create.mock.calls.map(([args]) => args.data)).toEqual([
+      expect.objectContaining({ taxCode: 'IVA', taxAmount: 0.01 }),
+      expect.objectContaining({ taxCode: 'IVA', taxAmount: 0.01 }),
+    ]);
+    expect(f.tx.fiscalDocument.create.mock.calls[0][0].data).toMatchObject({
+      snapshot: { taxAmount: '0.02', payableAmount: '0.08' },
+    });
+  });
+
+  it('applies the financed sale-wide discount before rounding IVA', async () => {
+    const f = fixture();
+    f.state().siteBalances[0].stock = 15;
+    Object.assign(f.state().products[0], {
+      stock: 15,
+      salePrice: new Prisma.Decimal(300),
+      promotionType: 'FIXED_PRICE',
+      promotionValue: new Prisma.Decimal('284.34'),
+      taxRate: new Prisma.Decimal(5),
+    });
+
+    await expect(
+      f.initiate(
+        request({
+          items: [{ productId: 'coffee', quantity: 10, discountAmount: 17.1 }],
+          discountAmount: 1569.23,
+        }),
+      ),
+    ).resolves.toMatchObject({
+      agreedCustomerTotal: '1319.92',
+      quoteSnapshot: {
+        agreedCustomerTotal: '1319.92',
+        discountAmount: '1569.23',
+      },
+    });
+    expect(f.state().loan.amount.toFixed(2)).toBe('1319.92');
+    noSaleEffects(f.tx);
+
+    await f.collect();
+    await expect(f.complete()).resolves.toMatchObject({ status: 'CLOSED' });
+    expect(f.tx.sale.create.mock.calls[0][0].data).toMatchObject({
+      subtotal: new Prisma.Decimal('2826.30'),
+      discountAmount: new Prisma.Decimal('1569.23'),
+      taxAmount: new Prisma.Decimal('62.85'),
+      total: new Prisma.Decimal('1319.92'),
+    });
+    expect(f.tx.fiscalDocument.create.mock.calls[0][0].data).toMatchObject({
+      snapshot: { taxAmount: '62.85', payableAmount: '1319.92' },
+    });
+  });
+
   it('subtracts a provided sale-wide discount from the financed total like an ordinary sale', async () => {
     const f = fixture();
     const undiscounted = await f.initiate({
@@ -1249,9 +1337,9 @@ describe('POS financing through LoansService (unwired)', () => {
       discountAmount: 10,
     };
     const result = await f.initiate(discounted);
-    expect(result).toMatchObject({ agreedCustomerTotal: '275.60' });
+    expect(result).toMatchObject({ agreedCustomerTotal: '273.70' });
     const loanData = f.tx.moneyLoan.create.mock.calls[1][0].data;
-    expect((loanData.amount as Prisma.Decimal).toFixed(2)).toBe('275.60');
+    expect((loanData.amount as Prisma.Decimal).toFixed(2)).toBe('273.70');
     noSaleEffects(f.tx);
   });
 
@@ -1292,6 +1380,7 @@ describe('POS financing through LoansService (unwired)', () => {
     const original = { ...initiated, quoteSnapshot };
     Object.assign(f.state().intents[0], {
       quoteSnapshot,
+      usesLineTaxPricing: false,
       initiationResult: original,
     });
     f.state().loan.status = 'CANCELLED';
@@ -1419,7 +1508,7 @@ describe('Explicit POS sale completion', () => {
         saleId: 'sale',
         status: 'CLOSED',
       });
-      expect(f.state().loan.amount.toFixed(2)).toBe('168.50');
+      expect(f.state().loan.amount.toFixed(2)).toBe('166.60');
       expect(f.tx.sale.create.mock.calls[0][0].data).toMatchObject({
         organizationId: 'org',
         customerId: request().customerId,
@@ -1427,10 +1516,10 @@ describe('Explicit POS sale completion', () => {
         saleNumber: 42,
         change: null,
         subtotal: new Prisma.Decimal(150),
-        taxAmount: new Prisma.Decimal('28.50'),
+        taxAmount: new Prisma.Decimal('26.60'),
         discountAmount: new Prisma.Decimal(10),
-        total: new Prisma.Decimal('168.50'),
-        amountPaid: new Prisma.Decimal('168.50'),
+        total: new Prisma.Decimal('166.60'),
+        amountPaid: new Prisma.Decimal('166.60'),
       });
       expect(f.tx.saleItem.create.mock.calls[0][0].data).toMatchObject({
         saleId: 'sale',
@@ -1438,7 +1527,7 @@ describe('Explicit POS sale completion', () => {
         quantity: 2,
         taxRate: 19,
         taxCode: 'IVA',
-        taxAmount: 28.5,
+        taxAmount: 26.6,
         unitPrice: new Prisma.Decimal(80),
         costPriceSnapshot: new Prisma.Decimal(40),
         discountAmount: new Prisma.Decimal(10),
@@ -1460,10 +1549,10 @@ describe('Explicit POS sale completion', () => {
         issuerTaxId: '900123456',
         buyerTaxId: '900.111.222-3',
         lineExtensionAmount: '150.00',
-        taxAmount: '28.50',
+        taxAmount: '26.60',
         discountAmount: '10.00',
-        payableAmount: '168.50',
-        amountPaid: '168.50',
+        payableAmount: '166.60',
+        amountPaid: '166.60',
         change: null,
         lines: [
           expect.objectContaining({
@@ -1475,8 +1564,8 @@ describe('Explicit POS sale completion', () => {
             subtotal: '150.00',
             taxRate: '19.00',
             taxCode: 'IVA',
-            taxAmount: '28.50',
-            total: '178.50',
+            taxAmount: '26.60',
+            total: '166.60',
           }),
         ],
       });
@@ -1592,8 +1681,33 @@ describe('Explicit POS sale completion', () => {
         return row;
       }),
     };
+    f.state().intents[0].usesLineTaxPricing = false;
     f.state().intents[0].quoteSnapshot = legacy;
     (f.state().intents[0].initiationResult as Row).quoteSnapshot = legacy;
+  };
+
+  // Write all copies together to represent a quote issued before cent pricing.
+  const setHistoricalAgreement = (
+    f: ReturnType<typeof fixture>,
+    amount: string,
+  ) => {
+    const {
+      loan,
+      intents: [intent],
+    } = f.state();
+    loan.amount = new Prisma.Decimal(amount);
+    intent.agreedCustomerTotal = new Prisma.Decimal(amount);
+    intent.usesLineTaxPricing = false;
+    const quoteSnapshot = {
+      ...(intent.quoteSnapshot as Row),
+      agreedCustomerTotal: amount,
+    };
+    intent.quoteSnapshot = quoteSnapshot;
+    intent.initiationResult = {
+      ...(intent.initiationResult as Row),
+      agreedCustomerTotal: amount,
+      quoteSnapshot,
+    };
   };
 
   // Two 0.03 lines at 19%: each line's exact tax is 0.0057 and its own rounding
@@ -1648,6 +1762,7 @@ describe('Explicit POS sale completion', () => {
     const f = fixture();
     f.organization.settings = {};
     await f.initiate({ ...request(), discountAmount: 10 });
+    setHistoricalAgreement(f, '168.50');
     await f.collect();
     stripQuoteTaxCodes(f);
 
@@ -1695,6 +1810,7 @@ describe('Explicit POS sale completion', () => {
     const f = fixture();
     f.organization.settings = {};
     await f.initiate(request({ items: fractionalCentItems() }));
+    setHistoricalAgreement(f, '0.07');
     await f.collect();
 
     await expect(f.complete()).resolves.toMatchObject({
@@ -1786,6 +1902,7 @@ describe('Explicit POS sale completion', () => {
     const f = fixture();
     f.organization.settings = { electronicInvoicing: { enabled: true } };
     await f.initiate(request({ items: fractionalCentItems() }));
+    setHistoricalAgreement(f, '0.07');
     await f.collect();
     const before = f.state();
     f.tx.moneyLoan.updateMany.mockClear();
@@ -1799,6 +1916,102 @@ describe('Explicit POS sale completion', () => {
     expect(f.state()).toEqual(before);
   });
 
+  it('keeps the historical fiscal refusal even when both formulas give the same total', async () => {
+    const f = fixture();
+    f.organization.settings = { electronicInvoicing: { enabled: true } };
+    await expect(
+      f.initiate(
+        request({
+          items: [
+            {
+              productId: 'coffee',
+              quantity: 1,
+              unitPrice: 100,
+              discountAmount: 99.99,
+            },
+            { productId: 'coffee', quantity: 1, unitPrice: 100 },
+          ],
+        }),
+      ),
+    ).resolves.toMatchObject({ agreedCustomerTotal: '119.01' });
+    setHistoricalAgreement(f, '119.01');
+    await f.collect();
+    const before = JSON.stringify(f.state());
+
+    await expect(f.complete()).rejects.toThrow(
+      'La cotización no permite conservar el código de impuesto de una línea con impuesto',
+    );
+    noSaleEffects(f.tx);
+    expect(f.tx.saleItem.create).not.toHaveBeenCalled();
+    expect(f.tx.fiscalDocument.create).not.toHaveBeenCalled();
+    expect(JSON.stringify(f.state())).toBe(before);
+  });
+
+  it('uses per-line tax for a new quote with the same payable as the historical formula', async () => {
+    const f = fixture();
+    await expect(
+      f.initiate(
+        request({
+          items: [
+            {
+              productId: 'coffee',
+              quantity: 1,
+              unitPrice: 100,
+              discountAmount: 99.99,
+            },
+            { productId: 'coffee', quantity: 1, unitPrice: 100 },
+          ],
+        }),
+      ),
+    ).resolves.toMatchObject({ agreedCustomerTotal: '119.01' });
+    await f.collect();
+
+    await expect(f.complete()).resolves.toMatchObject({ status: 'CLOSED' });
+    expect(saleRows(f)).toEqual([
+      expect.objectContaining({ taxRate: 19, taxCode: null, taxAmount: null }),
+      expect.objectContaining({ taxRate: 19, taxCode: 'IVA', taxAmount: 19 }),
+    ]);
+    expect(f.tx.fiscalDocument.create.mock.calls[0][0].data).toMatchObject({
+      snapshot: { taxAmount: '19.00', payableAmount: '119.01' },
+    });
+  });
+
+  it('keeps the historical line total when a header discount does not change tax', async () => {
+    const f = fixture();
+    f.organization.settings = {};
+    Object.assign(f.state().products[0], {
+      taxable: false,
+      category: { taxable: false, defaultTaxRate: new Prisma.Decimal(0) },
+    });
+    await expect(
+      f.initiate(
+        request({
+          items: [
+            {
+              productId: 'coffee',
+              quantity: 1,
+              unitPrice: 12.34,
+              discountAmount: 4.42,
+            },
+          ],
+          discountAmount: 1.71,
+        }),
+      ),
+    ).resolves.toMatchObject({ agreedCustomerTotal: '6.21' });
+    setHistoricalAgreement(f, '6.21');
+    await f.collect();
+
+    await expect(f.complete()).resolves.toMatchObject({ status: 'CLOSED' });
+    expect(f.tx.sale.create.mock.calls[0][0].data).toMatchObject({
+      subtotal: new Prisma.Decimal('7.92'),
+      taxAmount: new Prisma.Decimal('0.00'),
+      discountAmount: new Prisma.Decimal('1.71'),
+      total: new Prisma.Decimal('6.21'),
+    });
+    expect(saleRows(f)[0].total).toEqual(new Prisma.Decimal('7.92'));
+    expect(f.tx.fiscalDocument.create).not.toHaveBeenCalled();
+  });
+
   // The same quote is still completed for an organization that does not invoice:
   // no line facts, no document, and the pre-feature money. Failing closed there
   // would change inactive behaviour for no fiscal gain.
@@ -1806,6 +2019,7 @@ describe('Explicit POS sale completion', () => {
     const f = fixture();
     f.organization.settings = {};
     await f.initiate(request({ items: fractionalCentItems() }));
+    setHistoricalAgreement(f, '0.07');
     await f.collect();
 
     await expect(f.complete()).resolves.toMatchObject({ status: 'CLOSED' });
@@ -1845,6 +2059,7 @@ describe('Explicit POS sale completion', () => {
       }),
       discountAmount: 1569.23,
     });
+    setHistoricalAgreement(f, '1398.38');
     await f.collect();
 
     expect(f.state().loan.amount.toFixed(2)).toBe('1398.38');
@@ -1896,6 +2111,7 @@ describe('Explicit POS sale completion', () => {
       }),
       discountAmount: 1569.23,
     });
+    setHistoricalAgreement(f, '1398.38');
     await f.collect();
 
     await expect(f.complete()).rejects.toThrow(ConflictException);
@@ -1976,6 +2192,7 @@ describe('Explicit POS sale completion', () => {
         })),
       }),
     );
+    setHistoricalAgreement(f, '118.99');
     await f.collect();
 
     await expect(f.complete()).resolves.toMatchObject({ status: 'CLOSED' });
@@ -2138,7 +2355,7 @@ describe('Explicit POS sale completion', () => {
     expect(f.sequence.nextNumber).not.toHaveBeenCalled();
   });
 
-  it('rejects a valid Q1 quote whose rounded line discounts cannot reconstruct its fixed principal', async () => {
+  it('completes a new quote with line discounts normalized before tax', async () => {
     const f = fixture();
     await f.initiate(
       request({
@@ -2148,6 +2365,35 @@ describe('Explicit POS sale completion', () => {
         ],
       }),
     );
+    expect(f.state().loan.amount.toFixed(2)).toBe('190.38');
+    await f.collect();
+    await expect(f.complete()).resolves.toMatchObject({ status: 'CLOSED' });
+    expect(saleRows(f)).toEqual([
+      expect.objectContaining({
+        discountAmount: new Prisma.Decimal('0.01'),
+        taxAmount: 15.2,
+      }),
+      expect.objectContaining({
+        discountAmount: new Prisma.Decimal('0.01'),
+        taxAmount: 15.2,
+      }),
+    ]);
+    expect(f.tx.fiscalDocument.create.mock.calls[0][0].data).toMatchObject({
+      snapshot: { taxAmount: '30.40', payableAmount: '190.38' },
+    });
+  });
+
+  it('rejects a historical Q1 quote whose rounded line discounts cannot reconstruct its fixed principal', async () => {
+    const f = fixture();
+    await f.initiate(
+      request({
+        items: [
+          { productId: 'coffee', quantity: 1, discountAmount: 0.005 },
+          { productId: 'coffee', quantity: 1, discountAmount: 0.005 },
+        ],
+      }),
+    );
+    setHistoricalAgreement(f, '190.39');
     await f.collect();
     expect(f.state().loan.amount.toFixed(2)).toBe('190.39');
     expect(f.state().intents[0].quoteSnapshot).toMatchObject({

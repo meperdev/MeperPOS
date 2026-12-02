@@ -171,8 +171,8 @@ export interface PersistedLineTax {
  * sale path, whose tax is a JS float: `0.40499999999999997 * 100` is exactly
  * 40.5, so the established answer is 0.41, while `new Decimal(0.40499999999999997)`
  * re-reads the binary value as 0.40499999999999997 and would answer 0.40. The
- * financed path does not depend on this rounding: `reconcileLineTaxes` derives
- * its cents from exact `Decimal` values and only hands whole cents here.
+ * historical financed path instead uses `reconcileLineTaxes` to allocate
+ * exact `Decimal` tax and only hands whole cents here.
  */
 export function toPersistedLineTax(
   taxCode: DianTaxCode | null,
@@ -473,7 +473,6 @@ export function buildSaleQuote(
       | 'costPriceSnapshot'
     >
   >,
-  agreedCustomerTotal: number,
 ) {
   const items = rows.map((row) =>
     Object.freeze({
@@ -488,5 +487,5 @@ export function buildSaleQuote(
       costPriceSnapshot: row.costPriceSnapshot,
     }),
   );
-  return Object.freeze({ items: Object.freeze(items), agreedCustomerTotal });
+  return Object.freeze({ items: Object.freeze(items) });
 }
