@@ -34,6 +34,7 @@ import {
 import {
   prepareSaleQuoteForStorage,
   type PreparedSaleQuote,
+  priceFinancedQuote,
 } from '../sales/sale-quote-storage';
 import { emitFiscalDocumentForSale } from '../electronic-invoicing/fiscal-emission';
 import { DianTaxCode } from '../common/utils/tax.util';
@@ -331,10 +332,6 @@ export class LoansService {
               new Prisma.Decimal(0),
             ),
           );
-          const rawTax = priced.reduce(
-            (sum, line) => sum.plus(line.rawTax),
-            new Prisma.Decimal(0),
-          );
           const discountAmount = new Prisma.Decimal(quote.discountAmount);
           // The payable is the agreement: the POS quoted it before this sale
           // existed, so completion never re-negotiates it. Both stored copies
@@ -345,39 +342,43 @@ export class LoansService {
               'La cotización no reconstruye el importe acordado',
             );
           }
-          // One reconstruction for every organization, and it is never adjusted
-          // to fit: `Sale.taxAmount` is one rounding of the unrounded line tax,
-          // and the payable is rebuilt from the same numbers. The tax is never
-          // derived from the agreed payable and the payable is never moved, so a
-          // quote whose stored agreement disagrees with its own decimals fails
-          // closed instead of inventing either side of the cent difference.
-          // Disclosed limitation (L75): a quote whose payable was rounded from
-          // JS floats at initiation can land one cent away (284.34x10-17.10 at
-          // 5% minus a 1569.23 discount is 1398.38 at the POS and 1398.39 from
-          // the decimals); such a quote is refused for every organization until
-          // fiscal policy for that cent difference is supported.
-          const taxAmount = money(rawTax);
-          const total = money(subtotal.plus(rawTax).minus(discountAmount));
-          if (!total.eq(loan.amount) || !total.eq(agreed) || total.lte(0)) {
+          // The same payable can hide different line or fiscal facts. Select
+          // the calculation recorded at initiation, never one that happens to fit.
+          const current = intent.usesLineTaxPricing
+            ? priceFinancedQuote(
+                priced.map((line) => ({
+                  ...line,
+                  taxCode: line.taxCode ?? null,
+                })),
+                discountAmount,
+              )
+            : null;
+          const rawTax = priced.reduce(
+            (sum, line) => sum.plus(line.rawTax),
+            new Prisma.Decimal(0),
+          );
+          const total =
+            current?.total ??
+            (intent.usesLineTaxPricing
+              ? null
+              : money(subtotal.plus(rawTax).minus(discountAmount)));
+          if (!total?.eq(agreed)) {
             throw new ConflictException(
               'La cotización no reconstruye el importe acordado',
             );
           }
-          // An activated organization also persists per-line fiscal facts, and
-          // the invoice compares them with `Sale.taxAmount` and with the payable.
-          // The reconstructed tax is what the lines share, so the cent that
-          // per-line rounding loses or gains is allocated to the largest
-          // remainders; neither the tax nor the payable is ever derived from the
-          // other (spec S8). A taxed line that would lose its code fails closed
-          // inside the allocator.
+          const taxAmount = current?.taxAmount ?? money(rawTax);
+          // New quotes have per-line cents already. Historical quotes keep
+          // their aggregate allocation and fiscal checks.
           const lineTaxes = electronicInvoicingActive
-            ? reconcileLineTaxes(
+            ? (current?.lines.map((line) => line.tax) ??
+              reconcileLineTaxes(
                 priced.map((line) => ({
                   taxCode: line.taxCode ?? null,
                   taxAmount: line.rawTax,
                 })),
                 taxAmount,
-              )
+              ))
             : null;
           const items = priced.map((line, index) => {
             const lineTax = lineTaxes?.[index];
@@ -389,12 +390,13 @@ export class LoansService {
               taxRate: line.taxRate,
               costPriceSnapshot: line.costPriceSnapshot,
               subtotal: line.subtotal,
-              // Each line reports the tax that was actually persisted for it, so
-              // the lines of an activated organization add up to `Sale.total`.
               total: money(
-                electronicInvoicingActive
-                  ? line.subtotal.plus(lineTax?.taxAmount ?? 0)
-                  : line.subtotal.plus(line.rawTax),
+                current?.lines[index].total ??
+                  line.subtotal.plus(
+                    electronicInvoicingActive
+                      ? (lineTax?.taxAmount ?? 0)
+                      : line.rawTax,
+                  ),
               ),
               // The same funnel as a cash sale: a code iff a positive amount, so
               // the persisted line can never disagree with `Sale.taxAmount`.
@@ -508,6 +510,11 @@ export class LoansService {
                 'La facturación electrónica dejó de estar activa durante la venta',
               );
             }
+          }
+          if (current) {
+            // The link trigger requires this transaction- and sale-bound proof
+            // that the writer actually used the version frozen on the quote.
+            await tx.$queryRaw`SELECT set_config('meperpos.pos_line_pricing_completion', ${`${intent.id}:${sale.id}`}, true)`;
           }
           const linked = await tx.posLoanSaleIntent.updateMany({
             where: {
@@ -779,8 +786,6 @@ export class LoansService {
             products.map((product) => [product.id, product]),
           );
           const quantities = new Map<string, number>();
-          let subtotal = 0;
-          let totalTax = 0;
           const priced = dto.items.map((item) => {
             const product = byId.get(item.productId);
             if (!product) {
@@ -793,8 +798,6 @@ export class LoansService {
               item,
               canOverrideSalePrice(actor),
             );
-            subtotal += row.pricedItem.subtotal;
-            totalTax += row.taxAmount;
             if (tracksStock(product)) {
               const quantity =
                 (quantities.get(product.id) ?? 0) + item.quantity;
@@ -807,14 +810,9 @@ export class LoansService {
             }
             return row;
           });
-          // Preserve SalesService's original tax before B4 normalization.
-          const discountAmount = Number(payload.discountAmount ?? 0);
           const prepared = prepareSaleQuoteForStorage({
-            ...buildSaleQuote(
-              priced.map((row) => row.pricedItem),
-              subtotal + totalTax - discountAmount,
-            ),
-            discountAmount,
+            ...buildSaleQuote(priced.map((row) => row.pricedItem)),
+            discountAmount: Number(payload.discountAmount ?? 0),
           });
           const holds = [...quantities].sort(([a], [b]) => a.localeCompare(b));
           if (holds.length > 0) {
@@ -902,6 +900,7 @@ export class LoansService {
               customerId: dto.customerId,
               agreedCustomerTotal: prepared.agreedCustomerTotal,
               quoteSnapshot: snapshot,
+              usesLineTaxPricing: true,
               initiationRequestKey: dto.requestKey,
               initiationRequestHash: hash,
               initiatedById: actor.userId,
@@ -1655,6 +1654,7 @@ export class LoansService {
     if (
       Object.keys(result).length !== 6 ||
       Object.keys(snapshot).length !== (extended ? 3 : 2) ||
+      (intent.usesLineTaxPricing && !fiscal) ||
       (extended && !money(snapshot.discountAmount)) ||
       result.intentId !== intent.id ||
       result.loanId !== intent.loanId ||

@@ -24,20 +24,20 @@ const makeRows = () => [
     costPriceSnapshot: new Prisma.Decimal(0),
   },
 ];
-const makeQuote = (total = 123.455) => buildSaleQuote(makeRows(), total);
+const makeQuote = () => buildSaleQuote(makeRows());
 const withItem = (patch: Partial<Quote['items'][number]>): Quote => {
   const quote = makeQuote();
   return { ...quote, items: [{ ...quote.items[0], ...patch }] };
 };
 
-// Pure adapter coverage: no database, financial activation or ordinary-sale math.
+// Pure quote coverage: no database or fiscal activation.
 describe('prepareSaleQuoteForStorage', () => {
-  it('owns a canonical JSON snapshot and one authoritative Decimal, without summing rows', () => {
+  it('owns a canonical JSON snapshot and one authoritative Decimal, from the normalized rows', () => {
     const prepared = prepareSaleQuoteForStorage(makeQuote());
     const json: Prisma.InputJsonObject = prepared.snapshot;
     expect(json).toBe(prepared.snapshot);
     expect(prepared.agreedCustomerTotal).toBeInstanceOf(Prisma.Decimal);
-    expect(prepared.agreedCustomerTotal.toFixed(2)).toBe('123.46');
+    expect(prepared.agreedCustomerTotal.toFixed(2)).toBe('23.81');
     expect(prepared.snapshot.agreedCustomerTotal).toBe(
       prepared.agreedCustomerTotal.toFixed(2),
     );
@@ -73,70 +73,71 @@ describe('prepareSaleQuoteForStorage', () => {
     [0.005, '0.01'],
     [1.004, '1.00'],
   ])('uses explicit HALF_UP for header and row money %s', (value, expected) => {
-    const quote = withItem({ resolvedUnitPrice: value, discountAmount: value });
-    const prepared = prepareSaleQuoteForStorage({
-      ...quote,
-      agreedCustomerTotal: value,
-    });
+    const prepared = prepareSaleQuoteForStorage(
+      withItem({
+        resolvedUnitPrice: value,
+        discountAmount: value,
+        taxRate: 0,
+        taxCode: null,
+      }),
+    );
     expect(prepared.snapshot.agreedCustomerTotal).toBe(expected);
     expect(prepared.snapshot.items[0].resolvedUnitPrice).toBe(expected);
     expect(prepared.snapshot.items[0].discountAmount).toBe(expected);
   });
 
-  it('accepts the normalized Decimal(10,2) maximum for every money field', () => {
+  it('accepts a quote at the normalized Decimal(10,2) maximum', () => {
     const quote = withItem({
       resolvedUnitPrice: 99999999.994,
-      discountAmount: 99999999.994,
+      discountAmount: 0,
+      quantity: 1,
+      taxRate: 0,
+      taxCode: null,
     });
-    const prepared = prepareSaleQuoteForStorage({
-      ...quote,
-      agreedCustomerTotal: 99999999.994,
-    });
+    const prepared = prepareSaleQuoteForStorage(quote);
     expect(prepared.agreedCustomerTotal.toFixed(2)).toBe('99999999.99');
     expect(prepared.snapshot.items[0].resolvedUnitPrice).toBe('99999999.99');
-    expect(prepared.snapshot.items[0].discountAmount).toBe('99999999.99');
   });
 
-  describe.each([
-    'agreedCustomerTotal',
-    'resolvedUnitPrice',
-    'discountAmount',
-  ] as const)('%s eligibility', (field) => {
-    it.each([-1, -0.001, NaN, Infinity, -Infinity, 99999999.995, 100000000])(
-      'rejects invalid raw or post-rounding money %s as BadRequestException',
-      (value) => {
-        const quote =
-          field === 'agreedCustomerTotal'
-            ? makeQuote(value)
-            : withItem({ [field]: value });
-        expect(() => prepareSaleQuoteForStorage(quote)).toThrow(
-          BadRequestException,
-        );
-      },
-    );
-  });
-
-  it.each([0, -0, 0.001, 0.004])(
-    'rejects a header %s that normalizes to zero',
-    (total) => {
-      expect(() => prepareSaleQuoteForStorage(makeQuote(total))).toThrow(
-        BadRequestException,
+  describe.each(['resolvedUnitPrice', 'discountAmount'] as const)(
+    '%s eligibility',
+    (field) => {
+      it.each([-1, -0.001, NaN, Infinity, -Infinity, 99999999.995, 100000000])(
+        'rejects invalid raw or post-rounding money %s as BadRequestException',
+        (value) => {
+          const quote = withItem({ [field]: value });
+          expect(() => prepareSaleQuoteForStorage(quote)).toThrow(
+            BadRequestException,
+          );
+        },
       );
     },
   );
 
+  it.each([0, -0, 0.001, 0.004])(
+    'rejects a quote made worthless by rounding unit price %s',
+    (resolvedUnitPrice) => {
+      expect(() =>
+        prepareSaleQuoteForStorage(
+          withItem({ resolvedUnitPrice, discountAmount: 0 }),
+        ),
+      ).toThrow('A stored quote requires a positive total');
+    },
+  );
+
   it('permits zero and mathematical negative zero for row money', () => {
-    const prepared = prepareSaleQuoteForStorage(
-      withItem({ resolvedUnitPrice: -0, discountAmount: 0 }),
-    );
-    expect(prepared.snapshot.items[0].resolvedUnitPrice).toBe('0.00');
-    expect(prepared.snapshot.items[0].discountAmount).toBe('0.00');
+    const quote = makeQuote();
+    const prepared = prepareSaleQuoteForStorage({
+      items: [quote.items[0], { ...quote.items[1], resolvedUnitPrice: -0 }],
+    });
+    expect(prepared.snapshot.items[1].resolvedUnitPrice).toBe('0.00');
+    expect(prepared.snapshot.items[1].discountAmount).toBe('0.00');
   });
 
   it('rejects an empty quote', () => {
-    expect(() =>
-      prepareSaleQuoteForStorage({ items: [], agreedCustomerTotal: 1 }),
-    ).toThrow(BadRequestException);
+    expect(() => prepareSaleQuoteForStorage({ items: [] })).toThrow(
+      BadRequestException,
+    );
   });
 
   it.each([0, -1, 1.5, 2147483648, NaN, Infinity, -Infinity])(
@@ -148,12 +149,53 @@ describe('prepareSaleQuoteForStorage', () => {
     },
   );
 
-  it('accepts the largest Prisma Int without recalculating the header', () => {
+  it('accepts the largest Prisma Int when its money fits', () => {
     const prepared = prepareSaleQuoteForStorage(
-      withItem({ quantity: 2147483647 }),
+      withItem({
+        quantity: 2147483647,
+        resolvedUnitPrice: 0.01,
+        discountAmount: 0,
+        taxRate: 0,
+        taxCode: null,
+      }),
     );
     expect(prepared.snapshot.items[0].quantity).toBe(2147483647);
-    expect(prepared.snapshot.agreedCustomerTotal).toBe('123.46');
+    expect(prepared.snapshot.agreedCustomerTotal).toBe('21474836.47');
+  });
+
+  it('rejects a discount larger than the frozen subtotal even when the old tax would cover it', () => {
+    expect(() =>
+      prepareSaleQuoteForStorage({
+        ...makeQuote(),
+        discountAmount: 21,
+      }),
+    ).toThrow('El descuento no puede exceder el subtotal');
+  });
+
+  it('refuses a subtotal outside storage even when the header discount makes the payable fit', () => {
+    expect(() =>
+      prepareSaleQuoteForStorage({
+        ...withItem({
+          resolvedUnitPrice: 60000000,
+          discountAmount: 0,
+          taxRate: 0,
+          taxCode: null,
+        }),
+        discountAmount: 50000000,
+      }),
+    ).toThrow('Quote money exceeds Decimal(10,2) storage');
+  });
+
+  it('refuses a payable that overflows even when the line subtotal fits', () => {
+    expect(() =>
+      prepareSaleQuoteForStorage(
+        withItem({
+          resolvedUnitPrice: 99999999.99,
+          quantity: 1,
+          discountAmount: 0,
+        }),
+      ),
+    ).toThrow('Quote money exceeds Decimal(10,2) storage');
   });
 
   it.each(['', ' ', '\t\n', null, undefined, 123])(
@@ -207,7 +249,7 @@ describe('prepareSaleQuoteForStorage', () => {
 
   it('copies and freezes owned JSON and the prepared root, not input or Decimal internals', () => {
     const rows = makeRows();
-    const quote = buildSaleQuote(rows, 123.455);
+    const quote = buildSaleQuote(rows);
     const input = {
       ...quote,
       items: quote.items.map((item) => ({ ...item })),
@@ -225,13 +267,11 @@ describe('prepareSaleQuoteForStorage', () => {
     expect(Object.isFrozen(input.items[0])).toBe(false);
     input.items[0].resolvedUnitPrice = 900;
     input.items[0].productId = 'changed';
-    input.agreedCustomerTotal = 999;
     rows[0].unitPrice = 500;
     expect(prepared.snapshot.items[0].resolvedUnitPrice).toBe('10.01');
     expect(prepared.snapshot.items[0].productId).toBe('first');
-    expect(prepared.agreedCustomerTotal.toFixed(2)).toBe('123.46');
+    expect(prepared.agreedCustomerTotal.toFixed(2)).toBe('23.81');
     expect(quote.items[0].resolvedUnitPrice).toBe(10.005);
-    expect(quote.agreedCustomerTotal).toBe(123.455);
     expect(Reflect.set(prepared.snapshot.items[0], 'quantity', 9)).toBe(false);
   });
 

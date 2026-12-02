@@ -1039,6 +1039,7 @@ model PosLoanSaleIntent {
   createdAt      DateTime     @default(now())
   finalSaleId    String?      @unique
   quoteSnapshot  Json?
+  usesLineTaxPricing Boolean @default(false)
   agreedCustomerTotal Decimal? @db.Decimal(10, 2)
   initiationRequestKey String? @db.VarChar(100)
   initiationRequestHash String? @db.VarChar(64)

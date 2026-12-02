@@ -404,7 +404,11 @@ describe('LoansService — financed POS fiscal integration (real PostgreSQL)', (
     items: [{ productId: fixture.productId, quantity: 2, discountAmount: 10 }],
   });
 
-  const collectEverything = async (fixture: Fixture, loanId: string) => {
+  const collectEverything = async (
+    fixture: Fixture,
+    loanId: string,
+    amount = 178.5,
+  ) => {
     // `mutate` maps the same Serializable conflict to the same 409, so the key is
     // minted once and reused by every attempt.
     const requestKey = nextTag();
@@ -412,7 +416,7 @@ describe('LoansService — financed POS fiscal integration (real PostgreSQL)', (
       loans.mutate(
         loanId,
         'COLLECTED',
-        { requestKey, amount: 178.5, method: 'CASH' },
+        { requestKey, amount, method: 'CASH' },
         fixture.userId,
         fixture.organizationId,
       ),
@@ -508,6 +512,22 @@ describe('LoansService — financed POS fiscal integration (real PostgreSQL)', (
     // the loan, the intent and the frozen quote.
     expect(loan.amount.toFixed(2)).toBe('178.50');
     expect(intent.agreedCustomerTotal?.toFixed(2)).toBe('178.50');
+    expect(intent.usesLineTaxPricing).toBe(true);
+    await expect(
+      prisma.posLoanSaleIntent.update({
+        where: { id: intent.id },
+        data: { usesLineTaxPricing: false },
+      }),
+    ).rejects.toThrow('POS quote pricing cannot change after initiation');
+    await expect(
+      prisma.posLoanSaleIntent.findUniqueOrThrow({
+        where: { id: intent.id },
+        select: { usesLineTaxPricing: true, quoteSnapshot: true },
+      }),
+    ).resolves.toEqual({
+      usesLineTaxPricing: true,
+      quoteSnapshot: intent.quoteSnapshot,
+    });
     const items = (intent.quoteSnapshot as { items: Record<string, unknown>[] })
       .items;
     expect(items).toHaveLength(1);
@@ -544,12 +564,13 @@ describe('LoansService — financed POS fiscal integration (real PostgreSQL)', (
 
   it('completes the activated sale and registers one PENDING fiscal document', async () => {
     const result = await loans.initiateFromPos(
-      initiationDto(active),
+      { ...initiationDto(active), discountAmount: 10 },
       active.organizationId,
       actorOf(active),
     );
     const loanId = String(result.loanId);
-    await collectEverything(active, loanId);
+    expect(result.agreedCustomerTotal).toBe('166.60');
+    await collectEverything(active, loanId, 166.6);
 
     const completed = await completeWithRetry(loanId, nextTag(), active);
 
@@ -560,15 +581,16 @@ describe('LoansService — financed POS fiscal integration (real PostgreSQL)', (
       },
       include: { items: true },
     });
-    expect(sale.total.toFixed(2)).toBe('178.50');
+    expect(sale.total.toFixed(2)).toBe('166.60');
+    expect(sale.discountAmount?.toFixed(2)).toBe('10.00');
     expect(sale.subtotal.toFixed(2)).toBe('150.00');
-    expect(sale.taxAmount.toFixed(2)).toBe('28.50');
+    expect(sale.taxAmount.toFixed(2)).toBe('26.60');
     expect(sale.items).toHaveLength(1);
     expect(sale.items[0]).toMatchObject({
       taxCode: DianTaxCode.IVA,
       taxRate: money('19.00'),
     });
-    expect(sale.items[0].taxAmount?.toFixed(2)).toBe('28.50');
+    expect(sale.items[0].taxAmount?.toFixed(2)).toBe('26.60');
 
     const document = await prisma.fiscalDocument.findFirstOrThrow({
       where: { saleId: sale.id, organizationId: active.organizationId },
@@ -578,10 +600,10 @@ describe('LoansService — financed POS fiscal integration (real PostgreSQL)', (
     expect(document.invoiceNumber).toBeNull();
     expect(document.snapshot).toMatchObject({
       lineExtensionAmount: '150.00',
-      taxAmount: '28.50',
-      discountAmount: '0.00',
-      payableAmount: '178.50',
-      lines: [expect.objectContaining({ taxCode: 'IVA', taxAmount: '28.50' })],
+      taxAmount: '26.60',
+      discountAmount: '10.00',
+      payableAmount: '166.60',
+      lines: [expect.objectContaining({ taxCode: 'IVA', taxAmount: '26.60' })],
     });
     const intent = await prisma.posLoanSaleIntent.findFirstOrThrow({
       where: { loanId },
@@ -595,12 +617,13 @@ describe('LoansService — financed POS fiscal integration (real PostgreSQL)', (
 
   it('completes the inactive sale with the same money and no fiscal document', async () => {
     const result = await loans.initiateFromPos(
-      initiationDto(inactive),
+      { ...initiationDto(inactive), discountAmount: 10 },
       inactive.organizationId,
       actorOf(inactive),
     );
     const loanId = String(result.loanId);
-    await collectEverything(inactive, loanId);
+    expect(result.agreedCustomerTotal).toBe('166.60');
+    await collectEverything(inactive, loanId, 166.6);
 
     const completed = await completeWithRetry(loanId, nextTag(), inactive);
 
@@ -611,7 +634,8 @@ describe('LoansService — financed POS fiscal integration (real PostgreSQL)', (
       },
       include: { items: true },
     });
-    expect(sale.total.toFixed(2)).toBe('178.50');
+    expect(sale.total.toFixed(2)).toBe('166.60');
+    expect(sale.discountAmount?.toFixed(2)).toBe('10.00');
     expect(sale.items[0]).toMatchObject({ taxCode: null, taxAmount: null });
     expect(
       await prisma.fiscalDocument.count({
@@ -692,6 +716,98 @@ describe('LoansService — financed POS fiscal integration (real PostgreSQL)', (
         where: { productId: active.productId },
       }),
     ).resolves.toEqual(siteRowBefore);
+  });
+
+  it('rolls back an unaware writer even when both pricing modes agree on the payable', async () => {
+    const fixture = await makeFixture('mixed-pricing', {
+      electronicInvoicing: { enabled: true },
+    });
+    const { organizationId, productId } = fixture;
+    await prisma.product.update({
+      where: { id: productId },
+      data: { taxable: false, taxRate: money('0'), taxCode: null },
+    });
+    const actor = actorOf(fixture);
+    const result = await loans.initiateFromPos(
+      {
+        ...initiationDto(fixture),
+        items: [
+          { productId, quantity: 1, unitPrice: 12.34, discountAmount: 4.42 },
+        ],
+        discountAmount: 1.71,
+      },
+      organizationId,
+      actor,
+    );
+    expect(result.agreedCustomerTotal).toBe('6.21');
+    const loanId = String(result.loanId);
+    const intentId = String(result.intentId);
+    await collectEverything(fixture, loanId, 6.21);
+    const snapshot = () =>
+      Promise.all([
+        prisma.moneyLoan.findUniqueOrThrow({ where: { id: loanId } }),
+        prisma.posLoanSaleIntent.findUniqueOrThrow({ where: { id: intentId } }),
+        prisma.posLoanSaleReservation.findMany({ where: { intentId } }),
+        prisma.productStock.findFirstOrThrow({ where: { productId } }),
+        prisma.sale.count({ where: { organizationId } }),
+        prisma.fiscalDocument.count({ where: { organizationId } }),
+      ]);
+    const before = await snapshot();
+    // Leave all writes and the transaction real; omit only the handshake that
+    // an older backend does not know how to send.
+    const unaware = new LoansService(
+      {
+        $transaction: <T>(
+          callback: (tx: Prisma.TransactionClient) => Promise<T>,
+          options: { isolationLevel: Prisma.TransactionIsolationLevel },
+        ) =>
+          prisma.$transaction(
+            (tx) =>
+              callback(
+                new Proxy(tx, {
+                  get(target, property) {
+                    if (property === '$queryRaw') {
+                      return (
+                        strings: TemplateStringsArray,
+                        ...values: unknown[]
+                      ) =>
+                        strings[0].includes(
+                          "set_config('meperpos.pos_line_pricing_completion'",
+                        )
+                          ? Promise.resolve([])
+                          : target.$queryRaw(strings, ...values);
+                    }
+                    const value: unknown = Reflect.get(target, property);
+                    return typeof value === 'function'
+                      ? value.bind(target)
+                      : value;
+                  },
+                }),
+              ),
+            options,
+          ),
+      } as never,
+      new SequenceService(),
+    );
+    const requestKey = nextTag();
+    await expect(
+      retryingConcurrency(() =>
+        unaware.completePosSale(loanId, { requestKey }, organizationId, actor),
+      ),
+    ).rejects.toThrow('POS quote completion requires line pricing');
+    expect(await snapshot()).toEqual(before);
+
+    const completed = await completeWithRetry(loanId, requestKey, fixture);
+    const sale = await prisma.sale.findUniqueOrThrow({
+      where: { id: String(completed.saleId) },
+      include: { items: true },
+    });
+    expect(sale.total.toFixed(2)).toBe('6.21');
+    expect(sale.items.map((item) => item.total.toFixed(2))).toEqual(['6.21']);
+    expect(await prisma.sale.count({ where: { organizationId } })).toBe(1);
+    expect(
+      await prisma.fiscalDocument.count({ where: { organizationId } }),
+    ).toBe(1);
   });
 
   it('keeps refusing an inactive actor before any write', async () => {

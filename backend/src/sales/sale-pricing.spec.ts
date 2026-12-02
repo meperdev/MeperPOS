@@ -142,7 +142,7 @@ describe('buildSaleQuote value ownership', () => {
         discountAmount: 0.125,
       },
     ];
-    const quote = buildSaleQuote(rows, 123.456789);
+    const quote = buildSaleQuote(rows);
     expect(quote).toEqual({
       items: [
         {
@@ -164,9 +164,8 @@ describe('buildSaleQuote value ownership', () => {
           costPriceSnapshot: new Prisma.Decimal(40),
         },
       ],
-      agreedCustomerTotal: 123.456789,
     });
-    expect(Object.keys(quote).sort()).toEqual(['agreedCustomerTotal', 'items']);
+    expect(Object.keys(quote).sort()).toEqual(['items']);
     for (const row of quote.items) {
       expect(Object.keys(row).sort()).toEqual([
         'costPriceSnapshot',
@@ -181,15 +180,14 @@ describe('buildSaleQuote value ownership', () => {
   });
 
   it('freezes the root, array and every owned row and rejects mutations', () => {
-    const quote = buildSaleQuote([resolvedRow(), resolvedRow()], 173.5);
+    const quote = buildSaleQuote([resolvedRow(), resolvedRow()]);
     expect(Object.isFrozen(quote)).toBe(true);
     expect(Object.isFrozen(quote.items)).toBe(true);
     for (const row of quote.items) expect(Object.isFrozen(row)).toBe(true);
-    expect(Reflect.set(quote, 'agreedCustomerTotal', 1)).toBe(false);
+    expect(Reflect.set(quote, 'items', [])).toBe(false);
     expect(Reflect.set(quote.items[0], 'resolvedUnitPrice', 1)).toBe(false);
     expect(Reflect.set(quote.items, '0', {})).toBe(false);
     expect(Reflect.set(quote.items, 'length', 0)).toBe(false);
-    expect(quote.agreedCustomerTotal).toBe(173.5);
     expect(quote.items).toHaveLength(2);
     expect(quote.items[0].resolvedUnitPrice).toBe(80);
   });
@@ -202,8 +200,8 @@ describe('buildSaleQuote value ownership', () => {
       false,
     ).pricedItem;
     const rows = [row];
-    const quote = buildSaleQuote(rows, 190.4);
-    const secondQuote = buildSaleQuote(rows, 190.4);
+    const quote = buildSaleQuote(rows);
+    const secondQuote = buildSaleQuote(rows);
     expect(secondQuote).not.toBe(quote);
     expect(secondQuote.items).not.toBe(quote.items);
     expect(secondQuote.items[0]).not.toBe(quote.items[0]);
@@ -230,14 +228,13 @@ describe('buildSaleQuote value ownership', () => {
           costPriceSnapshot: new Prisma.Decimal(40),
         },
       ],
-      agreedCustomerTotal: 190.4,
     });
     expect(secondQuote).toEqual(quote);
   });
 
   it('copies an empty value without adding sale-validity policy', () => {
-    const quote = buildSaleQuote([], 0);
-    expect(quote).toEqual({ items: [], agreedCustomerTotal: 0 });
+    const quote = buildSaleQuote([]);
+    expect(quote).toEqual({ items: [] });
     expect(Object.isFrozen(quote.items)).toBe(true);
   });
 
@@ -247,8 +244,7 @@ describe('buildSaleQuote value ownership', () => {
       { quantity: 2, discountAmount: 10 },
       false,
     ).pricedItem;
-    const quote = buildSaleQuote([resolved], 178.5);
-    expect(quote.agreedCustomerTotal).toBe(178.5);
+    const quote = buildSaleQuote([resolved]);
     expect(quote.items[0]).toEqual(
       expect.objectContaining({
         productId: 'product-1',
@@ -288,7 +284,7 @@ describe('buildSaleQuote value ownership', () => {
       { quantity: 1, discountAmount: 0 },
       false,
     ).pricedItem;
-    const quote = buildSaleQuote([resolved], 100);
+    const quote = buildSaleQuote([resolved]);
     expect(quote.items[0]).toEqual(
       expect.objectContaining({ taxRate: 0, taxCode: null }),
     );
