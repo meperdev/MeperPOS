@@ -61,6 +61,7 @@ describe('ProductsService — product versus service', () => {
       fields: { returnedQuantity: { name: 'returnedQuantity' } },
     },
     stockTransferItem: { findFirst: jest.fn() },
+    productStock: { findMany: jest.fn() },
     $transaction: jest.fn(),
   };
 
@@ -130,6 +131,9 @@ describe('ProductsService — product versus service', () => {
     prismaMock.inventoryMovement.create.mockResolvedValue({});
     prismaMock.inventoryLoanItem.findFirst.mockResolvedValue(null);
     prismaMock.stockTransferItem.findFirst.mockResolvedValue(null);
+    // No other site holds units: the balance sits at the principal site, so a
+    // conversion still applies its delta there and records the movement.
+    prismaMock.productStock.findMany.mockResolvedValue([]);
     prismaMock.__defaultSite.mockReturnValue('site-1');
     prismaMock.__applySiteDelta.mockResolvedValue({
       applied: true,
@@ -720,6 +724,8 @@ describe('ProductsService conversion eligibility', () => {
       saleId?: string;
     };
   };
+  type PendingBalance = { stock: number; location: { name: string } };
+  let pendingBalances: PendingBalance[];
   let state: { product: Row; items: Item[]; movements: Movement[] };
   let loseCas: boolean;
   let failMovement: boolean;
@@ -733,6 +739,9 @@ describe('ProductsService conversion eligibility', () => {
     },
     stockTransferItem: {
       findFirst: jest.fn<Promise<{ id: string } | null>, [unknown]>(),
+    },
+    productStock: {
+      findMany: jest.fn<Promise<PendingBalance[]>, [unknown]>(),
     },
     product: {
       updateMany: jest.fn<Promise<{ count: number }>, [Write]>(),
@@ -772,6 +781,7 @@ describe('ProductsService conversion eligibility', () => {
   beforeEach(() => {
     jest.resetAllMocks();
     state = { product: initialProduct(), items: [], movements: [] };
+    pendingBalances = [];
     loseCas = failMovement = false;
     events = [];
     // One site holds the whole balance: the absolute edit stays the delta at
@@ -795,6 +805,10 @@ describe('ProductsService conversion eligibility', () => {
     });
     prisma.$transaction.mockImplementation(async (callback) => {
       const pending = structuredClone(state);
+      tx.productStock.findMany.mockImplementation(() => {
+        events.push('sites');
+        return Promise.resolve(pendingBalances);
+      });
       tx.inventoryLoanItem.findFirst.mockImplementation(({ where }) => {
         events.push('query');
         expect(where.deliveredQuantity.gt).toBe(returnedField);
@@ -915,6 +929,7 @@ describe('ProductsService conversion eligibility', () => {
     expect(events).toEqual([
       'query',
       'transit',
+      'sites',
       'site',
       'cas',
       'read',
@@ -991,6 +1006,87 @@ describe('ProductsService conversion eligibility', () => {
     },
   );
 
+  it.each<UpdateProductDto>([
+    { type: ProductType.SERVICE },
+    { tracksStock: false },
+  ])(
+    'refuses to stop counting units while another site still holds some, naming each one %j',
+    async (dto) => {
+      state.product = { ...state.product, stock: 8 };
+      pendingBalances = [
+        { stock: 4, location: { name: 'Bodega Norte' } },
+        { stock: 4, location: { name: 'Sucursal Centro' } },
+      ];
+      const before = structuredClone(state);
+      const refusal: unknown = await update(dto).catch(
+        (error: unknown) => error,
+      );
+
+      // The refusal is the documented 409: the intent stays a catalog edit and
+      // the reconciliation is explicit, so the units are not written off.
+      expect(refusal).toBeInstanceOf(ConflictException);
+      const conflict = refusal as ConflictException;
+      expect(conflict.getStatus()).toBe(409);
+      expect(conflict.getResponse()).toEqual({
+        statusCode: 409,
+        message:
+          'No se puede dejar de manejar inventario: quedan existencias fuera de la sede principal en Bodega Norte (4 uds.), Sucursal Centro (4 uds.). Concilia esas existencias por sede antes de volver a guardar.',
+        error: 'Conflict',
+      });
+
+      // Zero writes: no site delta at the principal, no catalog/version bump,
+      // no movement, and the pending balances are untouched.
+      expect(state).toEqual(before);
+      expect(events).toEqual(['query', 'transit', 'sites']);
+      expect(tx.productStock.findMany).toHaveBeenCalledWith({
+        where: {
+          organizationId: 'org-1',
+          productId: 'prod-1',
+          stock: { gt: 0 },
+          location: { isDefault: false },
+        },
+        select: { stock: true, location: { select: { name: true } } },
+        orderBy: { location: { name: 'asc' } },
+      });
+      expect(tx.__applySiteDelta).not.toHaveBeenCalled();
+      expect(tx.product.updateMany).not.toHaveBeenCalled();
+      expect(tx.inventoryMovement.create).not.toHaveBeenCalled();
+      expect(prisma.product.updateMany).not.toHaveBeenCalled();
+      expect(prisma.inventoryMovement.create).not.toHaveBeenCalled();
+      expect(prisma.$transaction).toHaveBeenCalledWith(expect.any(Function), {
+        isolationLevel: Prisma.TransactionIsolationLevel.Serializable,
+      });
+    },
+  );
+
+  it.each<{ blocked: 'loans' | 'transit'; dto: UpdateProductDto }>([
+    { blocked: 'loans', dto: { type: ProductType.SERVICE } },
+    { blocked: 'transit', dto: { tracksStock: false } },
+  ])(
+    'keeps the earlier $blocked refusal first even when another site holds units',
+    async ({ blocked, dto }) => {
+      pendingBalances = [{ stock: 4, location: { name: 'Bodega Norte' } }];
+      if (blocked === 'loans') state.items = [item()];
+      else
+        tx.stockTransferItem.findFirst.mockImplementationOnce(() => {
+          events.push('transit');
+          return Promise.resolve({ id: 'transfer-item-1' });
+        });
+
+      await expect(update(dto)).rejects.toBeInstanceOf(ConflictException);
+
+      // Precedence is unchanged: the loan query and the transfer check answer
+      // first, and the per-site read never runs.
+      expect(events).toEqual(
+        blocked === 'loans' ? ['query'] : ['query', 'transit'],
+      );
+      expect(tx.productStock.findMany).not.toHaveBeenCalled();
+      expect(tx.__applySiteDelta).not.toHaveBeenCalled();
+      expect(tx.product.updateMany).not.toHaveBeenCalled();
+      expect(tx.inventoryMovement.create).not.toHaveBeenCalled();
+    },
+  );
+
   it('fails closed when a receipt changed the aggregate after the outside read', async () => {
     // The edit snapshots `stock` before its Serializable transaction. A receipt
     // may commit between that read and the first statement, and it does not
@@ -1007,7 +1103,7 @@ describe('ProductsService conversion eligibility', () => {
     await expect(update()).rejects.toBeInstanceOf(ConflictException);
 
     expect(state).toEqual(before);
-    expect(events).toEqual(['query', 'transit', 'site', 'cas']);
+    expect(events).toEqual(['query', 'transit', 'sites', 'site', 'cas']);
     expect(tx.product.findFirst).not.toHaveBeenCalled();
     expect(tx.inventoryMovement.create).not.toHaveBeenCalled();
   });
@@ -1037,6 +1133,7 @@ describe('ProductsService conversion eligibility', () => {
     expect(prisma.$transaction).not.toHaveBeenCalled();
     expect(tx.inventoryLoanItem.findFirst).not.toHaveBeenCalled();
     expect(tx.stockTransferItem.findFirst).not.toHaveBeenCalled();
+    expect(tx.productStock.findMany).not.toHaveBeenCalled();
     expect(prisma.product.updateMany).toHaveBeenCalledTimes(1);
     expect(prisma.inventoryMovement.create).not.toHaveBeenCalled();
   });
@@ -1093,7 +1190,7 @@ describe('ProductsService conversion eligibility', () => {
       const before = structuredClone(state);
       await expect(update()).rejects.toBeInstanceOf(ConflictException);
       expect(state).toEqual(before);
-      expect(events).toEqual(['query', 'transit', 'site', 'cas']);
+      expect(events).toEqual(['query', 'transit', 'sites', 'site', 'cas']);
       expect(tx.product.findFirst).not.toHaveBeenCalled();
       expect(tx.inventoryMovement.create).not.toHaveBeenCalled();
       expect(prisma.product.updateMany).not.toHaveBeenCalled();
@@ -1108,6 +1205,7 @@ describe('ProductsService conversion eligibility', () => {
     expect(events).toEqual([
       'query',
       'transit',
+      'sites',
       'site',
       'cas',
       'read',
