@@ -1167,6 +1167,32 @@ export class ProductsService {
                   if (inTransit) {
                     throw new ConflictException(IN_TRANSIT_TRACKING_REFUSED);
                   }
+                  // The conversion adjusts only the primary site. Require
+                  // explicit reconciliation of other sites before any write.
+                  const pendingSites = await tx.productStock.findMany({
+                    where: {
+                      organizationId,
+                      productId: id,
+                      stock: { gt: 0 },
+                      location: { isDefault: false },
+                    },
+                    select: {
+                      stock: true,
+                      location: { select: { name: true } },
+                    },
+                    orderBy: { location: { name: 'asc' } },
+                  });
+                  if (pendingSites.length > 0) {
+                    const balances = pendingSites
+                      .map(
+                        ({ stock, location }) =>
+                          `${location.name} (${stock} uds.)`,
+                      )
+                      .join(', ');
+                    throw new ConflictException(
+                      `No se puede dejar de manejar inventario: quedan existencias fuera de la sede principal en ${balances}. Concilia esas existencias por sede antes de volver a guardar.`,
+                    );
+                  }
                 }
                 return writeProduct(tx);
               },

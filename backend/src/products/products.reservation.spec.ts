@@ -79,6 +79,7 @@ describe('ProductsService reservation foundation', () => {
     },
     __defaultSite: jest.fn(() => 'site-1'),
     __applySiteDelta: jest.fn(),
+    productStock: { findMany: jest.fn() },
     inventoryMovement: { create: jest.fn() },
     auditLog: { create: jest.fn() },
     inventoryLoanItem: {
@@ -104,6 +105,8 @@ describe('ProductsService reservation foundation', () => {
     race = undefined;
     prisma.inventoryLoanItem.findFirst.mockResolvedValue(null);
     prisma.stockTransferItem.findFirst.mockResolvedValue(null);
+    // No other site holds units, so stopping the count has nothing to reconcile.
+    prisma.productStock.findMany.mockResolvedValue([]);
     // One site holds the whole balance: the absolute edit stays the delta at
     // that site, exactly as before per-site adjustments existed.
     prisma.location.count.mockResolvedValue(1);
