@@ -23,6 +23,11 @@ function nativeSelectFor(scope: HTMLElement, label: string): HTMLSelectElement {
   return select;
 }
 
+// The modal focuses again on the next frame; let it finish before typing.
+async function settleDialogFocus() {
+  await new Promise<void>((resolve) => window.requestAnimationFrame(() => resolve()));
+}
+
 vi.mock("@/hooks/useLoans", () => ({
   useLoans: (...args: unknown[]) => loansMock(...args),
   useLoan: (...args: unknown[]) => loanMock(...args),
@@ -545,6 +550,7 @@ describe("Loans page", () => {
 
     render(<LoansPage />);
     await user.click(screen.getByText("Ana Perez"));
+    await settleDialogFocus();
     await user.type(screen.getByLabelText("Monto del abono"), "25");
     const submit = screen.getByRole("button", { name: "Registrar abono" });
 
@@ -572,6 +578,7 @@ describe("Loans page", () => {
 
     render(<LoansPage />);
     await user.click(screen.getByText("Ana Perez"));
+    await settleDialogFocus();
     await user.type(screen.getByLabelText("Monto del abono"), "25");
     await user.selectOptions(nativeSelectFor(document.body, "Método"), "CARD");
     const submit = screen.getByRole("button", { name: "Registrar abono" });
