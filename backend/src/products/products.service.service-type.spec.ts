@@ -60,6 +60,7 @@ describe('ProductsService — product versus service', () => {
       findFirst: jest.fn(),
       fields: { returnedQuantity: { name: 'returnedQuantity' } },
     },
+    stockTransferItem: { findFirst: jest.fn() },
     $transaction: jest.fn(),
   };
 
@@ -128,6 +129,7 @@ describe('ProductsService — product versus service', () => {
     prismaMock.location.count.mockResolvedValue(1);
     prismaMock.inventoryMovement.create.mockResolvedValue({});
     prismaMock.inventoryLoanItem.findFirst.mockResolvedValue(null);
+    prismaMock.stockTransferItem.findFirst.mockResolvedValue(null);
     prismaMock.__defaultSite.mockReturnValue('site-1');
     prismaMock.__applySiteDelta.mockResolvedValue({
       applied: true,
@@ -729,6 +731,9 @@ describe('ProductsService conversion eligibility', () => {
       fields: { returnedQuantity: returnedField },
       findFirst: jest.fn<Promise<Item | null>, [Query]>(),
     },
+    stockTransferItem: {
+      findFirst: jest.fn<Promise<{ id: string } | null>, [unknown]>(),
+    },
     product: {
       updateMany: jest.fn<Promise<{ count: number }>, [Write]>(),
       findFirst: jest.fn<Promise<Row>, [unknown]>(),
@@ -783,6 +788,10 @@ describe('ProductsService conversion eligibility', () => {
     prisma.inventoryMovement.create.mockImplementation((movement) => {
       state.movements.push(movement);
       return Promise.resolve(movement);
+    });
+    tx.stockTransferItem.findFirst.mockImplementation(() => {
+      events.push('transit');
+      return Promise.resolve(null);
     });
     prisma.$transaction.mockImplementation(async (callback) => {
       const pending = structuredClone(state);
@@ -903,13 +912,28 @@ describe('ProductsService conversion eligibility', () => {
     expect(result.stock).toBe(0);
     expect(result.availableStock).toBeNull();
     expect(state.product.version).toBe(3);
-    expect(events).toEqual(['query', 'site', 'cas', 'read', 'movement']);
+    expect(events).toEqual([
+      'query',
+      'transit',
+      'site',
+      'cas',
+      'read',
+      'movement',
+    ]);
     expect(tx.inventoryLoanItem.findFirst).toHaveBeenCalledWith({
       where: {
         organizationId: 'org-1',
         productId: 'prod-1',
         deliveredQuantity: { gt: returnedField },
       },
+    });
+    expect(tx.stockTransferItem.findFirst).toHaveBeenCalledWith({
+      where: {
+        organizationId: 'org-1',
+        productId: 'prod-1',
+        transfer: { status: 'IN_TRANSIT' },
+      },
+      select: { id: true },
     });
     expect(prisma.$transaction).toHaveBeenCalledWith(expect.any(Function), {
       isolationLevel: Prisma.TransactionIsolationLevel.Serializable,
@@ -923,6 +947,8 @@ describe('ProductsService conversion eligibility', () => {
       version: 2,
       reservedStock: 0,
       active: true,
+      // Stopping the count also demands the resulting aggregate be empty.
+      stock: 0,
     });
     expect(tx.product.findFirst).toHaveBeenCalledWith({
       where: { id: 'prod-1', organizationId: 'org-1', active: true },
@@ -947,6 +973,59 @@ describe('ProductsService conversion eligibility', () => {
   });
 
   it.each<UpdateProductDto>([
+    { type: ProductType.SERVICE },
+    { tracksStock: false },
+  ])(
+    'refuses to stop counting units while an open transfer line exists %j',
+    async (dto) => {
+      tx.stockTransferItem.findFirst.mockResolvedValueOnce({
+        id: 'transfer-item-1',
+      });
+      const before = structuredClone(state);
+      await expect(update(dto)).rejects.toBeInstanceOf(ConflictException);
+      expect(state).toEqual(before);
+      expect(events).toEqual(['query']);
+      expect(tx.stockTransferItem.findFirst).toHaveBeenCalledTimes(1);
+      expect(tx.product.updateMany).not.toHaveBeenCalled();
+      expect(tx.inventoryMovement.create).not.toHaveBeenCalled();
+    },
+  );
+
+  it('fails closed when a receipt changed the aggregate after the outside read', async () => {
+    // The edit snapshots `stock` before its Serializable transaction. A receipt
+    // may commit between that read and the first statement, and it does not
+    // bump Product.version, so only the resulting-aggregate predicate can
+    // notice. Otherwise the conversion would stop counting 3 units it never
+    // subtracted, leaving stock no kárdex movement explains.
+    prisma.product.findFirst.mockResolvedValueOnce({
+      ...state.product,
+      stock: 10,
+    });
+    state.product = { ...state.product, stock: 13 };
+    const before = structuredClone(state);
+
+    await expect(update()).rejects.toBeInstanceOf(ConflictException);
+
+    expect(state).toEqual(before);
+    expect(events).toEqual(['query', 'transit', 'site', 'cas']);
+    expect(tx.product.findFirst).not.toHaveBeenCalled();
+    expect(tx.inventoryMovement.create).not.toHaveBeenCalled();
+  });
+
+  it('maps a serialization failure of the eligibility transaction to a conflict', async () => {
+    prisma.$transaction.mockImplementationOnce(() =>
+      Promise.reject(
+        new Prisma.PrismaClientKnownRequestError(
+          'could not serialize access due to concurrent update',
+          { code: 'P2034', clientVersion: 'test' },
+        ),
+      ),
+    );
+
+    await expect(update()).rejects.toBeInstanceOf(ConflictException);
+  });
+
+  it.each<UpdateProductDto>([
     { name: 'Renamed' },
     { salePrice: 200 },
     { type: ProductType.PRODUCT },
@@ -957,6 +1036,7 @@ describe('ProductsService conversion eligibility', () => {
     await update(dto);
     expect(prisma.$transaction).not.toHaveBeenCalled();
     expect(tx.inventoryLoanItem.findFirst).not.toHaveBeenCalled();
+    expect(tx.stockTransferItem.findFirst).not.toHaveBeenCalled();
     expect(prisma.product.updateMany).toHaveBeenCalledTimes(1);
     expect(prisma.inventoryMovement.create).not.toHaveBeenCalled();
   });
@@ -1013,7 +1093,7 @@ describe('ProductsService conversion eligibility', () => {
       const before = structuredClone(state);
       await expect(update()).rejects.toBeInstanceOf(ConflictException);
       expect(state).toEqual(before);
-      expect(events).toEqual(['query', 'site', 'cas']);
+      expect(events).toEqual(['query', 'transit', 'site', 'cas']);
       expect(tx.product.findFirst).not.toHaveBeenCalled();
       expect(tx.inventoryMovement.create).not.toHaveBeenCalled();
       expect(prisma.product.updateMany).not.toHaveBeenCalled();
@@ -1025,7 +1105,14 @@ describe('ProductsService conversion eligibility', () => {
     failMovement = true;
     const before = structuredClone(state);
     await expect(update()).rejects.toThrow('late movement failure');
-    expect(events).toEqual(['query', 'site', 'cas', 'read', 'movement']);
+    expect(events).toEqual([
+      'query',
+      'transit',
+      'site',
+      'cas',
+      'read',
+      'movement',
+    ]);
     expect(state).toEqual(before);
     expect(prisma.product.updateMany).not.toHaveBeenCalled();
     expect(prisma.inventoryMovement.create).not.toHaveBeenCalled();

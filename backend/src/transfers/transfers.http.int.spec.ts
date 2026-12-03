@@ -170,6 +170,11 @@ interface SiteFixture {
       await product('cashierOffSite', 4);
       await product('cashierList', 8);
       await product('cashierCancel', 5);
+      await product('inTransitBlock', 3);
+      await product('legacyReceive', 2);
+      await product('legacyCancel', 2);
+      await product('validReceive', 3);
+      await product('validCancel', 3);
       serviceProductId = await product('service', 0, {
         type: ProductType.SERVICE,
         tracksStock: false,
@@ -361,6 +366,15 @@ interface SiteFixture {
         .post(`/api/transfers/${id}/cancel`)
         .set('Authorization', auth)
         .send(reason === undefined ? {} : { reason });
+    const updateProduct = (
+      auth: string,
+      id: string,
+      payload: Record<string, unknown>,
+    ) =>
+      request(app.getHttpServer())
+        .put(`/api/products/${id}`)
+        .set('Authorization', auth)
+        .send(payload);
     const list = (auth: string, query = '') =>
       request(app.getHttpServer())
         .get(`/api/transfers${query}`)
@@ -813,6 +827,133 @@ interface SiteFixture {
       await receive(admin, transfer.id).expect(409);
       await cancel(admin, transfer.id, 'otra vez').expect(409);
     });
+
+    const readProduct = (id: string) =>
+      request(app.getHttpServer())
+        .get(`/api/products/${id}`)
+        .set('Authorization', admin)
+        .expect(200);
+    const inventorySnapshot = async (...ids: string[]) => ({
+      balances: await Promise.all(
+        ids.map(async (id) => ({
+          ...(await aggregate(id)),
+          origin: await siteStock(origin.id, id),
+          destination: await siteStock(warehouse.id, id),
+        })),
+      ),
+      movements: await prisma.inventoryMovement.count({
+        where: { organizationId: orgId, productId: { in: ids } },
+      }),
+    });
+
+    it('refuses to stop tracking a product while its last units are in transit', async () => {
+      const productId = products.inTransitBlock;
+      const transfer = body(
+        await dispatch(admin, { items: [{ productId, quantity: 3 }] }).expect(
+          201,
+        ),
+      );
+      const before = await inventorySnapshot(productId);
+      expect(before.balances).toEqual([
+        { productStock: 0, siteSum: 0, origin: 0, destination: 0 },
+      ]);
+      const previous = await readProduct(productId);
+
+      for (const payload of [
+        { type: ProductType.SERVICE },
+        { tracksStock: false },
+      ]) {
+        const refused = await updateProduct(admin, productId, payload).expect(
+          409,
+        );
+        expect(message(refused)).toBe(
+          'No se puede dejar de manejar inventario mientras el producto tenga unidades en tránsito: reciba o cancele la transferencia y vuelva a intentarlo',
+        );
+        expect((await readProduct(productId)).body).toEqual(previous.body);
+        expect(await inventorySnapshot(productId)).toEqual(before);
+        expect(body(await detail(admin, transfer.id).expect(200)).status).toBe(
+          'IN_TRANSIT',
+        );
+      }
+
+      await receive(admin, transfer.id).expect(201);
+      expect(await siteStock(warehouse.id, productId)).toBe(3);
+    });
+
+    it.each([
+      {
+        action: 'receive',
+        legacy: 'legacyReceive',
+        valid: 'validReceive',
+        convertToService: true,
+      },
+      {
+        action: 'cancel',
+        legacy: 'legacyCancel',
+        valid: 'validCancel',
+        convertToService: false,
+      },
+    ])(
+      'rejects legacy $action atomically and lets an admin reconcile it',
+      async ({ action, legacy, valid, convertToService }) => {
+        const invalidId = products[legacy];
+        const validId = products[valid];
+        const transfer = body(
+          await dispatch(admin, {
+            items: [
+              { productId: validId, quantity: 3 },
+              { productId: invalidId, quantity: 2 },
+            ],
+          }).expect(201),
+        );
+        // Fixture only: represent the old edit after the last units had left.
+        await prisma.product.update({
+          where: { id: invalidId },
+          data: convertToService
+            ? { type: ProductType.SERVICE, tracksStock: false }
+            : { tracksStock: false },
+        });
+        const close = () =>
+          action === 'receive'
+            ? receive(admin, transfer.id)
+            : cancel(owner, transfer.id, 'La bodega no la recibe');
+        const before = await inventorySnapshot(validId, invalidId);
+
+        const refused = await close().expect(409);
+        expect(message(refused)).toBe(
+          `El producto ${invalidId} ya no maneja inventario y la transferencia sigue en tránsito: restaure su seguimiento con el tipo que tenía antes (para un servicio, el tipo de mercancía anterior) y vuelva a recibir o cancelar la transferencia`,
+        );
+        expect(body(await detail(admin, transfer.id).expect(200)).status).toBe(
+          'IN_TRANSIT',
+        );
+        expect(await inventorySnapshot(validId, invalidId)).toEqual(before);
+
+        const restored = await updateProduct(admin, invalidId, {
+          ...(convertToService ? { type: ProductType.PRODUCT } : {}),
+          tracksStock: true,
+        }).expect(200);
+        expect(restored.body).toMatchObject({
+          type: ProductType.PRODUCT,
+          tracksStock: true,
+          stock: 0,
+        });
+        expect(await inventorySnapshot(validId, invalidId)).toEqual(before);
+
+        const closed = body(await close().expect(201));
+        expect(closed.status).toBe(
+          action === 'receive' ? 'RECEIVED' : 'CANCELLED',
+        );
+        expect(await inventorySnapshot(validId, invalidId)).toEqual({
+          balances: [3, 2].map((quantity) => ({
+            productStock: quantity,
+            siteSum: quantity,
+            origin: action === 'cancel' ? quantity : 0,
+            destination: action === 'receive' ? quantity : 0,
+          })),
+          movements: before.movements + 2,
+        });
+      },
+    );
 
     it('settles a double receipt and a receive-versus-cancel race with one winner', async () => {
       const doubled = body(
