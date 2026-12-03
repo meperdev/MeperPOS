@@ -355,46 +355,57 @@ export class ProductsService {
       Number(createProductDto.salePrice),
     );
 
-    const product = await this.prisma.product.create({
-      data: {
-        ...rest,
-        sku,
-        barcode,
-        categoryId,
-        organizationId,
-        taxable: resolvedTaxable,
-        taxRate: resolvedTaxRate,
-        taxCode: resolvedTaxable ? (taxCode ?? null) : null,
-        type: resolvedType,
-        stock: resolvedStock,
-        tracksStock: resolvedTracksStock,
-      },
-      include: { category: true },
+    // The insert, the site balance its trigger opens and the movement that
+    // explains that opening are one write: a failure after the insert must not
+    // leave stock the kárdex never recorded.
+    const product = await this.prisma.$transaction(async (tx) => {
+      const created = await tx.product.create({
+        data: {
+          ...rest,
+          sku,
+          barcode,
+          categoryId,
+          organizationId,
+          taxable: resolvedTaxable,
+          taxRate: resolvedTaxRate,
+          taxCode: resolvedTaxable ? (taxCode ?? null) : null,
+          type: resolvedType,
+          stock: resolvedStock,
+          tracksStock: resolvedTracksStock,
+        },
+        include: { category: true },
+      });
+
+      const initialMovement = resolveInitialStockMovement(
+        created,
+        created.stock,
+      );
+
+      if (initialMovement) {
+        // The insert opened the default-site row through the database trigger, so
+        // the movement that explains the opening balance belongs to that site and
+        // to the transaction that wrote it.
+        const siteId = await resolveDefaultSiteWithin(tx, organizationId);
+        await this.createInventoryMovement(
+          created.id,
+          initialMovement.type,
+          0,
+          initialMovement.quantity,
+          'Initial stock',
+          userId,
+          organizationId,
+          undefined,
+          siteId,
+          tx.inventoryMovement,
+        );
+      }
+
+      return created;
     });
 
+    // A rolled-back opening leaves no product, so the cached plan count is only
+    // stale once the write committed.
     this.planLimitService.invalidateCache('products', organizationId);
-
-    const initialMovement = resolveInitialStockMovement(product, product.stock);
-
-    if (initialMovement) {
-      // The insert opened the default-site row through the database trigger, so
-      // the movement that explains the opening balance belongs to that site.
-      const siteId = await resolveDefaultSiteWithin(
-        this.prisma,
-        organizationId,
-      );
-      await this.createInventoryMovement(
-        product.id,
-        initialMovement.type,
-        0,
-        initialMovement.quantity,
-        'Initial stock',
-        userId,
-        organizationId,
-        undefined,
-        siteId,
-      );
-    }
 
     return this.enrichProduct(product);
   }

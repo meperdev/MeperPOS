@@ -1,4 +1,6 @@
+import type { Prisma } from '@prisma/client';
 import { ImportsService } from './imports.service';
+import { ProductsService } from '../products/products.service';
 import * as ExcelJS from 'exceljs';
 import * as protectedDiagnostics from '../common/errors/protected-diagnostics';
 
@@ -197,5 +199,218 @@ describe('ImportsService', () => {
       expect.objectContaining({ boundary: 'product-import-parser', requestId: 'request-products-2' }),
       expect.any(Error),
     );
+  });
+});
+
+describe('Product opening — atomic stock and kárdex', () => {
+  type ProductWrite = Prisma.ProductUncheckedCreateInput;
+  type Movement = Prisma.InventoryMovementUncheckedCreateInput;
+  type Store = {
+    products: Array<{
+      id: string;
+      sku?: string | null;
+      barcode?: string | null;
+    }>;
+    siteStock: Array<{ productId: string; locationId: string; stock: number }>;
+    movements: Movement[];
+  };
+
+  const category = {
+    id: 'cat-general',
+    name: 'General',
+    organizationId: 'org-1',
+    active: true,
+    taxable: false,
+    defaultTaxRate: null,
+    defaultTaxCode: null,
+  };
+  const USER_ID = 'user-1';
+  const ORG_ID = 'org-1';
+  const openingDto = {
+    name: 'Pan',
+    sku: 'PAN-1',
+    costPrice: 1000,
+    salePrice: 2000,
+    stock: 10,
+    minStock: 0,
+    categoryId: 'cat-general',
+  };
+  let committed: Store;
+  let failMovement: string | null;
+  let nextProductId: number;
+  let invalidateCache: jest.Mock;
+  let invalidatedWith: { products: number; movements: number } | null;
+  let productsService: ProductsService;
+  let service: ImportsService;
+
+  const clientFor = (store: Store) => ({
+    location: {
+      findFirst: jest.fn().mockResolvedValue({ id: 'site-1' }),
+    },
+    category: {
+      findFirst: jest.fn().mockResolvedValue(category),
+      findMany: jest.fn().mockResolvedValue([category]),
+    },
+    product: {
+      findMany: jest.fn(() => Promise.resolve([...store.products])),
+      findUnique: jest.fn(
+        ({ where }: { where: Prisma.ProductWhereUniqueInput }) =>
+          Promise.resolve(
+            store.products.find(
+              (row) => row.sku === where.organizationId_sku?.sku,
+            ) ?? null,
+          ),
+      ),
+      create: jest.fn(({ data }: { data: ProductWrite }) => {
+        const row = {
+          ...data,
+          id: `prod-${++nextProductId}`,
+          stock: data.stock ?? 0,
+          reservedStock: 0,
+          category,
+        };
+        store.products.push(row);
+        // Stand-in for the Product AFTER INSERT trigger that opens the default
+        // site row inside the same transaction.
+        store.siteStock.push({
+          productId: row.id,
+          locationId: 'site-1',
+          stock: row.stock,
+        });
+        return Promise.resolve(row);
+      }),
+    },
+    inventoryMovement: {
+      create: jest.fn(({ data }: { data: Movement }) => {
+        if (failMovement) throw new Error(failMovement);
+        store.movements.push(data);
+        return Promise.resolve(data);
+      }),
+    },
+  });
+
+  const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
+  const openingRow = async () =>
+    buildXlsxBuffer([['Pan', 'PAN-1', 5000, '', 10, '', 0, '']]);
+
+  beforeEach(() => {
+    committed = { products: [], siteStock: [], movements: [] };
+    failMovement = null;
+    nextProductId = 0;
+    invalidatedWith = null;
+    invalidateCache = jest.fn(() => {
+      invalidatedWith = {
+        products: committed.products.length,
+        movements: committed.movements.length,
+      };
+    });
+    const root = clientFor(committed);
+    const prisma = {
+      ...root,
+      $transaction: jest.fn(
+        async (callback: (tx: unknown) => Promise<unknown>) => {
+          const pending: Store = structuredClone(committed);
+          const result = await callback(clientFor(pending));
+          committed.products = pending.products;
+          committed.siteStock = pending.siteStock;
+          committed.movements = pending.movements;
+          return result;
+        },
+      ),
+    };
+    productsService = new ProductsService(
+      prisma as never,
+      {} as never,
+      { invalidateCache } as never,
+    );
+    service = new ImportsService(prisma as never, productsService);
+  });
+
+  it('commits the product, the trigger-opened site row and the opening PURCHASE', async () => {
+    await productsService.create(openingDto, USER_ID, ORG_ID);
+
+    expect(committed.products).toHaveLength(1);
+    expect(committed.siteStock).toEqual([
+      {
+        productId: committed.products[0].id,
+        locationId: 'site-1',
+        stock: 10,
+      },
+    ]);
+    expect(committed.movements).toHaveLength(1);
+    expect(committed.movements[0]).toMatchObject({
+      productId: committed.products[0].id,
+      type: 'PURCHASE',
+      quantity: 10,
+      previousStock: 0,
+      newStock: 10,
+      reason: 'Initial stock',
+      userId: USER_ID,
+      organizationId: ORG_ID,
+      locationId: 'site-1',
+    });
+    expect(invalidateCache).toHaveBeenCalledWith('products', ORG_ID);
+    // The plan count is evicted only after the commit: by then both the product
+    // and the movement the failed write would have withheld are visible.
+    expect(invalidatedWith).toEqual({ products: 1, movements: 1 });
+  });
+
+  it('rolls the product, its site stock and the movement back when the journal fails', async () => {
+    failMovement = 'opening movement failed';
+
+    await expect(
+      productsService.create(openingDto, USER_ID, ORG_ID),
+    ).rejects.toThrow('opening movement failed');
+
+    expect(committed).toEqual({
+      products: [],
+      siteStock: [],
+      movements: [],
+    });
+    expect(invalidateCache).not.toHaveBeenCalled();
+  });
+
+  it('imports the same explicit SKU in a fresh job after a failed opening', async () => {
+    failMovement = 'opening movement failed';
+    const buffer = await openingRow();
+    const first = await service.startProductsImport(
+      makeFile(buffer),
+      USER_ID,
+      ORG_ID,
+    );
+    await flush();
+
+    const failedStatus = service.getImportStatus(first.jobId, USER_ID);
+    expect(failedStatus).toMatchObject({
+      status: 'COMPLETED',
+      importedCount: 0,
+      errorCount: 1,
+      errors: [{ code: 'IMPORT_ROW_FAILED', row: 2 }],
+    });
+    expect(committed).toEqual({
+      products: [],
+      siteStock: [],
+      movements: [],
+    });
+
+    failMovement = null;
+    const second = await service.startProductsImport(
+      makeFile(buffer),
+      USER_ID,
+      ORG_ID,
+    );
+    await flush();
+
+    const retriedStatus = service.getImportStatus(second.jobId, USER_ID);
+    expect(retriedStatus).toMatchObject({
+      status: 'COMPLETED',
+      importedCount: 1,
+      errorCount: 0,
+      errors: [],
+    });
+    expect(committed.products).toHaveLength(1);
+    expect(committed.products[0]).toMatchObject({ sku: 'PAN-1', stock: 10 });
+    expect(committed.siteStock).toHaveLength(1);
+    expect(committed.movements).toHaveLength(1);
   });
 });
