@@ -85,6 +85,7 @@ describe('ProductsService reservation foundation', () => {
       fields: { returnedQuantity: { name: 'returnedQuantity' } },
       findFirst: jest.fn(),
     },
+    stockTransferItem: { findFirst: jest.fn() },
     $transaction: jest.fn(),
   };
   let service: ProductsService;
@@ -102,6 +103,7 @@ describe('ProductsService reservation foundation', () => {
     current = { ...snapshot };
     race = undefined;
     prisma.inventoryLoanItem.findFirst.mockResolvedValue(null);
+    prisma.stockTransferItem.findFirst.mockResolvedValue(null);
     // One site holds the whole balance: the absolute edit stays the delta at
     // that site, exactly as before per-site adjustments existed.
     prisma.location.count.mockResolvedValue(1);

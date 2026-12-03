@@ -51,6 +51,10 @@ Con una transferencia en tránsito, esa ecuación sigue valiendo: la mercancía 
 está en ninguna de las dos sedes y tampoco en el total. Es lo que se busca: nadie
 puede vender ni reservar unidades que están en un camión.
 
+Mientras tenga unidades en tránsito, un producto no puede pasar a servicio ni
+quedar con `tracksStock: false`. La edición devuelve 409 hasta que se reciba o
+cancele la transferencia.
+
 ## 3. API
 
 Todas las rutas llevan `JwtAuthGuard`, `OrganizationRequiredGuard` y `@Roles`.
@@ -105,6 +109,31 @@ compiten —dos recepciones, o una recepción y una cancelación— uno gana y e
 responde 409 sin efectos. La transacción es `Serializable`; una falla de
 serialización de PostgreSQL se informa como el mismo 409, nunca se reintenta sola.
 
+Antes de acreditar la primera línea, el cierre vuelve a leer el tipo y
+`tracksStock` de cada producto dentro de esa transacción. Si alguno ya no maneja
+inventario, el cierre entero responde 409, no escribe ninguna línea y el documento
+sigue `IN_TRANSIT` (tampoco cambia su estado). Un producto inactivo que todavía
+maneja inventario se sigue recibiendo y cancelando como siempre.
+
+### Conciliación de una transferencia con datos inconsistentes
+
+Una versión anterior permitía dejar de manejar inventario con unidades en
+tránsito. Esos datos siguen existiendo, y el cierre ahora falla cerrado en vez de
+sumar unidades a un producto que ya no las cuenta. La conciliación es explícita y
+usa las rutas que ya existen: no hay reapertura, reinicio ni ajuste automático de
+stock.
+
+1. `GET /api/transfers/:id` confirma que el documento sigue `IN_TRANSIT` y qué
+   producto lleva cada ítem.
+2. Se restaura el seguimiento con `PUT /api/products/:id` (solo `ADMIN`), sin
+   enviar `stock`: para un producto que quedó en `tracksStock: false`,
+   `{ "tracksStock": true }`; para uno que se convirtió en servicio,
+   `{ "type": "PRODUCT", "tracksStock": true }` (o el tipo de mercancía que tenía
+   antes). La edición no crea ni mueve existencias: el total no cambia y no
+   escribe un movimiento de kárdex.
+3. Se repite la misma recepción o la misma cancelación. Las unidades vuelven a la
+   sede de destino o de origen, y el total vuelve a ser la suma de las sedes.
+
 ### Leer
 
 `GET /api/transfers` devuelve `{ data, meta: { total, page, limit, totalPages } }`
@@ -128,6 +157,8 @@ asignación no ve ninguna. Un identificador de otra organización responde 404.
 | Transferencia de otra organización o inexistente | 404 «Transferencia no encontrada». |
 | Existencias insuficientes en la sede de origen | 409 «Existencias insuficientes en la sede de origen para el producto …». |
 | Recibir o cancelar una transferencia que ya no está en tránsito | 409 «Solo se pueden recibir transferencias en tránsito» / «Solo se pueden cancelar transferencias en tránsito». |
+| Dejar de manejar inventario con unidades en tránsito | 409 «No se puede dejar de manejar inventario mientras el producto tenga unidades en tránsito…». |
+| Recibir o cancelar un ítem que ya no maneja inventario | 409 que nombra el producto y explica cómo restaurar su seguimiento; no se acredita ninguna línea y el documento sigue `IN_TRANSIT`. |
 | Dos operaciones compiten por el mismo documento | 409 «La operación compitió con otra transferencia; vuelva a intentarlo». |
 
 ## 5. Numeración

@@ -10,6 +10,7 @@ import {
   Product,
   ProductType,
   PromotionType,
+  StockTransferStatus,
 } from '@prisma/client';
 import { isUUID } from 'class-validator';
 import { PrismaService } from '../prisma/prisma.service';
@@ -63,6 +64,12 @@ export const SITE_ADJUSTMENT_EMPTY = 'El ajuste debe mover al menos una unidad';
 /** Two writers crossed; the caller retries with the fresh balance. */
 export const SITE_ADJUSTMENT_CONFLICT =
   'Las existencias cambiaron mientras ajustabas: vuelve a intentarlo';
+
+const IN_TRANSIT_TRACKING_REFUSED =
+  'No se puede dejar de manejar inventario mientras el producto tenga unidades en tránsito: reciba o cancele la transferencia y vuelva a intentarlo';
+
+const ELIGIBILITY_CONFLICT =
+  'El producto cambió mientras se editaba: vuelve a intentarlo';
 
 /**
  * An absolute stock edit in an organization that holds more than one site: the
@@ -1026,6 +1033,12 @@ export class ProductsService {
     const changesEligibility =
       effectiveType !== existingProduct.type ||
       effectiveTracksStock !== existingProduct.tracksStock;
+    // The transition that stops counting units: every unit must be at its site,
+    // because anything still in transit lands later on an untracked item. It is
+    // guarded inside the Serializable transaction below and, once the site delta
+    // has run, by an empty aggregate in the compare-and-swap.
+    const stopsTrackingStock =
+      tracksStock(existingProduct) && !tracksStock(effectiveSubject);
     // `Product.stock` is the organization-wide aggregate now; the per-site
     // ledger is the source of truth, so an edit becomes a signed delta at the
     // tenant default site instead of an absolute write.
@@ -1037,7 +1050,11 @@ export class ProductsService {
       // the site delta's trigger is what updates "Product" — the same order
       // every other site writer takes. The version compare-and-swap below keeps
       // its exact contract: it still refuses a concurrent edit, and losing it
-      // rolls the delta back with the transaction.
+      // rolls the delta back with the transaction. Only the transition that
+      // stops counting units also demands an empty aggregate: the delta must
+      // have zeroed it, so a receipt that committed after `previousStock` was
+      // read (transfer writes never bump Product.version) makes this CAS lose
+      // and the whole edit roll back instead of hiding those units.
       let siteId: string | undefined;
       if (stockDelta !== 0) {
         siteId = await resolveDefaultSiteWithin(client, organizationId);
@@ -1062,6 +1079,7 @@ export class ProductsService {
           version: existingProduct.version,
           reservedStock: existingProduct.reservedStock,
           active: true,
+          ...(stopsTrackingStock ? { stock: 0 } : {}),
         },
         data: {
           ...updateFields,
@@ -1116,32 +1134,55 @@ export class ProductsService {
 
     const product =
       changesEligibility || stockDelta !== 0
-        ? await this.prisma.$transaction(
-            async (tx) => {
-              if (changesEligibility) {
-                const outstanding = await tx.inventoryLoanItem.findFirst({
-                  where: {
-                    organizationId,
-                    productId: id,
-                    deliveredQuantity: {
-                      gt: tx.inventoryLoanItem.fields.returnedQuantity,
+        ? await this.prisma
+            .$transaction(
+              async (tx) => {
+                if (changesEligibility) {
+                  const outstanding = await tx.inventoryLoanItem.findFirst({
+                    where: {
+                      organizationId,
+                      productId: id,
+                      deliveredQuantity: {
+                        gt: tx.inventoryLoanItem.fields.returnedQuantity,
+                      },
                     },
-                  },
-                });
-                if (outstanding) {
-                  throw new ConflictException(
-                    'No se puede cambiar el tipo o seguimiento de inventario mientras hay unidades prestadas pendientes de devolución',
-                  );
+                  });
+                  if (outstanding) {
+                    throw new ConflictException(
+                      'No se puede cambiar el tipo o seguimiento de inventario mientras hay unidades prestadas pendientes de devolución',
+                    );
+                  }
                 }
+                if (stopsTrackingStock) {
+                  // The Serializable predicate read coordinates with dispatch
+                  // inserting a line and a closure changing the transfer status.
+                  const inTransit = await tx.stockTransferItem.findFirst({
+                    where: {
+                      organizationId,
+                      productId: id,
+                      transfer: { status: StockTransferStatus.IN_TRANSIT },
+                    },
+                    select: { id: true },
+                  });
+                  if (inTransit) {
+                    throw new ConflictException(IN_TRANSIT_TRACKING_REFUSED);
+                  }
+                }
+                return writeProduct(tx);
+              },
+              changesEligibility
+                ? {
+                    isolationLevel:
+                      Prisma.TransactionIsolationLevel.Serializable,
+                  }
+                : undefined,
+            )
+            .catch((error: unknown) => {
+              if (stopsTrackingStock && isSerializationFailure(error)) {
+                throw new ConflictException(ELIGIBILITY_CONFLICT);
               }
-              return writeProduct(tx);
-            },
-            changesEligibility
-              ? {
-                  isolationLevel: Prisma.TransactionIsolationLevel.Serializable,
-                }
-              : undefined,
-          )
+              throw error;
+            })
         : await writeProduct(this.prisma);
 
     return this.enrichProduct(product);

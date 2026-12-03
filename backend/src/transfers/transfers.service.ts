@@ -33,6 +33,10 @@ const CONCURRENT =
   'La operación compitió con otra transferencia; vuelva a intentarlo';
 const LINE_LOST = 'Modificación concurrente detectada sobre el producto';
 
+function productUntrackedInTransit(productId: string): string {
+  return `El producto ${productId} ya no maneja inventario y la transferencia sigue en tránsito: restaure su seguimiento con el tipo que tenía antes (para un servicio, el tipo de mercancía anterior) y vuelva a recibir o cancelar la transferencia`;
+}
+
 const siteFields = {
   id: true,
   name: true,
@@ -426,15 +430,28 @@ export class TransfersService {
       orderBy: { id: 'asc' },
     });
 
+    // Revalidate every line before crediting any of them: a product that stopped
+    // tracking stock has no place to land its units, and a mixed document must
+    // fail whole instead of after the first line already moved. The read is
+    // tenant-scoped and keeps inactive products eligible, because closing a
+    // transfer has never required the product to stay active.
+    const validated: { item: (typeof items)[number]; previousStock: number }[] =
+      [];
     for (const item of items) {
       const product = await tx.product.findFirst({
         where: { id: item.productId, organizationId },
-        select: { stock: true },
+        select: { stock: true, type: true, tracksStock: true },
       });
       if (!product) {
         throw new NotFoundException(`Producto ${item.productId} no encontrado`);
       }
+      if (!tracksStock(product)) {
+        throw new ConflictException(productUntrackedInTransit(item.productId));
+      }
+      validated.push({ item, previousStock: product.stock });
+    }
 
+    for (const { item, previousStock } of validated) {
       const applied = await applySiteStockDelta(tx, {
         organizationId,
         productId: item.productId,
@@ -453,8 +470,8 @@ export class TransfersService {
           productId: item.productId,
           type: MovementType.TRANSFER_IN,
           quantity: item.quantity,
-          previousStock: product.stock,
-          newStock: product.stock + item.quantity,
+          previousStock,
+          newStock: previousStock + item.quantity,
           reason: this.reference(transfer.number),
           userId,
           organizationId,
