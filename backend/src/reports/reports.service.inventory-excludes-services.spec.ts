@@ -1,3 +1,4 @@
+import { CacheService } from '../common/services/cache.service';
 import { Prisma, ProductType } from '@prisma/client';
 import { ReportsService } from './reports.service';
 
@@ -37,11 +38,6 @@ describe('ReportsService — inventory valuation excludes services', () => {
       findMany: jest.fn(),
     },
     $queryRaw: jest.fn(),
-  };
-
-  const cacheMock = {
-    get: jest.fn(),
-    set: jest.fn(),
   };
 
   const productRow = (
@@ -84,8 +80,7 @@ describe('ReportsService — inventory valuation excludes services', () => {
 
   beforeEach(() => {
     jest.clearAllMocks();
-    service = new ReportsService(prismaMock as never, cacheMock as never);
-    cacheMock.get.mockReturnValue(undefined);
+    service = new ReportsService(prismaMock as never, new CacheService());
     prismaMock.inventoryMovement.findMany.mockResolvedValue([]);
     prismaMock.sale.count.mockResolvedValue(0);
     prismaMock.sale.aggregate.mockResolvedValue({

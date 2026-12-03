@@ -1,7 +1,10 @@
 import { BadRequestException, Injectable } from '@nestjs/common';
 import { Prisma, ProductType } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
-import { CacheService } from '../common/services/cache.service';
+import {
+  CacheService,
+  reportCachePrefix,
+} from '../common/services/cache.service';
 import {
   formatDateInBogota,
   parseBogotaEndOfDay,
@@ -151,6 +154,15 @@ export interface AppliedRangeMeta {
 
 const DEFAULT_COMPARISON_DAYS = 30;
 const ONE_DAY_MS = 24 * 60 * 60 * 1000;
+export const MAX_REPORT_RANGE_DAYS = 366;
+
+function validateReportDuration(durationMs: number): void {
+  if (durationMs > MAX_REPORT_RANGE_DAYS * ONE_DAY_MS) {
+    throw new BadRequestException(
+      `El rango del reporte no puede superar ${MAX_REPORT_RANGE_DAYS} días.`,
+    );
+  }
+}
 
 // ─── Helper ───────────────────────────────────────────────────────────────────
 
@@ -158,11 +170,13 @@ function validateDateRange(startDate?: string, endDate?: string): void {
   const start = parseBogotaStartOfDay(startDate);
   const end = parseBogotaEndOfDay(endDate);
 
-  if (start && end && end < start) {
+  if (!start || !end) return;
+  if (end < start) {
     throw new BadRequestException(
       'La fecha de fin no puede ser anterior a la fecha de inicio.',
     );
   }
+  validateReportDuration(end.getTime() - start.getTime() + 1);
 }
 
 function buildAppliedRange(
@@ -224,12 +238,12 @@ function buildComparisonPeriod(
 ): ComparisonPeriod {
   const now = new Date();
   const parsedStart = parseBogotaStartOfDay(startDate);
-  const parsedEnd = parseBogotaEndOfDay(endDate) ?? now;
+  const parsedEnd = parseBogotaEndOfDay(endDate);
 
+  let currentEnd = parsedEnd ?? now;
   let currentStart =
     parsedStart ??
-    new Date(parsedEnd.getTime() - DEFAULT_COMPARISON_DAYS * ONE_DAY_MS + 1);
-  let currentEnd = parsedEnd;
+    new Date(currentEnd.getTime() - DEFAULT_COMPARISON_DAYS * ONE_DAY_MS + 1);
 
   if (currentStart.getTime() > currentEnd.getTime()) {
     const temp = currentStart;
@@ -241,6 +255,8 @@ function buildComparisonPeriod(
     ONE_DAY_MS,
     currentEnd.getTime() - currentStart.getTime() + 1,
   );
+  // A start-only comparison ends today; bound it as well as explicit ranges.
+  if (parsedStart && !parsedEnd) validateReportDuration(durationMs);
 
   const previousEnd = new Date(currentStart.getTime() - 1);
   const previousStart = new Date(previousEnd.getTime() - durationMs + 1);
@@ -597,10 +613,16 @@ export class ReportsService {
     validateDateRange(startDate, endDate);
 
     const period = buildFinancialComparisonPeriod(startDate, endDate);
-    const cacheKey = `financial:${organizationId}:${period.current.gte?.toISOString()}:${period.current.lte?.toISOString()}`;
-    const cached = this.cache.get(cacheKey);
-    if (cached) return cached as FinancialOverviewResponse;
+    const cacheKey = `${reportCachePrefix('financial', organizationId)}${period.current.gte?.toISOString()}:${period.current.lte?.toISOString()}`;
+    return this.cache.getOrLoad(cacheKey, () =>
+      this.loadFinancialOverview(organizationId, period),
+    );
+  }
 
+  private async loadFinancialOverview(
+    organizationId: string,
+    period: ComparisonPeriod,
+  ): Promise<FinancialOverviewResponse> {
     const [currentSales, previousSales, currentExpenses] = await Promise.all([
       this.findFinancialSales(organizationId, period.current),
       this.findFinancialSales(organizationId, period.previous),
@@ -616,15 +638,13 @@ export class ReportsService {
       ),
     );
 
-    const result = {
+    return {
       current,
       previous,
       deltas: compareFinancialReports(current, previous),
       appliedRange: buildFinancialRangeMeta(period.current),
       comparisonRange: buildComparisonRangeMeta(period),
     };
-    this.cache.set(cacheKey, result, 5 * 60 * 1000);
-    return result;
   }
 
   async getCashFlow(
@@ -1032,15 +1052,20 @@ export class ReportsService {
 
     // One cache entry per site, and the organization key stays exactly what it
     // was for every caller that never passes one.
-    const cacheKey = `dashboard:${orgId}:${startDate || ''}:${endDate || ''}${
+    const cacheKey = `${reportCachePrefix('dashboard', orgId)}${startDate || ''}:${endDate || ''}${
       locationId ? `:${locationId}` : ''
     }`;
-    const cached = this.cache.get(cacheKey);
+    return this.cache.getOrLoad(cacheKey, () =>
+      this.loadDashboardKPIs(orgId, startDate, endDate, locationId),
+    );
+  }
 
-    if (cached) {
-      return cached;
-    }
-
+  private async loadDashboardKPIs(
+    orgId: string,
+    startDate?: string,
+    endDate?: string,
+    locationId?: string,
+  ) {
     const dateFilter = buildDateFilter(startDate, endDate);
     const comparisonPeriod = buildComparisonPeriod(startDate, endDate);
     // The catalog counters below (products, customers, low stock) describe the
@@ -1158,7 +1183,7 @@ export class ReportsService {
       previousPeriodRevenue._sum.total || 0,
     );
 
-    const result = {
+    return {
       totalSales,
       totalRevenue: Number(totalRevenue._sum.total || 0),
       totalProducts,
@@ -1186,10 +1211,6 @@ export class ReportsService {
       appliedRange: buildAppliedRange(startDate, endDate),
       comparisonRange: buildComparisonRangeMeta(comparisonPeriod),
     };
-
-    this.cache.set(cacheKey, result, 5 * 60 * 1000); // 5 minutes
-
-    return result;
   }
 
   async getSalesByPaymentMethod(

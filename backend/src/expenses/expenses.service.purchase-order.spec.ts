@@ -1,3 +1,4 @@
+import { CacheService } from '../common/services/cache.service';
 import { BadRequestException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { ExpensesService } from './expenses.service';
@@ -113,6 +114,7 @@ describe('ExpensesService purchase-order link', () => {
     service = new ExpensesService(
       prismaMock as never,
       cloudinaryServiceMock as never,
+      new CacheService(),
     );
   });
 

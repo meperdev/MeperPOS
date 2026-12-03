@@ -129,13 +129,15 @@ describe('Report periods compare expense calendar days (S5.1)', () => {
       ],
     });
 
+    const cache = new CacheService();
     expensesService = new ExpensesService(
       fixture.prisma as never,
       new CloudinaryService(new ConfigService()),
+      cache,
     );
     wiredReports = new ReportsService(
       fixture.prisma as never,
-      new CacheService(),
+      cache,
       expensesService,
     );
     // The report has a fallback used when no ExpensesService is injected; it

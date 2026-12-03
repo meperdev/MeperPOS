@@ -1,3 +1,4 @@
+import { CacheService } from '../common/services/cache.service';
 import { Prisma } from '@prisma/client';
 import { ReportsService } from './reports.service';
 
@@ -13,7 +14,6 @@ describe('ReportsService financial read model', () => {
     product: { findMany: jest.fn() },
     inventoryMovement: { findMany: jest.fn() },
   };
-  const cacheMock = { get: jest.fn(), set: jest.fn() };
   const expensesMock = { findForReports: jest.fn() };
 
   beforeEach(() => {
@@ -29,7 +29,7 @@ describe('ReportsService financial read model', () => {
     expensesMock.findForReports.mockResolvedValue([]);
     const service = new ReportsService(
       prismaMock as never,
-      cacheMock as never,
+      new CacheService(),
       expensesMock as never,
     );
 
@@ -92,7 +92,7 @@ describe('ReportsService financial read model', () => {
     ]);
     const service = new ReportsService(
       prismaMock as never,
-      cacheMock as never,
+      new CacheService(),
       expensesMock as never,
     );
 
@@ -174,7 +174,7 @@ describe('ReportsService financial read model', () => {
     expensesMock.findForReports.mockResolvedValue([]);
     const service = new ReportsService(
       prismaMock as never,
-      cacheMock as never,
+      new CacheService(),
       expensesMock as never,
     );
 
@@ -208,7 +208,7 @@ describe('ReportsService financial read model', () => {
   it('never builds a financial query without the requested organization', async () => {
     const service = new ReportsService(
       prismaMock as never,
-      cacheMock as never,
+      new CacheService(),
       expensesMock as never,
     );
 
@@ -238,7 +238,7 @@ describe('ReportsService financial read model', () => {
         date: new Date('2026-03-12'),
       },
     ]);
-    const service = new ReportsService(prismaMock as never, cacheMock as never);
+    const service = new ReportsService(prismaMock as never, new CacheService());
 
     const result = await service.getCashFlow(
       'org-a',
@@ -293,7 +293,7 @@ describe('ReportsService financial read model', () => {
         date: new Date('2026-03-12'),
       },
     ]);
-    const service = new ReportsService(prismaMock as never, cacheMock as never);
+    const service = new ReportsService(prismaMock as never, new CacheService());
 
     const result = await service.getCashFlow(
       'org-a',
@@ -322,7 +322,7 @@ describe('ReportsService financial read model', () => {
         date: new Date('2026-03-12'),
       },
     ]);
-    const service = new ReportsService(prismaMock as never, cacheMock as never);
+    const service = new ReportsService(prismaMock as never, new CacheService());
 
     const negative = await service.getCashFlow(
       'org-a',
@@ -351,7 +351,7 @@ describe('ReportsService financial read model', () => {
       { type: 'SALE', quantity: 2 },
       { type: 'RETURN', quantity: 1 },
     ]);
-    const service = new ReportsService(prismaMock as never, cacheMock as never);
+    const service = new ReportsService(prismaMock as never, new CacheService());
 
     const result = await service.getInventorySnapshot(
       'org-a',
