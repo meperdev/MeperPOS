@@ -19,7 +19,10 @@ import {
   parseBogotaEndOfDay,
   parseBogotaStartOfDay,
 } from '../common/utils/bogota-date';
-import { CacheService } from '../common/services/cache.service';
+import {
+  CacheService,
+  reportCachePrefix,
+} from '../common/services/cache.service';
 import { SettingsService } from '../settings/settings.service';
 import { computeSkipTake } from '../common/utils/pagination';
 import {
@@ -765,7 +768,7 @@ export class SalesService {
       try {
         const sale = await runSaleTransaction();
 
-        this.cache.clear('dashboard:');
+        this.invalidateReportCache(organizationId);
 
         return await this.findOne(sale.id, organizationId);
       } catch (error) {
@@ -798,6 +801,11 @@ export class SalesService {
         throw error;
       }
     }
+  }
+
+  private invalidateReportCache(organizationId: string): void {
+    this.cache.clear(reportCachePrefix('dashboard', organizationId));
+    this.cache.clear(reportCachePrefix('financial', organizationId));
   }
 
   private async resolveSaleLocation(
@@ -1200,6 +1208,7 @@ export class SalesService {
         }
       });
 
+      this.invalidateReportCache(existingSale.organizationId);
       return this.findOne(id, organizationId);
     }
 
@@ -1259,7 +1268,7 @@ export class SalesService {
       },
     });
 
-    this.cache.clear('dashboard:');
+    this.invalidateReportCache(organizationId);
 
     return this.findOne(id, organizationId);
   }

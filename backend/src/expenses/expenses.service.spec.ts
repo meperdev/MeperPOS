@@ -1,3 +1,4 @@
+import { CacheService } from '../common/services/cache.service';
 import {
   BadRequestException,
   ConflictException,
@@ -94,6 +95,7 @@ describe('ExpensesService', () => {
     service = new ExpensesService(
       prismaMock as never,
       cloudinaryServiceMock as never,
+      new CacheService(),
     );
   });
 

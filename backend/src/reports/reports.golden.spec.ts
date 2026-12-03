@@ -137,6 +137,7 @@ describe('Reports golden equality (S5 perf-refactor #98)', () => {
     const expenses = new ExpensesService(
       prisma,
       new CloudinaryService(new ConfigService()),
+      cache,
     );
     service = new ReportsService(prisma, cache, expenses);
   }, 30000);

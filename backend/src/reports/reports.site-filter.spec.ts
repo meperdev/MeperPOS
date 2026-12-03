@@ -3,6 +3,7 @@ import { OrgRole, Prisma } from '@prisma/client';
 import { ReportsController } from './reports.controller';
 import { ReportsService } from './reports.service';
 import type { RequestUser } from '../common/interfaces/request-user.interface';
+import { CacheService } from '../common/services/cache.service';
 
 const SITE = 'site-a';
 const START = '2026-03-01';
@@ -55,14 +56,14 @@ function whereOf(mock: jest.Mock, call = 0): Record<string, unknown> {
 
 describe('ReportsService site filter', () => {
   let prismaMock: PrismaMock;
-  let cacheMock: { get: jest.Mock; set: jest.Mock };
+  let cache: CacheService;
   let service: ReportsService;
 
   beforeEach(() => {
     prismaMock = createPrismaMock();
     prime(prismaMock);
-    cacheMock = { get: jest.fn(), set: jest.fn() };
-    service = new ReportsService(prismaMock as never, cacheMock as never);
+    cache = new CacheService();
+    service = new ReportsService(prismaMock as never, cache);
   });
 
   describe('payment methods', () => {
@@ -244,14 +245,38 @@ describe('ReportsService site filter', () => {
       }
     });
 
+    it('does not cache a dashboard read that was still running when its organization was invalidated', async () => {
+      const cache = new CacheService();
+      const report = new ReportsService(prismaMock as never, cache);
+      let resolvePreCommitRead!: (count: number) => void;
+      prismaMock.sale.count.mockImplementationOnce(
+        () =>
+          new Promise<number>((resolve) => {
+            resolvePreCommitRead = resolve;
+          }),
+      );
+
+      const first = report.getDashboardKPIs('org-1', START, END, SITE);
+      cache.clear('dashboard:org-1:');
+      resolvePreCommitRead(4);
+      await expect(first).resolves.toMatchObject({ totalSales: 4 });
+
+      prismaMock.sale.count.mockResolvedValueOnce(5);
+      await expect(
+        report.getDashboardKPIs('org-1', START, END, SITE),
+      ).resolves.toMatchObject({ totalSales: 5 });
+      await expect(
+        report.getDashboardKPIs('org-1', START, END, SITE),
+      ).resolves.toMatchObject({ totalSales: 5 });
+      expect(prismaMock.sale.findMany).toHaveBeenCalledTimes(2);
+    });
+
     it('keeps one cache entry per site and the organization key unchanged', async () => {
       await service.getDashboardKPIs('org-1', START, END);
       await service.getDashboardKPIs('org-1', START, END, SITE);
 
-      expect(cacheMock.set.mock.calls[0][0]).toBe(
-        `dashboard:org-1:${START}:${END}`,
-      );
-      expect(cacheMock.set.mock.calls[1][0]).toBe(
+      expect(cache.getStats().keys[0]).toBe(`dashboard:org-1:${START}:${END}`);
+      expect(cache.getStats().keys[1]).toBe(
         `dashboard:org-1:${START}:${END}:${SITE}`,
       );
     });

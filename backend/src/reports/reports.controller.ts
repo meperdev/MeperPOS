@@ -8,11 +8,12 @@ import {
 import {
   ApiTags,
   ApiOperation,
+  ApiBadRequestResponse,
   ApiBearerAuth,
   ApiQuery,
 } from '@nestjs/swagger';
 import { OrgRole } from '@prisma/client';
-import { ReportsService } from './reports.service';
+import { MAX_REPORT_RANGE_DAYS, ReportsService } from './reports.service';
 import { LocationsService } from '../locations/locations.service';
 import { JwtAuthGuard } from '../auth/jwt.strategy';
 import { Roles } from '../common/decorators/roles.decorator';
@@ -32,6 +33,9 @@ const SITE_QUERY_DESCRIPTION =
 @UseInterceptors(AdminOrganizationInterceptor)
 @Roles(OrgRole.ADMIN)
 @ApiBearerAuth()
+@ApiBadRequestResponse({
+  description: `An explicit report range or a computed comparison period may not exceed ${MAX_REPORT_RANGE_DAYS} days.`,
+})
 export class ReportsController {
   constructor(
     private reportsService: ReportsService,

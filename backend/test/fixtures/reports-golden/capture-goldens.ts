@@ -40,6 +40,7 @@ async function main(): Promise<void> {
   const expenses = new ExpensesService(
     prisma,
     new CloudinaryService(new ConfigService()),
+    cache,
   );
   const service = new ReportsService(prisma, cache, expenses);
 
