@@ -58,6 +58,15 @@ vi.mock("@/hooks/useProductStock", () => ({
         reservedStock: 1,
         availableStock: 4,
       },
+      {
+        locationId: "site-b",
+        name: "Bodega norte",
+        type: "WAREHOUSE",
+        isDefault: false,
+        stock: 4,
+        reservedStock: 0,
+        availableStock: 4,
+      },
     ],
     isLoading: false,
     isError: false,
@@ -294,6 +303,31 @@ describe("Inventory page — site selector", () => {
       "Ajusta las existencias por sede en la sección «Existencias por sede».",
     );
   });
+
+  it.each(["servicio", "sin seguimiento"])(
+    "keeps site stock and the reconciliation action visible when switching to %s",
+    async (destination) => {
+      const user = userEvent.setup();
+      render(<InventoryPage />);
+
+      const row = screen.getByText("Panela").closest("tr")!;
+      await user.click(within(row).getByRole("button", { name: "Editar Panela" }));
+      const dialog = within(screen.getByRole("dialog"));
+
+      if (destination === "servicio") {
+        await user.selectOptions(dialog.getByLabelText("Tipo"), "SERVICE");
+      } else {
+        await user.click(dialog.getByRole("checkbox", { name: "Maneja inventario" }));
+      }
+
+      expect(dialog.queryByLabelText(/^Stock\*?$/)).not.toBeInTheDocument();
+      const sites = within(dialog.getByRole("group", { name: "Existencias por sede" }));
+      expect(sites.getByRole("row", { name: /Bodega norte/ })).toHaveTextContent("4 uds.");
+      expect(sites.getByRole("button", { name: "Ajustar existencias" })).toBeEnabled();
+      expect(dialog.getByText(/Concilia las existencias fuera de la sede principal/)).toBeVisible();
+      expect(dialog.getByText(/se descontarán y quedará registrado el ajuste/)).toBeVisible();
+    },
+  );
 
   it("keeps the absolute stock field editable for a single-site organization", async () => {
     sitesState.sites = [sitesState.sites[0]];

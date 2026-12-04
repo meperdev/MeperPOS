@@ -630,6 +630,8 @@ function InventoryContent() {
   // aggregate no longer accepts a number (the API answers 409 for one).
   const stockIsAbsolute =
     multiSite && !isService(formData) && formData.tracksStock !== false;
+  const stopsTrackingStock =
+    editingProduct != null && tracksStock(editingProduct) && !tracksStock(formData);
 
   return (
     <DashboardLayout>
@@ -1360,14 +1362,18 @@ function InventoryContent() {
             </div>
           )}
 
-          {editingProduct &&
-            !isService(formData) &&
-            formData.tracksStock !== false && (
-              <ProductStockBySite
-                productId={editingProduct.id}
-                productName={editingProduct.name}
-              />
-            )}
+          {editingProduct && (tracksStock(formData) || stopsTrackingStock) && (
+            <ProductStockBySite
+              productId={editingProduct.id}
+              productName={editingProduct.name}
+            />
+          )}
+          {stopsTrackingStock && (
+            <p className="text-[13px] text-muted-foreground">
+              Concilia las existencias fuera de la sede principal antes de guardar.
+              Si quedan unidades en la sede principal, al guardar se descontarán y quedará registrado el ajuste.
+            </p>
+          )}
 
           {!isReadOnlyView && (
           <div className="flex flex-col sm:flex-row gap-2 justify-end pt-4 border-t border-border/60">
