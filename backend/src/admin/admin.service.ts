@@ -32,6 +32,53 @@ import {
 } from '../settings/schema';
 import { UpdateElectronicInvoicingDto } from './dto/update-electronic-invoicing.dto';
 
+/** A cash register candidate for the downgrade selection (S5). */
+interface CashRegisterCandidate {
+  id: string;
+  isDefault: boolean;
+  createdAt: Date | string;
+}
+
+function cashRegisterTime(register: CashRegisterCandidate): number {
+  const time = new Date(register.createdAt).getTime();
+  return Number.isNaN(time) ? 0 : time;
+}
+
+/**
+ * IDs of the excess registers to deactivate on a PRO -> BASIC downgrade.
+ *
+ * The default register and then the oldest ones are kept, so the newest are
+ * the excess (returned oldest first). The schema has no cash sessions, so the
+ * requested "registers without an open session first" rule has nothing to
+ * read and reduces to its own fallback: the newest go first.
+ */
+function selectCashRegistersToDisable(
+  registers: CashRegisterCandidate[],
+  maxToKeep: number,
+): string[] {
+  const byIdAsc = (a: CashRegisterCandidate, b: CashRegisterCandidate) =>
+    a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
+  const keepOrder = [...registers].sort((a, b) => {
+    const defaultDiff = Number(b.isDefault) - Number(a.isDefault);
+    if (defaultDiff !== 0) return defaultDiff;
+    const timeDiff = cashRegisterTime(a) - cashRegisterTime(b);
+    if (timeDiff !== 0) return timeDiff;
+    return byIdAsc(a, b);
+  });
+  return keepOrder.slice(Math.max(maxToKeep, 0)).map((register) => register.id);
+}
+
+/**
+ * Resource types a downgrade reads fresh counts for (S5), in the fixed
+ * order their plan-limit locks are taken inside the downgrade transaction.
+ */
+const DOWNGRADE_LIMIT_TYPES: readonly LimitType[] = [
+  'users',
+  'products',
+  'customers',
+  'cashRegisters',
+];
+
 /** `1 fiscal document` / `3 fiscal documents`, for the delete conflict. */
 function describeFiscalDocuments(count: number): string {
   return `${count} fiscal document${count === 1 ? '' : 's'}`;
@@ -265,20 +312,53 @@ export class AdminService {
 
     const isDowngrade =
       organization.plan === PlanType.PRO && dto.plan === PlanType.BASIC;
+    const isUpgrade =
+      organization.plan === PlanType.BASIC && dto.plan === PlanType.PRO;
 
-    // PRO -> BASIC is the only transition that recomputes the downgrade flags.
-    // Upgrades and no-ops keep the historically retained flags and never
-    // rewrite the settings blob.
+    const existingSettings =
+      organization.settings &&
+      typeof organization.settings === 'object' &&
+      !Array.isArray(organization.settings)
+        ? (organization.settings as Record<string, unknown>)
+        : {};
+    const existingFlags =
+      existingSettings.downgradeFlags &&
+      typeof existingSettings.downgradeFlags === 'object' &&
+      !Array.isArray(existingSettings.downgradeFlags)
+        ? (existingSettings.downgradeFlags as Record<string, unknown>)
+        : null;
+    const flaggedCashRegisterIds =
+      existingFlags && Array.isArray(existingFlags.cashRegistersDisabled)
+        ? existingFlags.cashRegistersDisabled.filter(
+            (value): value is string => typeof value === 'string',
+          )
+        : [];
+
+    // PRO -> BASIC recomputes the downgrade flags and really deactivates the
+    // excess cash registers (S5/S-07); BASIC -> PRO reactivates exactly the
+    // registers the downgrade deactivated and clears the flags, so they
+    // cannot outlive the plan they describe. Every other transition (and an
+    // upgrade with no flags to clear) is plan-only and never rewrites the
+    // settings blob.
+    //
+    // The upgrade inputs are derived from the settings read above and are
+    // safe to compute here: the `settingsVersion` guard below proves that
+    // blob is still current when the write lands. The downgrade flags are
+    // NOT derived here — see the transaction, where they are computed from
+    // fresh in-transaction counts under the plan-limit locks.
     let settings: Prisma.InputJsonObject | undefined;
+    let cashRegistersToReactivate: string[] = [];
+    let cashRegistersDisabled: string[] = [];
 
-    if (isDowngrade) {
-      const existingSettings =
-        organization.settings && typeof organization.settings === 'object'
-          ? (organization.settings as Record<string, unknown>)
-          : {};
-
+    if (isUpgrade && existingFlags) {
+      cashRegistersToReactivate = flaggedCashRegisterIds;
       settings = applySystemKeys(existingSettings, {
-        downgradeFlags: await this.calculateDowngradeFlags(id),
+        downgradeFlags: {
+          usersOverLimit: false,
+          productsOverLimit: false,
+          customersOverLimit: false,
+          cashRegistersDisabled: [],
+        },
       }) as Prisma.InputJsonObject;
     }
 
@@ -296,14 +376,74 @@ export class AdminService {
       //   even though the plan-only path leaves the blob untouched;
       // - the response is the exact row this statement wrote, never a second
       //   read that another writer could have changed in between.
-      return await this.prisma.organization.update({
-        where: { id, settingsVersion: organization.settingsVersion },
-        data: {
-          plan: dto.plan,
-          ...(settings === undefined ? {} : { settings }),
-          settingsVersion: { increment: 1 },
-        },
+      //
+      // The downgrade flags are computed inside this transaction, before
+      // the plan flips: taking the same per-type advisory locks the creates
+      // take (`lockWithinTx`) serializes the downgrade against concurrent
+      // creates, and `countWithinTx` reads fresh counts — never the 60s
+      // cache — so a register created mid-downgrade (or in another process)
+      // is counted and selected for deactivation instead of escaping. A
+      // create that arrives after the commit re-checks under BASIC and is
+      // rejected at the limit. That the computation precedes the guarded
+      // write changes nothing for a lost race: the write's failure aborts
+      // the transaction, so a lost CAS still deactivates nothing.
+      const updated = await this.prisma.$transaction(async (tx) => {
+        let effectiveSettings = settings;
+        if (isDowngrade) {
+          for (const type of DOWNGRADE_LIMIT_TYPES) {
+            await this.planLimitService.lockWithinTx(tx, type, id);
+          }
+          const downgradeFlags = await this.calculateDowngradeFlags(tx, id);
+          cashRegistersDisabled = downgradeFlags.cashRegistersDisabled;
+          effectiveSettings = applySystemKeys(existingSettings, {
+            downgradeFlags,
+          }) as Prisma.InputJsonObject;
+        }
+
+        const written = await tx.organization.update({
+          where: { id, settingsVersion: organization.settingsVersion },
+          data: {
+            plan: dto.plan,
+            ...(effectiveSettings === undefined
+              ? {}
+              : { settings: effectiveSettings }),
+            settingsVersion: { increment: 1 },
+          },
+        });
+
+        if (cashRegistersDisabled.length > 0) {
+          await tx.cashRegister.updateMany({
+            where: {
+              id: { in: cashRegistersDisabled },
+              organizationId: id,
+              active: true,
+            },
+            data: { active: false },
+          });
+        }
+
+        if (cashRegistersToReactivate.length > 0) {
+          await tx.cashRegister.updateMany({
+            where: {
+              id: { in: cashRegistersToReactivate },
+              organizationId: id,
+              active: false,
+            },
+            data: { active: true },
+          });
+        }
+
+        return written;
       });
+
+      if (
+        cashRegistersDisabled.length > 0 ||
+        cashRegistersToReactivate.length > 0
+      ) {
+        this.planLimitService.invalidateCache('cashRegisters', id);
+      }
+
+      return updated;
     } catch (error) {
       // `update` with a non-unique version filter reports a lost race as P2025
       // ("record to update not found"), exactly like a stale CAS. Anything else
@@ -320,39 +460,40 @@ export class AdminService {
     }
   }
 
-  private async calculateDowngradeFlags(organizationId: string) {
+  private async calculateDowngradeFlags(
+    tx: Prisma.TransactionClient,
+    organizationId: string,
+  ) {
     const basicLimits = PLAN_LIMITS.BASIC;
-    const limitTypes: LimitType[] = [
-      'users',
-      'products',
-      'customers',
-      'cashRegisters',
-    ];
 
-    const counts = Object.fromEntries(
-      await Promise.all(
-        limitTypes.map(async (type) => [
-          type,
-          await this.planLimitService.count(type, organizationId),
-        ]),
-      ),
-    ) as Record<LimitType, number>;
+    // Fresh counts through the transaction client (never the 60s cache):
+    // the caller holds the plan-limit locks, so no create can commit
+    // between these counts and the deactivation that follows them.
+    const counts = {} as Record<LimitType, number>;
+    for (const type of DOWNGRADE_LIMIT_TYPES) {
+      counts[type] = await this.planLimitService.countWithinTx(
+        tx,
+        type,
+        organizationId,
+      );
+    }
 
-    const excessCashRegisters =
+    const cashRegistersDisabled =
       counts.cashRegisters > basicLimits.maxCashRegisters
-        ? await this.prisma.cashRegister.findMany({
-            where: { organizationId, active: true },
-            orderBy: [{ isDefault: 'desc' }, { createdAt: 'asc' }],
-            skip: basicLimits.maxCashRegisters,
-            select: { id: true },
-          })
+        ? selectCashRegistersToDisable(
+            await tx.cashRegister.findMany({
+              where: { organizationId, active: true },
+              select: { id: true, isDefault: true, createdAt: true },
+            }),
+            basicLimits.maxCashRegisters,
+          )
         : [];
 
     return {
       usersOverLimit: counts.users > basicLimits.maxUsers,
       productsOverLimit: counts.products > basicLimits.maxProducts,
       customersOverLimit: counts.customers > basicLimits.maxCustomers,
-      cashRegistersDisabled: excessCashRegisters.map((register) => register.id),
+      cashRegistersDisabled,
     };
   }
 
@@ -609,46 +750,83 @@ export class AdminService {
       throw new NotFoundException('Organization not found');
     }
 
-    let user = await this.prisma.user.findUnique({
+    // S4: the SuperAdmin panel respects the plan user quota like every other
+    // path. The quota is re-checked under the plan-limit lock inside the
+    // transaction (S-05), so a rejected member leaves neither an orphan user
+    // nor a membership behind, and two concurrent additions cannot exceed it.
+    const existingUser = await this.prisma.user.findUnique({
       where: { email: dto.email },
     });
 
     let tempPassword: string | undefined;
-
-    if (!user) {
+    let hashedPassword: string | undefined;
+    if (!existingUser) {
       tempPassword = dto.password || crypto.randomBytes(8).toString('hex');
-      const hashedPassword = await bcrypt.hash(tempPassword, BCRYPT_ROUNDS);
-
-      user = await this.prisma.user.create({
-        data: {
-          email: dto.email,
-          name: dto.name || dto.email,
-          password: hashedPassword,
-        },
-      });
+      hashedPassword = await bcrypt.hash(tempPassword, BCRYPT_ROUNDS);
     }
 
-    const existingMembership = await this.prisma.organizationUser.findFirst({
-      where: {
-        organizationId,
-        userId: user.id,
-      },
-    });
+    const { user, organizationUser } = await this.prisma.$transaction(
+      async (tx) => {
+        let member = existingUser;
 
-    if (existingMembership) {
-      throw new ConflictException(
-        'User is already a member of this organization',
-      );
-    }
+        // B3: an existing member is a conflict regardless of quota, so the
+        // membership check runs before the quota assert — at full quota the
+        // answer stays the baseline ConflictException, not a 403. A new
+        // user cannot be a member yet, so the check only applies here.
+        if (member) {
+          const existingMembership = await tx.organizationUser.findFirst({
+            where: { organizationId, userId: member.id },
+          });
 
-    const organizationUser = await this.prisma.organizationUser.create({
-      data: {
-        userId: user.id,
-        organizationId,
-        role: dto.role,
-        isPrimaryOwner: false,
+          if (existingMembership) {
+            throw new ConflictException(
+              'User is already a member of this organization',
+            );
+          }
+        }
+
+        await this.planLimitService.assertCanCreateWithinTx(
+          tx,
+          'users',
+          organizationId,
+        );
+
+        if (!member) {
+          member = await tx.user.create({
+            data: {
+              email: dto.email,
+              name: dto.name || dto.email,
+              password: hashedPassword as string,
+            },
+          });
+        } else {
+          // Re-check under the quota lock: a concurrent addition of the
+          // same user may have committed while this transaction waited.
+          const racedMembership = await tx.organizationUser.findFirst({
+            where: { organizationId, userId: member.id },
+          });
+
+          if (racedMembership) {
+            throw new ConflictException(
+              'User is already a member of this organization',
+            );
+          }
+        }
+
+        const membership = await tx.organizationUser.create({
+          data: {
+            userId: member.id,
+            organizationId,
+            role: dto.role,
+            isPrimaryOwner: false,
+          },
+        });
+
+        return { user: member, organizationUser: membership };
       },
-    });
+    );
+
+    this.planLimitService.invalidateCache('users', organizationId);
 
     return {
       user: { id: user.id, email: user.email, name: user.name },
@@ -668,6 +846,31 @@ export class AdminService {
 
     if (!membership) {
       throw new NotFoundException('User is not a member of this organization');
+    }
+
+    // S6/S-03: the same invariants `UsersService.remove` enforces. The
+    // primary owner is an ADMIN membership by definition, so demoting it
+    // would break that contract, and demoting the last ADMIN would leave
+    // the organization without anyone who can administer it.
+    if (membership.role === OrgRole.ADMIN && role !== OrgRole.ADMIN) {
+      if (membership.isPrimaryOwner) {
+        throw new BadRequestException(
+          'Cannot demote the primary owner. Transfer ownership first.',
+        );
+      }
+
+      const adminCount = await this.prisma.organizationUser.count({
+        where: {
+          organizationId,
+          role: OrgRole.ADMIN,
+        },
+      });
+
+      if (adminCount <= 1) {
+        throw new BadRequestException(
+          'Cannot demote the last admin of an organization',
+        );
+      }
     }
 
     return this.prisma.organizationUser.update({

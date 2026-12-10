@@ -406,7 +406,8 @@ export default function OrganizationDetailPage({ params }: { params: Promise<{ i
               </p>
               <p className="mt-1 text-[13px] text-danger-text">
                 Todos los datos de la organización serán eliminados permanentemente,
-                incluyendo productos, ventas, clientes y usuarios.
+                incluyendo productos, ventas y clientes. Las cuentas de usuario no se
+                eliminan: solo se quitan las membresías de esta organización.
               </p>
             </div>
           </div>

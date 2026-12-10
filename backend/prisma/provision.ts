@@ -100,7 +100,9 @@ async function findExistingUser(email: string) {
   // duplicate SuperAdmin instead of resetting the one the operator meant.
   const matches = await prisma.user.findMany({
     where: { email: { equals: email, mode: 'insensitive' } },
-    select: { id: true, email: true, isSuperAdmin: true },
+    // `active` decides whether a promote must also reactivate the account:
+    // login rejects inactive accounts, SuperAdmin or not (S-08).
+    select: { id: true, email: true, isSuperAdmin: true, active: true },
     take: 2,
   });
 
@@ -134,12 +136,18 @@ async function execute(plan: ProvisioningPlan): Promise<number> {
     case 'promote': {
       const promoted = await prisma.user.update({
         where: { id: plan.userId },
-        data: { isSuperAdmin: true },
+        data: {
+          isSuperAdmin: true,
+          // The planner only asks for this when the account was inactive:
+          // without it the promote would report success for an account
+          // that still cannot sign in.
+          ...(plan.reactivateAccount ? { active: true } : {}),
+        },
         select: { id: true, email: true },
       });
 
       console.log(
-        `${LOG_PREFIX} promoted: existing user ${promoted.email} (${promoted.id}) is now a SuperAdmin. No password was changed.`,
+        `${LOG_PREFIX} promoted: existing user ${promoted.email} (${promoted.id}) is now a SuperAdmin${plan.reactivateAccount ? ' and was reactivated (it was inactive and could not sign in)' : ''}. No password was changed.`,
       );
       return 0;
     }

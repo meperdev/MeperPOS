@@ -1,0 +1,208 @@
+import { ConflictException } from '@nestjs/common';
+import { OrgRole, PlanType, PrismaClient } from '@prisma/client';
+import { CashRegistersService } from '../cash-registers/cash-registers.service';
+import { PlanLimitService } from '../plan-limits/plan-limits.service';
+import { AdminService } from './admin.service';
+
+jest.setTimeout(30_000);
+
+/**
+ * S5/S-07 downgrade and S4 member quota against the real test database
+ * (meperpos_test via global setup), driven through the services the way
+ * `plan-limits.quota-concurrency.int.spec.ts` drives CashRegistersService.
+ * BASIC allows exactly 1 active cash register and 3 users, which makes the
+ * downgrade and the full-quota duplicate observable without seeding 100 rows.
+ */
+describe('Plan downgrade and member quota (integration)', () => {
+  let prisma: PrismaClient;
+  let planLimits: PlanLimitService;
+  let cashRegisters: CashRegistersService;
+  let adminService: AdminService;
+
+  const orgIds: string[] = [];
+  const userIds: string[] = [];
+  const stamp = `${Date.now()}-${Math.floor(Math.random() * 1_000_000)}`;
+
+  async function createOrg(plan: PlanType, suffix: string): Promise<string> {
+    const org = await prisma.organization.create({
+      data: {
+        name: `plan-downgrade ${suffix}`,
+        slug: `plan-downgrade-${stamp}-${suffix}`,
+        plan,
+        active: true,
+      },
+    });
+    orgIds.push(org.id);
+    return org.id;
+  }
+
+  async function createRegister(
+    organizationId: string,
+    name: string,
+    createdAt: string,
+    isDefault = false,
+  ) {
+    return prisma.cashRegister.create({
+      data: { organizationId, name, isDefault, createdAt: new Date(createdAt) },
+    });
+  }
+
+  const activeRegisterIds = async (organizationId: string) =>
+    (
+      await prisma.cashRegister.findMany({
+        where: { organizationId, active: true },
+        select: { id: true },
+      })
+    ).map((register) => register.id);
+
+  beforeAll(async () => {
+    prisma = new PrismaClient();
+    planLimits = new PlanLimitService(prisma as never);
+    cashRegisters = new CashRegistersService(
+      prisma as never,
+      planLimits as never,
+    );
+    adminService = new AdminService(
+      prisma as never,
+      {
+        revokeOrganizationTokens: jest.fn().mockResolvedValue(undefined),
+      } as never,
+      planLimits as never,
+      {
+        enabledModulesByOrganization: jest.fn().mockResolvedValue(new Map()),
+      } as never,
+    );
+  });
+
+  afterAll(async () => {
+    if (orgIds.length > 0) {
+      await prisma.organization.deleteMany({
+        where: { id: { in: orgIds } },
+      });
+    }
+    if (userIds.length > 0) {
+      await prisma.user.deleteMany({ where: { id: { in: userIds } } });
+    }
+    await prisma.$disconnect();
+  });
+
+  it('deactivates the excess registers even when the cached register count is stale (S5)', async () => {
+    const orgId = await createOrg(PlanType.PRO, 'stale-cache');
+    const defaultRegister = await createRegister(
+      orgId,
+      'Caja principal',
+      '2026-01-01T00:00:00Z',
+      true,
+    );
+
+    // Prime this process's 60s cache at 1 active register, then add two more
+    // without invalidation — as another process (or a create racing the
+    // downgrade) would. The cached count is now stale at 1.
+    await expect(planLimits.count('cashRegisters', orgId)).resolves.toBe(1);
+    const second = await createRegister(
+      orgId,
+      'Caja segunda',
+      '2026-01-02T00:00:00Z',
+    );
+    const third = await createRegister(
+      orgId,
+      'Caja tercera',
+      '2026-01-03T00:00:00Z',
+    );
+    await expect(planLimits.count('cashRegisters', orgId)).resolves.toBe(1);
+
+    const updated = await adminService.updatePlan(orgId, {
+      plan: PlanType.BASIC,
+    });
+
+    expect(updated.plan).toBe(PlanType.BASIC);
+    expect(await activeRegisterIds(orgId)).toEqual([defaultRegister.id]);
+
+    const org = await prisma.organization.findUnique({
+      where: { id: orgId },
+      select: { settings: true },
+    });
+    const flags = (
+      org?.settings as {
+        downgradeFlags?: { cashRegistersDisabled?: string[] };
+      } | null
+    )?.downgradeFlags;
+    expect(flags?.cashRegistersDisabled).toEqual([second.id, third.id]);
+    // The cache is invalidated after commit, so the count is truthful again.
+    await expect(planLimits.count('cashRegisters', orgId)).resolves.toBe(1);
+  });
+
+  it('ends with exactly the default register active when a register is created concurrently with the downgrade (S5)', async () => {
+    const orgId = await createOrg(PlanType.PRO, 'concurrent-create');
+    const defaultRegister = await createRegister(
+      orgId,
+      'Caja principal',
+      '2026-01-01T00:00:00Z',
+      true,
+    );
+
+    const [downgrade, create] = await Promise.allSettled([
+      adminService.updatePlan(orgId, { plan: PlanType.BASIC }),
+      cashRegisters.create({ name: 'Caja concurrente' }, orgId),
+    ]);
+
+    // The downgrade itself must land; the create may either have committed
+    // under PRO and been deactivated by the downgrade, or waited out the
+    // plan-limit lock and been rejected under BASIC.
+    expect(downgrade.status).toBe('fulfilled');
+    if (create.status === 'rejected') {
+      expect(create.reason).toBeTruthy();
+    }
+
+    const org = await prisma.organization.findUnique({
+      where: { id: orgId },
+      select: { plan: true },
+    });
+    expect(org?.plan).toBe(PlanType.BASIC);
+    expect(await activeRegisterIds(orgId)).toEqual([defaultRegister.id]);
+  });
+
+  it('answers ConflictException for a duplicate member even at full user quota (S4)', async () => {
+    const orgId = await createOrg(PlanType.BASIC, 'full-quota-member');
+
+    // BASIC allows 3 users: fill the org, keeping the first member's email.
+    let existingEmail = '';
+    for (let index = 0; index < 3; index += 1) {
+      const user = await prisma.user.create({
+        data: {
+          name: `Downgrade member ${index}`,
+          email: `plan-downgrade-${stamp}-member-${index}@example.test`,
+          password: 'not-a-login-credential',
+        },
+      });
+      userIds.push(user.id);
+      if (index === 0) {
+        existingEmail = user.email;
+      }
+      await prisma.organizationUser.create({
+        data: {
+          userId: user.id,
+          organizationId: orgId,
+          role: OrgRole.CASHIER,
+        },
+      });
+    }
+
+    await expect(
+      adminService.addOrganizationMember(orgId, {
+        email: existingEmail,
+        role: OrgRole.CASHIER,
+      }),
+    ).rejects.toBeInstanceOf(ConflictException);
+    await expect(
+      adminService.addOrganizationMember(orgId, {
+        email: existingEmail,
+        role: OrgRole.CASHIER,
+      }),
+    ).rejects.toThrow('User is already a member of this organization');
+
+    await expect(
+      prisma.organizationUser.count({ where: { organizationId: orgId } }),
+    ).resolves.toBe(3);
+  });
+});

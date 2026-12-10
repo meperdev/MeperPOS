@@ -547,6 +547,22 @@ describe("OrganizationDetailPage", () => {
       const deleteButton = screen.getByText("Eliminar organizaci\u00f3n");
       expect(deleteButton).toBeInTheDocument();
     });
+
+    it("says the accounts remain and only this organization's memberships are removed", async () => {
+      // S-09: deleting the organization removes its memberships, not the
+      // global user accounts, so the dialog must not promise otherwise.
+      await userEvent.click(screen.getByText("Eliminar organizaci\u00f3n"));
+
+      expect(
+        screen.getByText(/Las cuentas de usuario no se eliminan/),
+      ).toBeInTheDocument();
+      expect(
+        screen.getByText(/solo se quitan las membres\u00edas de esta organizaci\u00f3n/),
+      ).toBeInTheDocument();
+      expect(
+        screen.queryByText(/incluyendo productos, ventas, clientes y usuarios/),
+      ).toBeNull();
+    });
   });
 
   describe("add member modal", () => {
