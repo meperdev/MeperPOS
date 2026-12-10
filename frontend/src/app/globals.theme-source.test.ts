@@ -9,6 +9,10 @@ describe("global theme source configuration", () => {
     expect(globalsCss).toContain("@custom-variant dark (&:where(.dark, .dark *));");
   });
 
+  it("disables descendant transitions only during the palette switch", () => {
+    expect(globalsCss).toMatch(/\[data-theme-switching\] \*[^{]*\{\s*transition:\s*none !important;/);
+  });
+
   it("maps browser color-scheme to the selected app theme", () => {
     expect(globalsCss).toContain(":root {");
     expect(globalsCss).toContain("color-scheme: light;");

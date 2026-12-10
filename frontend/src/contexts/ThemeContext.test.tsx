@@ -81,6 +81,20 @@ describe("theme-color follows the in-app theme (S1.4)", () => {
     ]);
   });
 
+  it("skips transitions for the palette repaint, then restores normal feedback", async () => {
+    const frames: FrameRequestCallback[] = [];
+    const raf = vi.spyOn(window, "requestAnimationFrame").mockImplementation((cb) => frames.push(cb));
+    try {
+      render(<ThemeProvider><ToggleProbe /></ThemeProvider>);
+      await userEvent.click(screen.getByRole("button", { name: /Tema: light/ }));
+      expect(document.documentElement).toHaveAttribute("data-theme-switching");
+      while (frames.length) frames.shift()!(0);
+      expect(document.documentElement).not.toHaveAttribute("data-theme-switching");
+    } finally {
+      raf.mockRestore();
+    }
+  });
+
   it("returns to the light background when the theme toggles back", async () => {
     render(
       <ThemeProvider>

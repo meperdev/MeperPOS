@@ -203,9 +203,14 @@ body {
        cut for the rendered size instead of pinning one. */
     font-family: var(--font-sans-face), system-ui, sans-serif;
     font-optical-sizing: auto;
-    transition:
-        background-color 0.25s ease,
-        color 0.25s ease;
+}
+
+/* Snap every surface to the new palette in the same paint, including pseudo-elements. */
+html[data-theme-switching],
+html[data-theme-switching] *,
+html[data-theme-switching] ::before,
+html[data-theme-switching] ::after {
+    transition: none !important;
 }
 
 /* ─── Typography ───────────────────────────────────────── */
