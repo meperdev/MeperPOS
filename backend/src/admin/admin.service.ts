@@ -387,54 +387,66 @@ export class AdminService {
       // rejected at the limit. That the computation precedes the guarded
       // write changes nothing for a lost race: the write's failure aborts
       // the transaction, so a lost CAS still deactivates nothing.
-      const updated = await this.prisma.$transaction(async (tx) => {
-        let effectiveSettings = settings;
-        if (isDowngrade) {
-          for (const type of DOWNGRADE_LIMIT_TYPES) {
-            await this.planLimitService.lockWithinTx(tx, type, id);
+      //
+      // Creates take that lock first, always — even on PRO, whose unlimited
+      // quota needs no count — so an in-flight PRO create holds the lock
+      // until it commits, the downgrade waits for it, and the fresh count
+      // above then sees (and deactivates) its register instead of letting
+      // it escape past the downgrade (S5). The interactive transaction gets
+      // 30s rather than Prisma's 5s default because acquiring those locks
+      // may legitimately wait out a concurrent create: expiring mid-wait
+      // would abort a downgrade that was correctly waiting.
+      const updated = await this.prisma.$transaction(
+        async (tx) => {
+          let effectiveSettings = settings;
+          if (isDowngrade) {
+            for (const type of DOWNGRADE_LIMIT_TYPES) {
+              await this.planLimitService.lockWithinTx(tx, type, id);
+            }
+            const downgradeFlags = await this.calculateDowngradeFlags(tx, id);
+            cashRegistersDisabled = downgradeFlags.cashRegistersDisabled;
+            effectiveSettings = applySystemKeys(existingSettings, {
+              downgradeFlags,
+            }) as Prisma.InputJsonObject;
           }
-          const downgradeFlags = await this.calculateDowngradeFlags(tx, id);
-          cashRegistersDisabled = downgradeFlags.cashRegistersDisabled;
-          effectiveSettings = applySystemKeys(existingSettings, {
-            downgradeFlags,
-          }) as Prisma.InputJsonObject;
-        }
 
-        const written = await tx.organization.update({
-          where: { id, settingsVersion: organization.settingsVersion },
-          data: {
-            plan: dto.plan,
-            ...(effectiveSettings === undefined
-              ? {}
-              : { settings: effectiveSettings }),
-            settingsVersion: { increment: 1 },
-          },
-        });
-
-        if (cashRegistersDisabled.length > 0) {
-          await tx.cashRegister.updateMany({
-            where: {
-              id: { in: cashRegistersDisabled },
-              organizationId: id,
-              active: true,
+          const written = await tx.organization.update({
+            where: { id, settingsVersion: organization.settingsVersion },
+            data: {
+              plan: dto.plan,
+              ...(effectiveSettings === undefined
+                ? {}
+                : { settings: effectiveSettings }),
+              settingsVersion: { increment: 1 },
             },
-            data: { active: false },
           });
-        }
 
-        if (cashRegistersToReactivate.length > 0) {
-          await tx.cashRegister.updateMany({
-            where: {
-              id: { in: cashRegistersToReactivate },
-              organizationId: id,
-              active: false,
-            },
-            data: { active: true },
-          });
-        }
+          if (cashRegistersDisabled.length > 0) {
+            await tx.cashRegister.updateMany({
+              where: {
+                id: { in: cashRegistersDisabled },
+                organizationId: id,
+                active: true,
+              },
+              data: { active: false },
+            });
+          }
 
-        return written;
-      });
+          if (cashRegistersToReactivate.length > 0) {
+            await tx.cashRegister.updateMany({
+              where: {
+                id: { in: cashRegistersToReactivate },
+                organizationId: id,
+                active: false,
+              },
+              data: { active: true },
+            });
+          }
+
+          return written;
+        },
+        { timeout: 30_000, maxWait: 5_000 },
+      );
 
       if (
         cashRegistersDisabled.length > 0 ||
@@ -897,6 +909,8 @@ export class AdminService {
     await this.prisma.organizationUser.delete({
       where: { id: membership.id },
     });
+
+    this.planLimitService.invalidateCache('users', organizationId);
 
     return { success: true };
   }

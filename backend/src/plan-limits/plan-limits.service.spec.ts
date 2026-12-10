@@ -271,7 +271,7 @@ describe('PlanLimitService', () => {
       ).rejects.toBeInstanceOf(ForbiddenException);
     });
 
-    it('allows any count on an unlimited PRO plan without taking the advisory lock', async () => {
+    it('allows any count on an unlimited PRO plan but still takes the advisory lock first (and does not count)', async () => {
       const tx = makeTx();
       tx.organization.findUnique.mockResolvedValue({ plan: 'PRO' });
       tx.product.count.mockResolvedValue(999);
@@ -279,7 +279,11 @@ describe('PlanLimitService', () => {
       await expect(
         service.assertCanCreateWithinTx(tx as never, 'products', 'org-1'),
       ).resolves.toBeUndefined();
-      expect(tx.$executeRaw).not.toHaveBeenCalled();
+      // The lock is taken first, always, so an in-flight PRO create holds
+      // it until commit and a downgrade waits out (then counts) that create
+      // instead of letting it escape under BASIC (S5). No count is needed
+      // on an unlimited plan.
+      expect(tx.$executeRaw).toHaveBeenCalledTimes(1);
       expect(tx.product.count).not.toHaveBeenCalled();
     });
 

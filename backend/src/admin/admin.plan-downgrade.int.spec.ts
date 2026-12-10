@@ -205,4 +205,78 @@ describe('Plan downgrade and member quota (integration)', () => {
       prisma.organizationUser.count({ where: { organizationId: orgId } }),
     ).resolves.toBe(3);
   });
+
+  it('waits out an in-flight PRO create instead of letting it escape (S5/A2)', async () => {
+    const orgId = await createOrg(PlanType.PRO, 'inflight-create');
+    const def = await createRegister(
+      orgId,
+      'Caja principal',
+      '2026-01-01T00:00:00Z',
+      true,
+    );
+    let signal!: (id: string) => void;
+    const inserted = new Promise<string>((resolve) => {
+      signal = resolve;
+    });
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const createPromise = prisma.$transaction(
+      async (tx) => {
+        await planLimits.assertCanCreateWithinTx(tx, 'cashRegisters', orgId);
+        const reg = await tx.cashRegister.create({
+          data: { name: 'Caja concurrente', organizationId: orgId },
+        });
+        signal(reg.id);
+        await gate;
+        return reg;
+      },
+      { timeout: 30_000, maxWait: 5_000 },
+    );
+    await inserted;
+    const downgrade = adminService.updatePlan(orgId, {
+      plan: PlanType.BASIC,
+    });
+    const outcome = await Promise.race([
+      downgrade.then(() => 'completed'),
+      new Promise<string>((resolve) =>
+        setTimeout(() => resolve('blocked'), 5000),
+      ),
+    ]);
+    release();
+    await createPromise;
+    await downgrade;
+    expect(outcome).toBe('blocked');
+    expect(await activeRegisterIds(orgId)).toEqual([def.id]);
+  });
+
+  it('refreshes the cached user count when a member is removed (S-06)', async () => {
+    const orgId = await createOrg(PlanType.BASIC, 'remove-member-cache');
+    const memberIds: string[] = [];
+    for (let index = 0; index < 2; index += 1) {
+      const user = await prisma.user.create({
+        data: {
+          name: `Downgrade removable member ${index}`,
+          email: `plan-downgrade-${stamp}-removable-${index}@example.test`,
+          password: 'not-a-login-credential',
+        },
+      });
+      userIds.push(user.id);
+      memberIds.push(user.id);
+      await prisma.organizationUser.create({
+        data: {
+          userId: user.id,
+          organizationId: orgId,
+          role: OrgRole.CASHIER,
+        },
+      });
+    }
+
+    await expect(planLimits.count('users', orgId)).resolves.toBe(2);
+
+    await adminService.removeOrganizationMember(orgId, memberIds[0]);
+
+    await expect(planLimits.count('users', orgId)).resolves.toBe(1);
+  });
 });

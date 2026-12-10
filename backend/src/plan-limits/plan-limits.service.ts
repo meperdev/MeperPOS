@@ -139,8 +139,8 @@ export class PlanLimitService {
    * Takes the per-organization + resource advisory transaction lock that
    * serializes quota re-checks (S-05). Exposed on its own so callers that
    * only need the lock — e.g. a plan downgrade that must wait out in-flight
-   * creates on the still-current plan — do not have to run a quota check
-   * (and inherit its unlimited-plan early return) to get it.
+   * creates on the still-current plan — can take the same locks the creates
+   * take, without running a quota check themselves.
    */
   async lockWithinTx(
     tx: Prisma.TransactionClient,
@@ -157,13 +157,16 @@ export class PlanLimitService {
    * Re-checks the quota inside the caller's write transaction (S-05).
    *
    * The guard's pre-check cannot stop two concurrent creates from both
-   * reading `limit - 1` and both inserting. So the write first reads the
-   * plan — an unlimited plan returns immediately, taking no lock — and
-   * otherwise takes a per-organization + resource advisory transaction
-   * lock, then counts fresh (never the 60s cache) while holding it: a
-   * concurrent create waits on the lock until this transaction commits or
-   * rolls back, then re-counts against the now-visible rows and is
-   * rejected at the limit. Throws the same 403 payload as the guard.
+   * reading `limit - 1` and both inserting. So the write first takes a
+   * per-organization + resource advisory transaction lock — always, even
+   * on an unlimited plan, and before reading the plan — then reads the
+   * plan: an unlimited plan returns at that point (holding the lock until
+   * this transaction commits or rolls back, so a concurrent downgrade
+   * waits out this create and then counts it), and a limited plan counts
+   * fresh (never the 60s cache) while holding the lock: a concurrent
+   * create waits on the lock until this transaction commits or rolls
+   * back, then re-counts against the now-visible rows and is rejected at
+   * the limit. Throws the same 403 payload as the guard.
    */
   async assertCanCreateWithinTx(
     tx: Prisma.TransactionClient,
@@ -171,6 +174,8 @@ export class PlanLimitService {
     organizationId: string,
     additional = 1,
   ): Promise<void> {
+    await this.lockWithinTx(tx, type, organizationId);
+
     const org = await tx.organization.findUnique({
       where: { id: organizationId },
       select: { plan: true },
@@ -194,8 +199,6 @@ export class PlanLimitService {
     if (limit === -1) {
       return;
     }
-
-    await this.lockWithinTx(tx, type, organizationId);
 
     const current = await this.countWithinTx(tx, type, organizationId);
     if (current + additional > limit) {
