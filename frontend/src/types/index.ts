@@ -777,6 +777,9 @@ export interface PaymentRecord {
   amount: number;
   method: "CASH" | "CARD" | "TRANSFER";
   date: string;
+  periodStart: string;
+  periodEnd: string;
+  idempotencyKey: string;
   status: "PENDING" | "PAID" | "FAILED";
   createdAt: string;
   updatedAt: string;
@@ -787,6 +790,9 @@ export interface BillingStatus {
   plan: "BASIC" | "PRO";
   status: "TRIAL" | "ACTIVE" | "PAST_DUE" | "SUSPENDED";
   trialEndsAt: string | null;
+  paidUntil: string | null;
+  /** Fixed price per plan in COP; null while the price is pending definition. */
+  planPrice: number | null;
   billingStatus: "PENDING" | "PAID" | "OVERDUE";
 }
 

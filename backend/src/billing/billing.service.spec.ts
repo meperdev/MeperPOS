@@ -25,6 +25,7 @@ describe('BillingService', () => {
       plan: 'PRO',
       status: 'ACTIVE',
       trialEndsAt: null,
+      paidUntil: null,
       billingStatus: 'PAID',
       settings: {
         printHeader: 'secret header',
@@ -40,6 +41,8 @@ describe('BillingService', () => {
       plan: 'PRO',
       status: 'ACTIVE',
       trialEndsAt: null,
+      paidUntil: null,
+      planPrice: null,
       billingStatus: 'PAID',
       settings: { downgradeFlags: { usersOverLimit: true } },
     });
@@ -58,5 +61,28 @@ describe('BillingService', () => {
     const result = await service.getStatus('org-1');
 
     expect(result?.settings).toEqual({});
+  });
+
+  it('exposes the plan price (null while pending) and paidUntil', async () => {
+    const paidUntil = new Date('2026-02-01');
+    prismaMock.organization.findUnique.mockResolvedValue({
+      id: 'org-1',
+      plan: 'BASIC',
+      status: 'ACTIVE',
+      trialEndsAt: null,
+      paidUntil,
+      billingStatus: 'PAID',
+      settings: {},
+    });
+
+    const result = await service.getStatus('org-1');
+
+    expect(result?.planPrice).toBeNull();
+    expect(result?.paidUntil).toEqual(paidUntil);
+    expect(prismaMock.organization.findUnique).toHaveBeenCalledWith(
+      expect.objectContaining({
+        select: expect.objectContaining({ paidUntil: true }),
+      }),
+    );
   });
 });

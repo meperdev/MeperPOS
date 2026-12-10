@@ -63,6 +63,35 @@ const planConfig: Record<string, { label: string; color: string }> = {
   PRO: { label: "Profesional", color: "text-accent" },
 };
 
+const toDateInputValue = (value: string) => value.slice(0, 10);
+
+const todayDateInputValue = () => new Date().toISOString().split("T")[0];
+
+const addOneMonth = (dateInput: string) => {
+  const [year, month, day] = dateInput.split("-").map(Number);
+  const lastDayOfNextMonth = new Date(year, month + 1, 0).getDate();
+  const clampedDay = Math.min(day, lastDayOfNextMonth);
+  const result = new Date(year, month, clampedDay);
+  const pad = (part: number) => String(part).padStart(2, "0");
+  return `${result.getFullYear()}-${pad(result.getMonth() + 1)}-${pad(result.getDate())}`;
+};
+
+// Covered period prefill (S3): starts today, or at paidUntil when the
+// organization already paid past today, and ends one month later.
+const defaultCoveredPeriod = (paidUntil?: string | null) => {
+  const today = todayDateInputValue();
+  const periodStart =
+    paidUntil && toDateInputValue(paidUntil) > today
+      ? toDateInputValue(paidUntil)
+      : today;
+  return { periodStart, periodEnd: addOneMonth(periodStart) };
+};
+
+const newIdempotencyKey = () =>
+  typeof crypto !== "undefined" && "randomUUID" in crypto
+    ? crypto.randomUUID()
+    : `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+
 export default function BillingSettingsPage() {
   const { user } = useAuth();
   const toast = useToast();
@@ -90,7 +119,12 @@ export default function BillingSettingsPage() {
     amount: "",
     method: "CASH" as "CASH" | "CARD" | "TRANSFER",
     date: new Date().toISOString().split("T")[0],
+    ...defaultCoveredPeriod(null),
   });
+  // One idempotency key per submission attempt: generated when the form
+  // opens, reused when the same submission is retried after a failure, and
+  // replaced for the next attempt (S-04).
+  const [paymentIdempotencyKey, setPaymentIdempotencyKey] = useState<string | null>(null);
 
   const isSuperAdmin = user?.role === "SUPER_ADMIN";
   const isLoading = limitsLoading || statusLoading;
@@ -104,21 +138,75 @@ export default function BillingSettingsPage() {
       }
     | undefined;
 
+  // S5/S-07: the banner appears only on the current BASIC plan and only when
+  // a downgrade flag is actually set; stale flags on PRO stay hidden.
+  const hasDowngradeFlags = Boolean(
+    downgradeFlags &&
+      (downgradeFlags.usersOverLimit ||
+        downgradeFlags.productsOverLimit ||
+        downgradeFlags.customersOverLimit ||
+        (Array.isArray(downgradeFlags.cashRegistersDisabled) &&
+          downgradeFlags.cashRegistersDisabled.length > 0)),
+  );
+  const showDowngradeBanner =
+    billingStatus?.plan === "BASIC" && hasDowngradeFlags;
+
+  const handleTogglePaymentForm = () => {
+    if (!showPaymentForm) {
+      setPaymentForm((form) => ({
+        ...form,
+        ...defaultCoveredPeriod(billingStatus?.paidUntil),
+      }));
+      setPaymentIdempotencyKey(newIdempotencyKey());
+    } else {
+      setPaymentIdempotencyKey(null);
+    }
+    setShowPaymentForm((s) => !s);
+  };
+
   const handleRegisterPayment = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!billingStatus?.id) return;
+    const amount = Number(paymentForm.amount);
+    if (!Number.isFinite(amount) || amount <= 0) {
+      toast.error("El monto debe ser mayor que cero");
+      return;
+    }
+    if (
+      !paymentForm.periodStart ||
+      !paymentForm.periodEnd ||
+      paymentForm.periodEnd <= paymentForm.periodStart
+    ) {
+      toast.error("El periodo cubierto no es válido");
+      return;
+    }
+    const idempotencyKey = paymentIdempotencyKey ?? newIdempotencyKey();
+    if (!paymentIdempotencyKey) {
+      setPaymentIdempotencyKey(idempotencyKey);
+    }
     try {
       await registerPayment.mutateAsync({
         organizationId: billingStatus.id,
-        amount: Number(paymentForm.amount),
+        amount,
         method: paymentForm.method,
         date: paymentForm.date,
         status: "PAID",
+        periodStart: paymentForm.periodStart,
+        periodEnd: paymentForm.periodEnd,
+        idempotencyKey,
       });
       toast.success("Pago registrado correctamente");
       setShowPaymentForm(false);
-      setPaymentForm({ amount: "", method: "CASH", date: new Date().toISOString().split("T")[0] });
+      setPaymentIdempotencyKey(null);
+      setPaymentForm({
+        amount: "",
+        method: "CASH",
+        date: new Date().toISOString().split("T")[0],
+        ...defaultCoveredPeriod(billingStatus.paidUntil),
+      });
     } catch (error) {
+      // The idempotency key stays in place so a retry of this same
+      // submission returns the first record instead of duplicating it.
       toast.error(getApiErrorMessage(error, "No se pudo registrar el pago"));
     }
   };
@@ -188,11 +276,23 @@ export default function BillingSettingsPage() {
               </span>
             </div>
           )}
+
+          <div className="flex items-center gap-2 text-[13px] text-muted-foreground">
+            <CreditCard className="w-3.5 h-3.5 shrink-0" />
+            <span>
+              Precio del plan:{" "}
+              <span className="font-semibold text-foreground">
+                {billingStatus.planPrice != null
+                  ? formatCurrency(billingStatus.planPrice)
+                  : "Por definir"}
+              </span>
+            </span>
+          </div>
         </div>
       </SettingsCard>
 
-      {/* Downgrade Banner */}
-      {downgradeFlags && (
+      {/* Downgrade Banner: only on BASIC with a flag actually set (S5) */}
+      {showDowngradeBanner && downgradeFlags && (
         <div className="rounded-xl border border-warning/30 bg-warning/10 p-4 space-y-2">
           <div className="flex items-center gap-2">
             <AlertTriangle className="w-4 h-4 text-warning-text shrink-0" />
@@ -211,7 +311,7 @@ export default function BillingSettingsPage() {
               {Array.isArray(downgradeFlags.cashRegistersDisabled) &&
                 downgradeFlags.cashRegistersDisabled.length > 0 && (
                   <li>
-                    {downgradeFlags.cashRegistersDisabled.length} caja(s) deshabilitada(s)
+                    {downgradeFlags.cashRegistersDisabled.length} caja(s) excedentes deshabilitadas; se reactivarán al volver al plan Profesional
                   </li>
                 )}
             </ul>
@@ -300,7 +400,7 @@ export default function BillingSettingsPage() {
             <Button
               size="sm"
               variant="secondary"
-              onClick={() => setShowPaymentForm((s) => !s)}
+              onClick={handleTogglePaymentForm}
             >
               {showPaymentForm ? "Cancelar" : "Registrar pago"}
             </Button>
@@ -314,6 +414,8 @@ export default function BillingSettingsPage() {
                 <Input
                   label="Monto (COP)"
                   type="number"
+                  min={0.01}
+                  step="any"
                   required
                   value={paymentForm.amount}
                   onChange={(e) =>
@@ -342,6 +444,32 @@ export default function BillingSettingsPage() {
                   value={paymentForm.date}
                   onChange={(e) =>
                     setPaymentForm({ ...paymentForm, date: e.target.value })
+                  }
+                />
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <Input
+                  label="Inicio del periodo"
+                  type="date"
+                  required
+                  value={paymentForm.periodStart}
+                  onChange={(e) =>
+                    setPaymentForm({
+                      ...paymentForm,
+                      periodStart: e.target.value,
+                    })
+                  }
+                />
+                <Input
+                  label="Fin del periodo"
+                  type="date"
+                  required
+                  value={paymentForm.periodEnd}
+                  onChange={(e) =>
+                    setPaymentForm({
+                      ...paymentForm,
+                      periodEnd: e.target.value,
+                    })
                   }
                 />
               </div>

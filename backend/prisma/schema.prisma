@@ -36,6 +36,7 @@ model Organization {
   status             OrgStatus              @default(TRIAL)
   trialEndsAt        DateTime?
   pastDueAt          DateTime?
+  paidUntil          DateTime?
   billingStatus      BillingStatus          @default(PENDING)
   plan               PlanType               @default(BASIC)
   modules            OrganizationModule[]
@@ -1263,6 +1264,9 @@ model PaymentRecord {
   amount         Decimal          @db.Decimal(10, 2)
   method         PaymentMethod
   date           DateTime
+  periodStart    DateTime
+  periodEnd      DateTime
+  idempotencyKey String
   status         PaymentRecordStatus @default(PENDING)
   createdAt      DateTime         @default(now())
   updatedAt      DateTime         @updatedAt
@@ -1271,6 +1275,7 @@ model PaymentRecord {
 
   @@index([organizationId])
   @@index([organizationId, date])
+  @@unique([organizationId, idempotencyKey])
 }
 
 model ExpenseGroup {
