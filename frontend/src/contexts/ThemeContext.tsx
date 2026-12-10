@@ -1,6 +1,6 @@
 "use client";
 
-import { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { safeGetItem, safeSetItem } from "@/lib/utils";
 import { PWA_THEME_COLOR_DARK, PWA_THEME_COLOR_LIGHT } from "@/lib/pwa";
 
@@ -33,20 +33,41 @@ function applyThemeColor(theme: Theme): void {
   });
 }
 
+// The boot preference is a snapshot, not a live OS subscription. Once the
+// user toggles, the provider owns the selection (also when storage is blocked).
+const subscribeToBoot = () => () => {};
+const serverTheme = () => null;
+function readBootTheme(): Theme {
+  const saved = safeGetItem("theme");
+  if (saved === "light" || saved === "dark") return saved;
+  return document.documentElement.classList.contains("dark") ? "dark" : "light";
+}
+
 export function ThemeProvider({ children }: { children: React.ReactNode }) {
-  const [theme, setTheme] = useState<Theme>(() => {
-    if (typeof window !== 'undefined') {
-      const saved = safeGetItem("theme") as Theme;
-      if (saved) return saved;
-      // Respect browser preference; fall back to light
-      return window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
-    }
-    return "light";
-  });
+  const boot = useSyncExternalStore(subscribeToBoot, readBootTheme, serverTheme);
+  const [selection, setSelection] = useState<Theme | null>(null);
+  const theme = selection ?? boot;
+
+  useLayoutEffect(() => {
+    if (theme === null) return;
+    const root = document.documentElement;
+    if (root.classList.contains("dark") === (theme === "dark")) return;
+
+    root.setAttribute("data-theme-switching", "");
+    root.classList.toggle("dark", theme === "dark");
+    // Leave the override in place for the repaint, not for the next interaction.
+    let frame = requestAnimationFrame(() => {
+      frame = requestAnimationFrame(() => root.removeAttribute("data-theme-switching"));
+    });
+    return () => {
+      cancelAnimationFrame(frame);
+      root.removeAttribute("data-theme-switching");
+    };
+  }, [theme]);
 
   useEffect(() => {
+    if (theme === null) return;
     safeSetItem("theme", theme);
-    document.documentElement.classList.toggle("dark", theme === "dark");
     applyThemeColor(theme);
 
     /**
@@ -61,10 +82,10 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
   }, [theme]);
 
   const toggleTheme = useCallback(() => {
-    setTheme((prev) => (prev === "dark" ? "light" : "dark"));
+    setSelection((prev) => ((prev ?? readBootTheme()) === "dark" ? "light" : "dark"));
   }, []);
 
-  const value = useMemo(() => ({ theme, toggleTheme }), [theme, toggleTheme]);
+  const value = useMemo(() => ({ theme: theme ?? "light", toggleTheme }), [theme, toggleTheme]);
 
   return (
     <ThemeContext.Provider value={value}>

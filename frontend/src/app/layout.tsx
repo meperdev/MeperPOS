@@ -43,6 +43,15 @@ export default function RootLayout({
 }>) {
   return (
     <html lang="es" suppressHydrationWarning>
+      <head>
+        {/* A static, parser-executed script: the palette must be known before the body paints. */}
+        <script>{`{
+          let saved;
+          try { saved = localStorage.getItem("theme"); } catch {}
+          const dark = saved === "dark" || (saved !== "light" && matchMedia("(prefers-color-scheme: dark)").matches);
+          document.documentElement.classList.toggle("dark", dark);
+        }`}</script>
+      </head>
       <body className={`${inter.variable} antialiased`}>
         <QueryProvider>
           <ThemeProvider>
