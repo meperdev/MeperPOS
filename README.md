@@ -49,7 +49,9 @@ Sistema full-stack de gestión de inventario con módulo Point of Sale (POS), di
 ### Administración / Multi-tenant
 - Multi-tenant por organización (`Organization`), con roles por organización (`OrganizationUser`).
 - Planes `BASIC` y `PRO` (enum `PlanType`) con estados de facturación (`PENDING`, `PAID`, `OVERDUE`), período de prueba (`trial`) y estados de organización (`TRIAL`, `ACTIVE`, `PAST_DUE`, `SUSPENDED`).
-- Límites por plan y panel de administración.
+- Ciclo de vida automático (job diario, medianoche Bogotá): una prueba vencida o un período pagado terminado (`paidUntil`) pasa a `PAST_DUE` (solo lectura); tras 7 días (`PAST_DUE_GRACE_DAYS`) pasa a `SUSPENDED` y se cierran sus sesiones. Un pago `PAID` (monto ≥ 0,01, con período cubierto y clave de idempotencia) reactiva la organización y extiende `paidUntil`. Precios por plan en `billing/plan-prices.ts` (pendientes de definir).
+- Límites por plan aplicados en servidor a altas, importaciones y al SuperAdmin; bajar de `PRO` a `BASIC` desactiva las cajas excedentes (se conserva la principal) y subir de nuevo las reactiva.
+- Panel de administración.
 - Auditoría de eventos (`AuditLog`) y registro de actividades (`Task` / `TaskEvent`).
 - Gestión de usuarios y permisos por rol.
 

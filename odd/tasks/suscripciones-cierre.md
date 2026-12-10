@@ -42,10 +42,10 @@ S8. S-08: provisioning a SuperAdmin account rejects an invalid email and never r
 
 | ID | Spec | Route | Commit |
 | --- | --- | --- | --- |
-| T1 | S3, S5 (banner) | writer: payments, period, prices, billing page; migration (Risk item 1) | |
-| T2 | S4 (S-01, S-05, S-06) | writer: quota enforcement in plan-limits, imports and entity services | |
-| T3 | S4 (admin members), S5, S6, S7, S8 | writer: admin service + admin UI + provisioning | |
-| T4 | S2 | after T1: lifecycle in the billing scheduler (Risk item 1) | |
+| T1 | S3, S5 (banner) | writer: payments, period, prices, billing page; migration (Risk item 1) | `da8b254d` |
+| T2 | S4 (S-01, S-05, S-06) | writer: quota enforcement in plan-limits, imports and entity services | `86e4eed3`, `9f3cc67b` |
+| T3 | S4 (admin members), S5, S6, S7, S8 | writer: admin service + admin UI + provisioning | `66196b9e`, `9f3cc67b` |
+| T4 | S2 | after T1: lifecycle in the billing scheduler (Risk item 1) | `a449d329` |
 | T5 | all | parent: full suites, docs, verify, native review | |
 
 ## Log
@@ -56,3 +56,6 @@ L3. Decisions: lifecycle automatic, 7 days grace; price per plan + covered perio
 L4. Writers T1, T2, T3 returned with focused tests green (T1 backend 27, frontend 14; T2 216 unit + 3 int; T3 admin 123, provisioning 44, admin page 34).
 L5. The schema has no cash sessions (`CashRegister` has no session relation), so "Las que no tengan sesión abierta primero" has nothing to read and reduces to the user's own fallback: the default register and the oldest are kept, the newest are deactivated. T3's speculative `hasOpenCashSession` field was removed (parent).
 L6. Parent: `addOrganizationMember` moved to `assertCanCreateWithinTx` inside one transaction (S-05 for SuperAdmin additions); T2's fail-open `?.` calls and the `typeof $executeRaw` fallback removed so the quota re-check can never be skipped silently.
+L7. Independent verification per unit: T1 met (advisories A1 sub-centavo, A2 paidUntil race fixed); T2/T3 blockers (fail-open stubs, downgrade outside the transaction, provisioning email, member error order, unlimited creates without lock, member-removal cache) fixed and re-verified with real-DB probes; T4 met with no blockers.
+L8. Full suites: frontend 2415/2415, tsc, lint:ci 0 errors, eslint-plugin, backend build green. Backend int suites `loans.pos-fiscal`, `sales.service.int`, `purchase-order-documents.int` fail only under parallel workers with Serializable conflicts (P2034/40001); reproduced on the base commit `026888c1` — pre-existing, not caused by this branch (follow-up: run int specs serially / map 40001 in loans).
+L9. Native review of `da8b254d` (lineage `review-87d11d26530a0d1f`) stopped: reviewer `review-reliability` hit the 120 s stream-idle bound; the user will raise `GENTLE_PI_REVIEW_RELAY_IDLE_TIMEOUT_MS` and authorized one retry.

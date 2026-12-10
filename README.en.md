@@ -49,7 +49,9 @@ Full-stack inventory management system with a Point of Sale (POS) module, built 
 ### Administration / Multi-tenant
 - Multi-tenancy per organization (`Organization`), with per-organization roles (`OrganizationUser`).
 - `BASIC` and `PRO` plans (`PlanType` enum) with billing states (`PENDING`, `PAID`, `OVERDUE`), trial period, and organization states (`TRIAL`, `ACTIVE`, `PAST_DUE`, `SUSPENDED`).
-- Per-plan limits and an admin panel.
+- Automatic lifecycle (daily job, midnight Bogotá): an expired trial or an ended paid period (`paidUntil`) moves to `PAST_DUE` (read-only); after 7 days (`PAST_DUE_GRACE_DAYS`) it moves to `SUSPENDED` and its sessions are revoked. A `PAID` payment (amount ≥ 0.01, with a covered period and an idempotency key) reactivates the organization and extends `paidUntil`. Plan prices live in `billing/plan-prices.ts` (still to be defined).
+- Plan limits enforced on the server for creates, imports and the SuperAdmin; downgrading from `PRO` to `BASIC` deactivates the excess cash registers (the default one is kept) and upgrading again reactivates them.
+- Admin panel.
 - Event audit (`AuditLog`) and activity records (`Task` / `TaskEvent`).
 - User management and role-based permissions.
 
