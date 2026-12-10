@@ -32,19 +32,30 @@ export class CashRegistersService {
       );
     }
 
-    if (dto.isDefault) {
-      await this.prisma.cashRegister.updateMany({
-        where: { organizationId, isDefault: true },
-        data: { isDefault: false },
-      });
-    }
-
-    const cashRegister = await this.prisma.cashRegister.create({
-      data: {
-        name: dto.name,
-        isDefault: dto.isDefault ?? false,
+    // S-05: re-check the quota inside the write transaction, under the
+    // per-organization advisory lock, so concurrent creates cannot both
+    // take the last slot.
+    const cashRegister = await this.prisma.$transaction(async (tx) => {
+      await this.planLimitService.assertCanCreateWithinTx(
+        tx,
+        'cashRegisters',
         organizationId,
-      },
+      );
+
+      if (dto.isDefault) {
+        await tx.cashRegister.updateMany({
+          where: { organizationId, isDefault: true },
+          data: { isDefault: false },
+        });
+      }
+
+      return tx.cashRegister.create({
+        data: {
+          name: dto.name,
+          isDefault: dto.isDefault ?? false,
+          organizationId,
+        },
+      });
     });
 
     this.planLimitService.invalidateCache('cashRegisters', organizationId);
@@ -118,10 +129,15 @@ export class CashRegistersService {
       });
     }
 
-    return this.prisma.cashRegister.update({
+    const updated = await this.prisma.cashRegister.update({
       where: { id },
       data: dto,
     });
+    if (dto.active !== undefined) {
+      // An edit can flip `active`, which is what the cached count counts.
+      this.planLimitService.invalidateCache('cashRegisters', organizationId);
+    }
+    return updated;
   }
 
   async remove(id: string, organizationId: string | undefined) {
@@ -132,9 +148,12 @@ export class CashRegistersService {
     }
     await this.findOne(id, organizationId);
 
-    return this.prisma.cashRegister.delete({
+    const removed = await this.prisma.cashRegister.delete({
       where: { id },
     });
+    // S-06: removing frees a quota slot now, not after the 60s cache.
+    this.planLimitService.invalidateCache('cashRegisters', organizationId);
+    return removed;
   }
 
   async countByOrg(organizationId: string | undefined): Promise<number> {

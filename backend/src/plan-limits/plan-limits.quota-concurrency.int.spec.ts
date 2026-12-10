@@ -1,0 +1,110 @@
+import { ForbiddenException } from '@nestjs/common';
+import { PlanType, PrismaClient } from '@prisma/client';
+import { CashRegistersService } from '../cash-registers/cash-registers.service';
+import { PlanLimitService } from './plan-limits.service';
+
+jest.setTimeout(30_000);
+
+/**
+ * S-05/S-06 against the real test database (meperpos_test via global setup).
+ * BASIC allows exactly 1 active cash register, which makes the race
+ * observable with two concurrent creates and no seeding of 100 rows.
+ */
+describe('Plan quotas — concurrency and cache invalidation (integration)', () => {
+  let prisma: PrismaClient;
+  let planLimits: PlanLimitService;
+  let cashRegisters: CashRegistersService;
+  let orgAId: string;
+  let orgBId: string;
+  let orgCId: string;
+
+  beforeAll(async () => {
+    prisma = new PrismaClient();
+    planLimits = new PlanLimitService(prisma as never);
+    cashRegisters = new CashRegistersService(
+      prisma as never,
+      planLimits as never,
+    );
+
+    const stamp = `${Date.now()}`;
+    const [orgA, orgB, orgC] = await Promise.all(
+      ['a', 'b', 'c'].map((suffix) =>
+        prisma.organization.create({
+          data: {
+            name: `quota-concurrency ${suffix}`,
+            slug: `quota-concurrency-${stamp}-${suffix}`,
+            plan: PlanType.BASIC,
+            active: true,
+          },
+        }),
+      ),
+    );
+    orgAId = orgA.id;
+    orgBId = orgB.id;
+    orgCId = orgC.id;
+  });
+
+  afterAll(async () => {
+    const orgIds = [orgAId, orgBId, orgCId].filter(Boolean);
+    if (orgIds.length > 0) {
+      await prisma.cashRegister.deleteMany({
+        where: { organizationId: { in: orgIds } },
+      });
+      await prisma.organization.deleteMany({
+        where: { id: { in: orgIds } },
+      });
+    }
+    await prisma.$disconnect();
+  });
+
+  it('normal create under quota still works (previous behaviour)', async () => {
+    const created = await cashRegisters.create({ name: 'Caja unica' }, orgCId);
+
+    expect(created.name).toBe('Caja unica');
+    expect(created.organizationId).toBe(orgCId);
+    await expect(
+      planLimits.checkLimit('cashRegisters', orgCId),
+    ).resolves.toMatchObject({ allowed: false, current: 1, limit: 1 });
+  });
+
+  it('two concurrent creates at quota-1: exactly one succeeds (S-05)', async () => {
+    const results = await Promise.allSettled([
+      cashRegisters.create({ name: 'Caja concurrente 1' }, orgAId),
+      cashRegisters.create({ name: 'Caja concurrente 2' }, orgAId),
+    ]);
+
+    const fulfilled = results.filter((r) => r.status === 'fulfilled');
+    const rejected = results.filter((r) => r.status === 'rejected');
+    expect(fulfilled).toHaveLength(1);
+    expect(rejected).toHaveLength(1);
+    expect(rejected[0].reason).toBeInstanceOf(ForbiddenException);
+
+    const active = await prisma.cashRegister.count({
+      where: { organizationId: orgAId, active: true },
+    });
+    expect(active).toBe(1);
+  });
+
+  it('removing a cash register frees the quota immediately, without waiting for the 60s cache (S-06)', async () => {
+    const seeded = await prisma.cashRegister.create({
+      data: { name: 'Caja a retirar', organizationId: orgBId },
+    });
+
+    // Prime the per-process cache at the BASIC limit.
+    await expect(
+      planLimits.checkLimit('cashRegisters', orgBId),
+    ).resolves.toMatchObject({ allowed: false, current: 1, limit: 1 });
+
+    await cashRegisters.remove(seeded.id, orgBId);
+
+    await expect(
+      planLimits.checkLimit('cashRegisters', orgBId),
+    ).resolves.toMatchObject({ allowed: true, current: 0, limit: 1 });
+
+    const created = await cashRegisters.create(
+      { name: 'Caja repuesta' },
+      orgBId,
+    );
+    expect(created.name).toBe('Caja repuesta');
+  });
+});

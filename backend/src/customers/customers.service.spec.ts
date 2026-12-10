@@ -1,3 +1,4 @@
+import { ForbiddenException } from '@nestjs/common';
 import { CustomersService } from './customers.service';
 
 describe('CustomersService', () => {
@@ -18,6 +19,7 @@ describe('CustomersService', () => {
 
   const planLimitServiceMock = {
     invalidateCache: jest.fn(),
+    assertCanCreateWithinTx: jest.fn().mockResolvedValue(undefined),
   };
 
   beforeEach(() => {
@@ -175,6 +177,26 @@ describe('CustomersService', () => {
       expect(result.placaMoto).toBe('ABC-123');
     });
 
+    it('rejects the create inside the transaction when the quota check fails, writing nothing', async () => {
+      prismaMock.customer.findFirst.mockResolvedValue(null);
+      planLimitServiceMock.assertCanCreateWithinTx.mockRejectedValueOnce(
+        new ForbiddenException('Plan limit exceeded for customers'),
+      );
+
+      await expect(
+        service.create(
+          { name: 'John', documentType: 'CC', documentNumber: '123' },
+          orgId,
+        ),
+      ).rejects.toBeInstanceOf(ForbiddenException);
+      expect(planLimitServiceMock.assertCanCreateWithinTx).toHaveBeenCalledWith(
+        expect.anything(),
+        'customers',
+        orgId,
+      );
+      expect(prismaMock.customer.create).not.toHaveBeenCalled();
+    });
+
     it('throws ConflictException when document exists in organization', async () => {
       prismaMock.customer.findFirst.mockResolvedValue({ id: 'existing' });
 
@@ -265,6 +287,10 @@ describe('CustomersService', () => {
         data: { active: false },
       });
       expect(result.active).toBe(false);
+      expect(planLimitServiceMock.invalidateCache).toHaveBeenCalledWith(
+        'customers',
+        orgId,
+      );
     });
 
     it('throws NotFoundException when customer not in organization', async () => {

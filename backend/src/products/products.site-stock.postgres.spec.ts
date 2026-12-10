@@ -56,7 +56,10 @@ interface Fixture {
       products = new ProductsService(
         prisma as unknown as PrismaService,
         { uploadImage: jest.fn() } as never,
-        { invalidateCache: jest.fn() } as never,
+        {
+          invalidateCache: jest.fn(),
+          assertCanCreateWithinTx: jest.fn().mockResolvedValue(undefined),
+        } as never,
       );
     });
 

@@ -10,7 +10,10 @@ describe('Customer vehicles tenant isolation (integration)', () => {
   const vehicles = new CustomerVehiclesService(prisma as never, modules);
   const customers = new CustomersService(
     prisma as never,
-    { invalidateCache: () => undefined } as never,
+    {
+      assertCanCreateWithinTx: jest.fn().mockResolvedValue(undefined),
+      invalidateCache: () => undefined,
+    } as never,
   );
   let orgA: string;
   let orgB: string;

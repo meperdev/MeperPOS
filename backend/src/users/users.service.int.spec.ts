@@ -102,7 +102,10 @@ describe('UsersService.resetPassword — Integration (audit parity)', () => {
   };
 
   beforeAll(async () => {
-    const planLimitServiceStub = { invalidateCache: jest.fn() };
+    const planLimitServiceStub = {
+      assertCanCreateWithinTx: jest.fn().mockResolvedValue(undefined),
+      invalidateCache: jest.fn(),
+    };
     const authServiceStub = {
       revokeUserTokens: jest.fn().mockResolvedValue({ id: 'stub' }),
     };

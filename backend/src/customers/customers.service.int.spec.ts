@@ -5,8 +5,11 @@ import {
   type TwoOrgFixture,
 } from '../testing/two-org-fixture';
 
-// Minimal mock for the dependency not under test (only invalidateCache is used)
-const planLimitServiceMock = {};
+// Minimal mock for the dependency not under test
+const planLimitServiceMock = {
+  assertCanCreateWithinTx: jest.fn().mockResolvedValue(undefined),
+  invalidateCache: jest.fn(),
+};
 
 describe('CustomersService — Integration (Query Isolation)', () => {
   let prisma: TwoOrgFixture['prisma'];

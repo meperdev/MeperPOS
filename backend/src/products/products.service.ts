@@ -359,6 +359,14 @@ export class ProductsService {
     // explains that opening are one write: a failure after the insert must not
     // leave stock the kárdex never recorded.
     const product = await this.prisma.$transaction(async (tx) => {
+      // S-05: re-check the quota inside the write transaction, under the
+      // per-organization advisory lock, so two concurrent creates cannot
+      // both take the last slot. The guard alone races.
+      await this.planLimitService.assertCanCreateWithinTx(
+        tx,
+        'products',
+        organizationId,
+      );
       const created = await tx.product.create({
         data: {
           ...rest,
@@ -1222,6 +1230,10 @@ export class ProductsService {
             })
         : await writeProduct(this.prisma);
 
+    // An edit can change `active` (deactivate/reactivate through update);
+    // the cached count only counts active rows, so refresh on any edit.
+    this.planLimitService.invalidateCache('products', organizationId);
+
     return this.enrichProduct(product);
   }
 
@@ -1241,7 +1253,7 @@ export class ProductsService {
 
     assertReservationCompatible(product, { ...product, active: false });
     try {
-      return await this.prisma.product.update({
+      const deactivated = await this.prisma.product.update({
         where: {
           id,
           organizationId,
@@ -1252,6 +1264,9 @@ export class ProductsService {
         data: { active: false, version: { increment: 1 } },
         include: { category: true },
       });
+      // S-06: deactivating frees a quota slot now, not after the 60s cache.
+      this.planLimitService.invalidateCache('products', organizationId);
+      return deactivated;
     } catch (error) {
       if (
         error instanceof Prisma.PrismaClientKnownRequestError &&
@@ -1279,7 +1294,7 @@ export class ProductsService {
 
     assertReservationCompatible(product, { ...product, active: false });
     try {
-      return await this.prisma.product.delete({
+      const removed = await this.prisma.product.delete({
         where: {
           id,
           organizationId,
@@ -1288,6 +1303,9 @@ export class ProductsService {
           reservedStock: product.reservedStock,
         },
       });
+      // S-06: removing frees a quota slot now, not after the 60s cache.
+      this.planLimitService.invalidateCache('products', organizationId);
+      return removed;
     } catch (error) {
       if (
         error instanceof Prisma.PrismaClientKnownRequestError &&
@@ -1649,11 +1667,14 @@ export class ProductsService {
       return product;
     }
 
-    return this.prisma.product.update({
+    const updated = await this.prisma.product.update({
       where: { id },
       data: { active: true },
       include: { category: true },
     });
+    // Reactivating consumes a slot again; refresh the cached count.
+    this.planLimitService.invalidateCache('products', organizationId);
+    return updated;
   }
 }
 

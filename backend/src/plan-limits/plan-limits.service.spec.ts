@@ -1,4 +1,5 @@
 import { PlanType } from '@prisma/client';
+import { ForbiddenException } from '@nestjs/common';
 import { PlanLimitService } from './plan-limits.service';
 import { PLAN_LIMITS } from './plan-limits.constants';
 
@@ -210,6 +211,111 @@ describe('PlanLimitService', () => {
       expect(result.allowed).toBe(false);
       expect(result.current).toBe(1);
       expect(result.limit).toBe(1);
+    });
+  });
+
+  describe('assertCanCreateWithinTx', () => {
+    const makeTx = () => ({
+      $queryRaw: jest.fn().mockResolvedValue([{ pg_advisory_xact_lock: null }]),
+      $executeRaw: jest.fn().mockResolvedValue(1),
+      organization: { findUnique: jest.fn() },
+      organizationUser: { count: jest.fn() },
+      product: { count: jest.fn() },
+      customer: { count: jest.fn() },
+      cashRegister: { count: jest.fn() },
+    });
+
+    it('takes the per-organization advisory lock and allows a create under quota (fresh count)', async () => {
+      const tx = makeTx();
+      tx.organization.findUnique.mockResolvedValue({ plan: 'BASIC' });
+      tx.product.count.mockResolvedValue(99);
+
+      await expect(
+        service.assertCanCreateWithinTx(tx as never, 'products', 'org-1'),
+      ).resolves.toBeUndefined();
+
+      expect(tx.$executeRaw).toHaveBeenCalledTimes(1);
+      expect(tx.product.count).toHaveBeenCalledWith({
+        where: { organizationId: 'org-1', active: true },
+      });
+    });
+
+    it('rejects at quota inside the transaction even when the cache is stale-low', async () => {
+      prismaMock.product.count.mockResolvedValue(99);
+      await service.count('products', 'org-1'); // primes cache at 99
+
+      const tx = makeTx();
+      tx.organization.findUnique.mockResolvedValue({ plan: 'BASIC' });
+      tx.product.count.mockResolvedValue(100);
+
+      const error = await service
+        .assertCanCreateWithinTx(tx as never, 'products', 'org-1')
+        .catch((caught: unknown) => caught);
+
+      expect(error).toBeInstanceOf(ForbiddenException);
+      expect((error as ForbiddenException).getResponse()).toMatchObject({
+        limit: 100,
+        current: 100,
+        exceeded: true,
+        type: 'products',
+      });
+    });
+
+    it('rejects when the requested batch would exceed the quota', async () => {
+      const tx = makeTx();
+      tx.organization.findUnique.mockResolvedValue({ plan: 'BASIC' });
+      tx.product.count.mockResolvedValue(99);
+
+      await expect(
+        service.assertCanCreateWithinTx(tx as never, 'products', 'org-1', 2),
+      ).rejects.toBeInstanceOf(ForbiddenException);
+    });
+
+    it('allows any count on an unlimited PRO plan without taking the advisory lock', async () => {
+      const tx = makeTx();
+      tx.organization.findUnique.mockResolvedValue({ plan: 'PRO' });
+      tx.product.count.mockResolvedValue(999);
+
+      await expect(
+        service.assertCanCreateWithinTx(tx as never, 'products', 'org-1'),
+      ).resolves.toBeUndefined();
+      expect(tx.$executeRaw).not.toHaveBeenCalled();
+      expect(tx.product.count).not.toHaveBeenCalled();
+    });
+
+    it('counts memberships for the users quota', async () => {
+      const tx = makeTx();
+      tx.organization.findUnique.mockResolvedValue({ plan: 'BASIC' });
+      tx.organizationUser.count.mockResolvedValue(3);
+
+      await expect(
+        service.assertCanCreateWithinTx(tx as never, 'users', 'org-1'),
+      ).rejects.toBeInstanceOf(ForbiddenException);
+      expect(tx.organizationUser.count).toHaveBeenCalledWith({
+        where: { organizationId: 'org-1' },
+      });
+    });
+  });
+
+  describe('lockWithinTx', () => {
+    it('takes exactly the per-organization advisory lock used by assertCanCreateWithinTx', async () => {
+      const tx = {
+        $executeRaw: jest.fn().mockResolvedValue(1),
+      };
+
+      await expect(
+        service.lockWithinTx(tx as never, 'products', 'org-1'),
+      ).resolves.toBeUndefined();
+
+      expect(tx.$executeRaw).toHaveBeenCalledTimes(1);
+      const [strings, lockKey] = tx.$executeRaw.mock.calls[0] as unknown as [
+        TemplateStringsArray,
+        string,
+      ];
+      expect(strings.join('?')).toBe(
+        'SELECT pg_advisory_xact_lock(hashtext(?))',
+      );
+      expect(lockKey).toBe('plan-limit:products:org-1');
     });
   });
 

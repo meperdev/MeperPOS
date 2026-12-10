@@ -1,6 +1,7 @@
 import {
   BadRequestException,
   ConflictException,
+  ForbiddenException,
   Injectable,
   NotFoundException,
   OnModuleDestroy,
@@ -11,6 +12,7 @@ import { Prisma, type Category } from '@prisma/client';
 import * as ExcelJS from 'exceljs';
 import { PrismaService } from '../prisma/prisma.service';
 import { ProductsService } from '../products/products.service';
+import { PlanLimitService } from '../plan-limits/plan-limits.service';
 import { PUBLIC_IMPORT_MESSAGES } from '../common/errors/public-error.model';
 import { recordProtectedDiagnostic } from '../common/errors/protected-diagnostics';
 import type { RetryImportRowDto } from './dto/import.dto';
@@ -123,6 +125,7 @@ export class ImportsService implements OnModuleDestroy {
   constructor(
     private readonly prisma: PrismaService,
     private readonly productsService: ProductsService,
+    private readonly planLimits: PlanLimitService,
   ) {
     this.cleanupInterval = setInterval(
       () => {
@@ -159,7 +162,9 @@ export class ImportsService implements OnModuleDestroy {
         { boundary: 'product-import-parser', requestId: correlationId },
         error,
       );
-      throw new UnprocessableEntityException(PUBLIC_IMPORT_MESSAGES.PARSE_FAILED);
+      throw new UnprocessableEntityException(
+        PUBLIC_IMPORT_MESSAGES.PARSE_FAILED,
+      );
     }
 
     if (parsedFile.rows.length === 0) {
@@ -180,6 +185,31 @@ export class ImportsService implements OnModuleDestroy {
       throw new BadRequestException(
         `Faltan columnas requeridas: ${detection.missingRequiredFields.join(', ')}`,
       );
+    }
+
+    // S-01: an import cannot exceed the product quota. This single-file
+    // import has no per-sheet REJECTED state to report synchronously, so
+    // the whole import is rejected (403, the guard's payload) before any
+    // row — or auto-created category — is written. Whole-import rejection
+    // mirrors the multi-sheet import, which rejects the entire
+    // usuarios/clientes/productos sheet rather than importing the rows
+    // that would still fit. The per-row quota re-check inside
+    // ProductsService.create remains the race backstop.
+    const limitStatus = await this.planLimits.getLimitStatus(
+      'products',
+      organizationId,
+    );
+    if (
+      limitStatus.limit !== -1 &&
+      limitStatus.current + parsedFile.rows.length > limitStatus.limit
+    ) {
+      throw new ForbiddenException({
+        message: 'Plan limit exceeded for products',
+        limit: limitStatus.limit,
+        current: limitStatus.current,
+        exceeded: true,
+        type: 'products',
+      });
     }
 
     const [products, categories] = await Promise.all([
@@ -278,6 +308,25 @@ export class ImportsService implements OnModuleDestroy {
     }
 
     try {
+      // S-01: a retried row is still a create — it cannot take a slot the
+      // plan does not have (ProductsService.create re-checks inside its
+      // transaction as the backstop).
+      const retryLimit = await this.planLimits.getLimitStatus(
+        'products',
+        job.organizationId,
+      );
+      if (
+        retryLimit.limit !== -1 &&
+        retryLimit.current + 1 > retryLimit.limit
+      ) {
+        unresolvedError.retried = true;
+        unresolvedError.retriedSuccess = false;
+        unresolvedError.errorCode = 'PLAN_LIMIT_EXCEEDED';
+        unresolvedError.message = 'Supera el limite del plan';
+        unresolvedError.mappedData = this.toMappedRecord(parsed.data);
+        this.addEvent(job, 'ERROR', 'Supera el limite del plan', dto.rowIndex);
+        return this.buildStatusResponse(job);
+      }
       await this.validateDuplicateInDatabase(job, parsed.data);
       const category = await this.resolveCategory(
         parsed.data.category,
@@ -862,6 +911,25 @@ export class ImportsService implements OnModuleDestroy {
     field?: string;
     mappedData: Record<string, unknown>;
   } {
+    const responseMessage = (() => {
+      const getResponse = (error as { getResponse?: unknown }).getResponse;
+      if (typeof getResponse !== 'function') return '';
+      const response = (error as { getResponse: () => unknown }).getResponse();
+      const message =
+        response && typeof response === 'object' && 'message' in response
+          ? (response as { message?: unknown }).message
+          : undefined;
+      return typeof message === 'string' ? message : '';
+    })();
+    const messageText =
+      `${responseMessage} ${String(error instanceof Error ? error.message : '')}`.toLowerCase();
+    if (messageText.includes('plan limit')) {
+      return {
+        code: 'PLAN_LIMIT_EXCEEDED',
+        message: 'Supera el limite del plan',
+        mappedData,
+      };
+    }
     if (error instanceof ConflictException) {
       const message = String(error.message ?? '').toLowerCase();
 

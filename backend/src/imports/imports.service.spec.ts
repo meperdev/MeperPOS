@@ -1,4 +1,5 @@
 import type { Prisma } from '@prisma/client';
+import { ForbiddenException } from '@nestjs/common';
 import { ImportsService } from './imports.service';
 import { ProductsService } from '../products/products.service';
 import * as ExcelJS from 'exceljs';
@@ -43,6 +44,7 @@ describe('ImportsService', () => {
   let service: ImportsService;
   let prisma: any;
   let productsService: { create: jest.Mock };
+  let planLimits: { getLimitStatus: jest.Mock; invalidateCache: jest.Mock };
 
   beforeEach(() => {
     prisma = {
@@ -62,12 +64,61 @@ describe('ImportsService', () => {
       },
     };
     productsService = { create: jest.fn().mockResolvedValue(undefined) };
-    service = new ImportsService(prisma, productsService as never);
+    planLimits = {
+      getLimitStatus: jest
+        .fn()
+        .mockResolvedValue({ current: 0, limit: -1, exceeded: false }),
+      invalidateCache: jest.fn(),
+    };
+    service = new ImportsService(
+      prisma,
+      productsService as never,
+      planLimits as never,
+    );
   });
 
   async function flush() {
     await new Promise((resolve) => setTimeout(resolve, 0));
   }
+
+  it('rejects the whole import before writing anything when it would exceed the product quota', async () => {
+    planLimits.getLimitStatus.mockResolvedValue({
+      current: 99,
+      limit: 100,
+      exceeded: false,
+    });
+    const buffer = await buildXlsxBuffer([
+      ['Pan', 'PAN-1', 5000, '', 10, '', 0, ''],
+      ['Otro', 'OTRO-1', 6000, '', 5, '', 0, ''],
+    ]);
+
+    await expect(
+      service.startProductsImport(makeFile(buffer), 'user-1', 'org-1'),
+    ).rejects.toBeInstanceOf(ForbiddenException);
+    expect(planLimits.getLimitStatus).toHaveBeenCalledWith('products', 'org-1');
+    expect(productsService.create).not.toHaveBeenCalled();
+    expect(prisma.category.create).not.toHaveBeenCalled();
+  });
+
+  it('imports under the product quota (previous behaviour preserved)', async () => {
+    planLimits.getLimitStatus.mockResolvedValue({
+      current: 98,
+      limit: 100,
+      exceeded: false,
+    });
+    const buffer = await buildXlsxBuffer([
+      ['Pan', 'PAN-OK', 5000, '', 10, '', 0, ''],
+    ]);
+    const started = await service.startProductsImport(
+      makeFile(buffer),
+      'user-1',
+      'org-1',
+    );
+    await flush();
+    expect(productsService.create).toHaveBeenCalledTimes(1);
+    const status = service.getImportStatus(started.jobId, 'user-1');
+    expect(status.importedCount).toBe(1);
+  });
 
   it('imports a product and returns a sheet-aware job status', async () => {
     const buffer = await buildXlsxBuffer([
@@ -157,7 +208,9 @@ describe('ImportsService', () => {
       protectedDiagnostics,
       'recordProtectedDiagnostic',
     );
-    const buffer = await buildXlsxBuffer([['Pan', 'PAN-1', 5000, '', 10, '', 0, '']]);
+    const buffer = await buildXlsxBuffer([
+      ['Pan', 'PAN-1', 5000, '', 10, '', 0, ''],
+    ]);
 
     const started = await service.startProductsImport(
       makeFile(buffer),
@@ -177,7 +230,9 @@ describe('ImportsService', () => {
     });
     expect(status.errors[0]).not.toHaveProperty('rawData');
     expect(status.errors[0]).not.toHaveProperty('mappedData');
-    expect(status.recentEvents.every((event) => !event.message.includes(marker))).toBe(true);
+    expect(
+      status.recentEvents.every((event) => !event.message.includes(marker)),
+    ).toBe(true);
     expect(recordDiagnostic).toHaveBeenCalledWith(
       expect.objectContaining({ jobId: started.jobId, row: 2 }),
       expect.any(Error),
@@ -193,10 +248,20 @@ describe('ImportsService', () => {
     (service as any).parseFile = jest.fn().mockRejectedValue(new Error(marker));
 
     await expect(
-      service.startProductsImport(makeFile(Buffer.from('invalid')), 'user-1', 'org-1', 'request-products-2'),
-    ).rejects.toMatchObject({ message: 'The import file could not be processed' });
+      service.startProductsImport(
+        makeFile(Buffer.from('invalid')),
+        'user-1',
+        'org-1',
+        'request-products-2',
+      ),
+    ).rejects.toMatchObject({
+      message: 'The import file could not be processed',
+    });
     expect(recordDiagnostic).toHaveBeenCalledWith(
-      expect.objectContaining({ boundary: 'product-import-parser', requestId: 'request-products-2' }),
+      expect.objectContaining({
+        boundary: 'product-import-parser',
+        requestId: 'request-products-2',
+      }),
       expect.any(Error),
     );
   });
@@ -321,9 +386,17 @@ describe('Product opening — atomic stock and kárdex', () => {
     productsService = new ProductsService(
       prisma as never,
       {} as never,
-      { invalidateCache } as never,
+      {
+        invalidateCache,
+        assertCanCreateWithinTx: jest.fn().mockResolvedValue(undefined),
+      } as never,
     );
-    service = new ImportsService(prisma as never, productsService);
+    service = new ImportsService(prisma as never, productsService, {
+      getLimitStatus: jest
+        .fn()
+        .mockResolvedValue({ current: 0, limit: -1, exceeded: false }),
+      invalidateCache: jest.fn(),
+    } as never);
   });
 
   it('commits the product, the trigger-opened site row and the opening PURCHASE', async () => {

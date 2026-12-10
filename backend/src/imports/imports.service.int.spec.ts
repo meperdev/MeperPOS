@@ -9,7 +9,12 @@ import {
 
 // Handlers are stubbed: isolation specs exercise job ownership, not imports.
 const productsServiceStub = { create: jest.fn() };
-const planLimitsStub = { invalidateCache: jest.fn() };
+const planLimitsStub = {
+  invalidateCache: jest.fn(),
+  getLimitStatus: jest
+    .fn()
+    .mockResolvedValue({ current: 0, limit: -1, exceeded: false }),
+};
 
 const NOT_FOUND_MESSAGE = 'No se encontró la importacion solicitada';
 
@@ -42,6 +47,7 @@ describe('ImportsService — Integration (Two-Org Isolation)', () => {
     service = new ImportsService(
       fixture.prisma as never,
       productsServiceStub as never,
+      planLimitsStub as never,
     );
     multiSheetService = new MultiSheetImportService(
       fixture.prisma as never,

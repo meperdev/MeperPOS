@@ -36,12 +36,22 @@ const url = process.env.MULTI_VERIFY_URL;
     {} as never,
     { sendText: jest.fn() } as never,
   );
-  const products = new ProductsService(db as never, {} as never, {} as never);
+  const products = new ProductsService(
+    db as never,
+    {} as never,
+    {
+      assertCanCreateWithinTx: jest.fn().mockResolvedValue(undefined),
+      invalidateCache: jest.fn(),
+    } as never,
+  );
   const loans = new LoansService(db as never, seq);
   const po = new PurchaseOrdersService(db as never, seq);
   const users = new UsersService(
     db as never,
-    { invalidateCache: () => {} } as never,
+    {
+      assertCanCreateWithinTx: jest.fn().mockResolvedValue(undefined),
+      invalidateCache: () => {},
+    } as never,
     {} as never,
   );
   afterAll(() => db.$disconnect());

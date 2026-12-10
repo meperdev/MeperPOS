@@ -251,6 +251,77 @@ describe('MultiSheetImportService', () => {
       );
     });
 
+    it('rejects a Productos sheet that would exceed the product quota and writes nothing for that sheet', async () => {
+      planLimits.getLimitStatus.mockImplementation((type: string) =>
+        Promise.resolve(
+          type === 'products'
+            ? ({ current: 99, limit: 100, exceeded: false } as PlanLimitResult)
+            : ({ current: 0, limit: -1, exceeded: false } as PlanLimitResult),
+        ),
+      );
+
+      const buffer = await buildWorkbookBuffer([
+        {
+          name: 'Productos',
+          headers: ['Nombre', 'Precio Venta', 'Stock'],
+          rows: [
+            ['Producto Uno', 5000, 10],
+            ['Producto Dos', 6000, 10],
+          ],
+        },
+        {
+          name: 'Clientes',
+          headers: ['Nombre', 'Tipo de Documento', 'Documento'],
+          rows: [['Cliente Uno', 'CC', '111']],
+        },
+      ]);
+
+      const started = await service.startFullImport(
+        makeFile(buffer),
+        'user-1',
+        'org-1',
+        OrgRole.ADMIN,
+      );
+
+      await flush();
+
+      const status = service.getImportStatus(started.jobId, 'user-1');
+      const productos = status.sheets.find((s) => s.sheetId === 'productos');
+      expect(productos?.status).toBe('REJECTED');
+      expect(productos?.planLimitRejected).toBe(true);
+      expect(productos?.imported).toBe(0);
+      expect(productsService.create).not.toHaveBeenCalled();
+      // Sibling sheets are unaffected, exactly as for usuarios/clientes.
+      expect(customersService.create).toHaveBeenCalledTimes(1);
+    });
+
+    it('invalidates the products plan cache after a processed productos sheet', async () => {
+      const buffer = await buildWorkbookBuffer([
+        {
+          name: 'Productos',
+          headers: ['Nombre', 'Precio Venta', 'Stock'],
+          rows: [['Producto Uno', 5000, 10]],
+        },
+      ]);
+
+      const started = await service.startFullImport(
+        makeFile(buffer),
+        'user-1',
+        'org-1',
+        OrgRole.ADMIN,
+      );
+
+      await flush();
+
+      const status = service.getImportStatus(started.jobId, 'user-1');
+      expect(status.sheets[0]?.status).toBe('COMPLETED');
+      expect(planLimits.invalidateCache).toHaveBeenCalledWith(
+        'products',
+        'org-1',
+      );
+      expect(productsService.create).toHaveBeenCalledTimes(1);
+    });
+
     it('invalidates the users plan cache after a processed usuarios sheet', async () => {
       planLimits.getLimitStatus.mockResolvedValue({
         current: 1,
@@ -545,7 +616,9 @@ describe('MultiSheetImportService', () => {
     });
     expect(status.errors[0]).not.toHaveProperty('mappedData');
     expect(status).not.toHaveProperty('fileName');
-    expect(status.recentEvents.every((event) => !event.message.includes(marker))).toBe(true);
+    expect(
+      status.recentEvents.every((event) => !event.message.includes(marker)),
+    ).toBe(true);
     expect(recordDiagnostic).toHaveBeenCalledWith(
       expect.objectContaining({ jobId: started.jobId, row: 2 }),
       expect.any(Error),
@@ -558,7 +631,9 @@ describe('MultiSheetImportService', () => {
       protectedDiagnostics,
       'recordProtectedDiagnostic',
     );
-    (service as any).parseWorkbook = jest.fn().mockRejectedValue(new Error(marker));
+    (service as any).parseWorkbook = jest
+      .fn()
+      .mockRejectedValue(new Error(marker));
 
     await expect(
       service.startFullImport(
@@ -568,9 +643,14 @@ describe('MultiSheetImportService', () => {
         OrgRole.ADMIN,
         'request-multi-2',
       ),
-    ).rejects.toMatchObject({ message: 'The import file could not be processed' });
+    ).rejects.toMatchObject({
+      message: 'The import file could not be processed',
+    });
     expect(recordDiagnostic).toHaveBeenCalledWith(
-      expect.objectContaining({ boundary: 'multi-sheet-import-parser', requestId: 'request-multi-2' }),
+      expect.objectContaining({
+        boundary: 'multi-sheet-import-parser',
+        requestId: 'request-multi-2',
+      }),
       expect.any(Error),
     );
   });

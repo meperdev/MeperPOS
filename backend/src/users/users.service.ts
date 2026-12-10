@@ -83,24 +83,42 @@ export class UsersService {
 
     const hashedPassword = await bcrypt.hash(password, BCRYPT_ROUNDS);
 
-    const createdUser = await this.prisma.user.create({
-      data: {
-        email,
-        password: hashedPassword,
-        name,
-        ...(organizationId
-          ? {
-              organizationUsers: {
-                create: {
-                  organizationId,
-                  role: role ?? OrgRole.CASHIER,
-                },
+    const userCreateData = {
+      email,
+      password: hashedPassword,
+      name,
+      ...(organizationId
+        ? {
+            organizationUsers: {
+              create: {
+                organizationId,
+                role: role ?? OrgRole.CASHIER,
               },
-            }
-          : {}),
-      },
-      select: userAdminSelect,
-    });
+            },
+          }
+        : {}),
+    };
+
+    // S-05: when the user joins an organization, re-check the user quota
+    // inside the write transaction, under the per-organization advisory
+    // lock, so concurrent creates cannot both take the last slot. A
+    // creation with no organization has no quota to check.
+    const createdUser = organizationId
+      ? await this.prisma.$transaction(async (tx) => {
+          await this.planLimitService.assertCanCreateWithinTx(
+            tx,
+            'users',
+            organizationId,
+          );
+          return tx.user.create({
+            data: userCreateData,
+            select: userAdminSelect,
+          });
+        })
+      : await this.prisma.user.create({
+          data: userCreateData,
+          select: userAdminSelect,
+        });
 
     if (organizationId) {
       this.planLimitService.invalidateCache('users', organizationId);
@@ -246,6 +264,12 @@ export class UsersService {
       select: userAdminSelect,
     });
 
+    // S-06: (de)activation is a removal-path mutation for quota purposes;
+    // refresh the cached count for the organization now.
+    if (organizationId) {
+      this.planLimitService.invalidateCache('users', organizationId);
+    }
+
     return attachAuditContext(updatedUser, {
       resource: 'User',
       resourceId: updatedUser.id,
@@ -376,6 +400,11 @@ export class UsersService {
       await this.prisma.user.delete({
         where: { id: userId },
       });
+    }
+
+    // S-06: removing the membership frees a user-quota slot now.
+    if (organizationId) {
+      this.planLimitService.invalidateCache('users', organizationId);
     }
 
     return attachAuditContext(

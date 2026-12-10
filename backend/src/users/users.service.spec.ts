@@ -10,6 +10,7 @@ describe('UsersService', () => {
   let service: UsersService;
 
   const prismaMock = {
+    $transaction: jest.fn(),
     user: {
       findFirst: jest.fn(),
       findMany: jest.fn(),
@@ -30,6 +31,7 @@ describe('UsersService', () => {
 
   const planLimitServiceMock = {
     invalidateCache: jest.fn(),
+    assertCanCreateWithinTx: jest.fn().mockResolvedValue(undefined),
   };
 
   const authServiceMock = {
@@ -38,6 +40,10 @@ describe('UsersService', () => {
 
   beforeEach(() => {
     jest.clearAllMocks();
+    prismaMock.$transaction.mockImplementation(
+      async (callback: (tx: typeof prismaMock) => unknown) =>
+        callback(prismaMock),
+    );
     service = new UsersService(
       prismaMock as never,
       planLimitServiceMock as never,
@@ -52,6 +58,32 @@ describe('UsersService', () => {
     role: 'SUPER_ADMIN' as const,
     isSuperAdmin: true,
   };
+
+  it('rejects creating a user inside an organization when the in-transaction quota check fails, writing nothing', async () => {
+    prismaMock.user.findFirst.mockResolvedValue(null);
+    planLimitServiceMock.assertCanCreateWithinTx.mockRejectedValueOnce(
+      new ForbiddenException('Plan limit exceeded for users'),
+    );
+
+    await expect(
+      service.create(
+        {
+          email: 'over@example.com',
+          password: 'S3cure-Passphrase-42',
+          name: 'Over Quota',
+          role: OrgRole.CASHIER,
+        },
+        'org-1',
+        undefined,
+      ),
+    ).rejects.toBeInstanceOf(ForbiddenException);
+    expect(planLimitServiceMock.assertCanCreateWithinTx).toHaveBeenCalledWith(
+      expect.anything(),
+      'users',
+      'org-1',
+    );
+    expect(prismaMock.user.create).not.toHaveBeenCalled();
+  });
 
   it('creates users without returning password fields', async () => {
     prismaMock.user.findFirst.mockResolvedValue(null);
@@ -938,6 +970,10 @@ describe('UsersService', () => {
         });
 
         expect(prismaMock.user.update).toHaveBeenCalledTimes(1);
+        expect(planLimitServiceMock.invalidateCache).toHaveBeenCalledWith(
+          'users',
+          'org-1',
+        );
       });
 
       it('refuses an ordinary ADMIN removing another ADMIN from the organization', async () => {
@@ -990,6 +1026,10 @@ describe('UsersService', () => {
         expect(prismaMock.organizationUser.delete).toHaveBeenCalledWith({
           where: { id: 'ou-cashier-2' },
         });
+        expect(planLimitServiceMock.invalidateCache).toHaveBeenCalledWith(
+          'users',
+          'org-1',
+        );
       });
 
       it('still lets an ordinary ADMIN edit their own name', async () => {
