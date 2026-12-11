@@ -43,6 +43,7 @@ import {
 } from '@nestjs/common';
 import { FiscalDocumentStatus, Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
+import { assertPlanFeatureAvailable } from '../settings/plan-features';
 
 /**
  * The complete transition table. Exported so a test can pin every edge instead
@@ -186,6 +187,21 @@ export class FiscalDocumentService {
       throw new ConflictException(
         `Cannot move the fiscal document from ${current.status} to ${target}`,
       );
+    }
+
+    // Spec S10: electronic invoicing is PRO-only. A document left over
+    // from before a downgrade may still be voided or rejected, but it
+    // must never be sent or accepted on BASIC — refused before any
+    // write, with the one plan-feature 403.
+    if (
+      target === FiscalDocumentStatus.SENT ||
+      target === FiscalDocumentStatus.ACCEPTED
+    ) {
+      const organization = await this.prisma.organization.findUnique({
+        where: { id: organizationId },
+        select: { plan: true },
+      });
+      assertPlanFeatureAvailable(organization?.plan, 'electronicInvoicing');
     }
 
     const data = this.buildTransitionData(target, details);

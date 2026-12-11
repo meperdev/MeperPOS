@@ -382,6 +382,28 @@ describe('WhatsAppIdentityService', () => {
       expect(store.identities).toHaveLength(1);
     });
 
+    // Spec S10: a challenge issued while PRO must not link anything after the
+    // organization is on BASIC. The consumption is refused and nothing is
+    // written — the challenge is not even spent.
+    it('refuses to consume a challenge of a BASIC organization and writes nothing (S10)', async () => {
+      const { service, store } = fakePrisma({ plans: { 'org-a': 'BASIC' } });
+      const code = 'ABCDEFGHJK';
+      store.challenges.push({
+        id: 'challenge-basic',
+        codeHash: hashLinkCode(code),
+        userId: 'user-1',
+        organizationId: 'org-a',
+        expiresAt: new Date(Date.now() + LINK_CHALLENGE_TTL_MS),
+        consumedAt: null,
+        createdAt: new Date(),
+      });
+
+      await expect(service.consume(PHONE, code)).resolves.toBeNull();
+
+      expect(store.identities).toEqual([]);
+      expect(store.challenges[0].consumedAt).toBeNull();
+    });
+
     it('claims with one conditional update before reading the challenge', async () => {
       const { service, client } = fakePrisma();
       const { code } = await service.issueChallenge('user-1', 'org-a');

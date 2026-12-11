@@ -134,6 +134,9 @@ function makePrisma() {
       findUnique: jest.fn(),
     },
     whatsAppIdentity: { upsert: jest.fn() },
+    organization: {
+      findUnique: jest.fn().mockResolvedValue({ plan: 'PRO' }),
+    },
   };
   return {
     tx,
