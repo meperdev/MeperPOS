@@ -2,23 +2,26 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
-import type { LocationSite } from "@/types";
+import type { LocationSite, PlanLimitsStatus } from "@/types";
 
 const {
   createMutateAsync,
   updateMutateAsync,
+  chooseMutateAsync,
   toastSuccess,
   toastError,
   state,
 } = vi.hoisted(() => {
   const state = {
     sites: [] as LocationSite[],
+    planLimits: undefined as PlanLimitsStatus | undefined,
     isLoading: false,
     isError: false,
   };
   return {
     createMutateAsync: vi.fn(),
     updateMutateAsync: vi.fn(),
+    chooseMutateAsync: vi.fn(),
     toastSuccess: vi.fn(),
     toastError: vi.fn(),
     state,
@@ -42,6 +45,16 @@ vi.mock("@/hooks/useLocations", () => ({
   }),
   useCreateLocation: () => ({ mutateAsync: createMutateAsync, isPending: false }),
   useUpdateLocation: () => ({ mutateAsync: updateMutateAsync, isPending: false }),
+  useChooseSitesToKeep: () => ({ mutateAsync: chooseMutateAsync, isPending: false }),
+}));
+
+vi.mock("@/hooks/usePlanLimits", () => ({
+  usePlanLimits: () => ({
+    data: state.planLimits,
+    isLoading: false,
+    isError: false,
+    refetch: vi.fn(),
+  }),
 }));
 
 import LocationsPage from "./page";
@@ -61,11 +74,13 @@ const warehouse: LocationSite = {
 
 beforeEach(() => {
   state.sites = [];
+  state.planLimits = undefined;
   state.isLoading = false;
   state.isError = false;
   vi.clearAllMocks();
   createMutateAsync.mockResolvedValue({});
   updateMutateAsync.mockResolvedValue({});
+  chooseMutateAsync.mockResolvedValue([]);
 });
 
 afterEach(cleanup);
@@ -276,5 +291,191 @@ describe("site management page", () => {
         data: { name: "Sede centro", address: "Calle 10 # 5-20", phone: "" },
       }),
     );
+  });
+
+  it("badges a site paused by the plan and leaves active sites unbadged (S11)", () => {
+    state.sites = [
+      { ...principal, active: true },
+      { ...warehouse, active: false, deactivatedByPlan: true },
+    ];
+    render(<LocationsPage />);
+
+    expect(screen.getAllByText("Pausada por el plan")).toHaveLength(1);
+  });
+
+  it("offers no new site beyond the plan limit and shows the limit (S9)", () => {
+    state.sites = [
+      { ...principal, active: true },
+      { ...warehouse, active: true },
+    ];
+    state.planLimits = {
+      organizationId: "org-1",
+      limits: [
+        {
+          type: "locations",
+          current: 2,
+          limit: 2,
+          exceeded: true,
+          warningAt: 2,
+          mustChoose: false,
+        },
+      ],
+    };
+    render(<LocationsPage />);
+
+    expect(
+      screen.queryByRole("button", { name: /Nueva sede/ }),
+    ).toBeNull();
+    expect(screen.getByText("Máximo de sedes: 2")).toBeInTheDocument();
+  });
+
+  it("asks the admin to choose sites to keep while over the limit (S12)", async () => {
+    const norte: LocationSite = {
+      id: "site-c",
+      name: "Sucursal norte",
+      type: "STORE",
+      isDefault: false,
+      active: true,
+    };
+    state.sites = [
+      { ...principal, active: true },
+      norte,
+      { ...warehouse, active: true },
+    ];
+    state.planLimits = {
+      organizationId: "org-1",
+      limits: [
+        {
+          type: "locations",
+          current: 3,
+          limit: 2,
+          exceeded: true,
+          warningAt: 2,
+          mustChoose: true,
+        },
+      ],
+    };
+    const user = userEvent.setup();
+    render(<LocationsPage />);
+
+    const dialog = screen.getByRole("dialog");
+    expect(dialog).toHaveTextContent(/supera el máximo de sedes de tu plan/i);
+    expect(dialog).toHaveTextContent(/solo opera la sede principal/i);
+    expect(dialog).toHaveTextContent(/quedarán pausadas por el plan/i);
+    expect(dialog).toHaveTextContent("Solo se puede elegir una vez.");
+
+    const principalBox = within(dialog).getByRole("checkbox", {
+      name: /Sede centro/,
+    });
+    const norteBox = within(dialog).getByRole("checkbox", {
+      name: /Sucursal norte/,
+    });
+    const warehouseBox = within(dialog).getByRole("checkbox", {
+      name: /Bodega norte/,
+    });
+    expect(principalBox).toBeChecked();
+    expect(norteBox).not.toBeChecked();
+
+    await user.click(norteBox);
+    // At the keep limit (2), a third site cannot be added.
+    expect(warehouseBox).toBeDisabled();
+    expect(warehouseBox).not.toBeChecked();
+
+    await user.click(
+      within(dialog).getByRole("button", { name: "Confirmar elección" }),
+    );
+
+    await waitFor(() =>
+      expect(chooseMutateAsync).toHaveBeenCalledTimes(1),
+    );
+    expect(chooseMutateAsync).toHaveBeenCalledWith([
+      principal.id,
+      norte.id,
+    ]);
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  });
+
+  it("requires at least one sucursal among the sites to keep (S12)", async () => {
+    state.sites = [
+      { ...principal, active: true },
+      {
+        id: "site-c",
+        name: "Sucursal norte",
+        type: "STORE",
+        isDefault: false,
+        active: true,
+      },
+      { ...warehouse, active: true },
+    ];
+    state.planLimits = {
+      organizationId: "org-1",
+      limits: [
+        {
+          type: "locations",
+          current: 3,
+          limit: 2,
+          exceeded: true,
+          warningAt: 2,
+          mustChoose: true,
+        },
+      ],
+    };
+    const user = userEvent.setup();
+    render(<LocationsPage />);
+
+    const dialog = screen.getByRole("dialog");
+    await user.click(
+      within(dialog).getByRole("checkbox", { name: /Sede centro/ }),
+    );
+    await user.click(
+      within(dialog).getByRole("checkbox", { name: /Bodega norte/ }),
+    );
+
+    expect(
+      within(dialog).getByRole("button", { name: "Confirmar elección" }),
+    ).toBeDisabled();
+    expect(chooseMutateAsync).not.toHaveBeenCalled();
+  });
+
+  it("can be cancelled and reopened from the page while mustChoose stands", async () => {
+    state.sites = [
+      { ...principal, active: true },
+      { ...warehouse, active: true },
+      {
+        id: "site-c",
+        name: "Sucursal norte",
+        type: "STORE",
+        isDefault: false,
+        active: true,
+      },
+    ];
+    state.planLimits = {
+      organizationId: "org-1",
+      limits: [
+        {
+          type: "locations",
+          current: 3,
+          limit: 2,
+          exceeded: true,
+          warningAt: 2,
+          mustChoose: true,
+        },
+      ],
+    };
+    const user = userEvent.setup();
+    render(<LocationsPage />);
+
+    await user.click(
+      within(screen.getByRole("dialog")).getByRole("button", {
+        name: "Cancelar",
+      }),
+    );
+    expect(screen.queryByRole("dialog")).toBeNull();
+
+    await user.click(
+      screen.getByRole("button", { name: "Elegir sedes a conservar" }),
+    );
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+    expect(chooseMutateAsync).not.toHaveBeenCalled();
   });
 });

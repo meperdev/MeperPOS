@@ -764,6 +764,8 @@ export interface PlanLimit {
   limit: number;
   exceeded: boolean;
   warningAt: number;
+  /** Locations only (S12): active sites exceed the plan limit, so the org admin must choose which sites to keep. */
+  mustChoose?: boolean;
 }
 
 export interface PlanLimitsStatus {
@@ -1159,6 +1161,12 @@ export interface LocationSite {
   name: string;
   type: LocationType;
   isDefault: boolean;
+  /** False when the plan paused this site (S11); absent on older payloads means active. */
+  active?: boolean;
+  /** True when the plan paused this site, so an upgrade reactivates it (S12). */
+  deactivatedByPlan?: boolean;
+  /** Server-computed (S11/S12): whether the site currently operates. */
+  operational?: boolean;
   /** Printed on the receipt; null until an administrator fills it in. */
   address?: string | null;
   phone?: string | null;

@@ -61,6 +61,11 @@ export function SiteCard({
                 Principal
               </Badge>
             )}
+            {site.active === false && (
+              <Badge variant="warning" className="shrink-0">
+                Pausada por el plan
+              </Badge>
+            )}
           </div>
           <p className="mt-0.5 truncate text-[13px] text-muted-foreground">
             {SITE_TYPE_LABEL[site.type]}

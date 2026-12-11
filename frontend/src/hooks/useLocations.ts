@@ -68,6 +68,10 @@ function replaceAssignmentsRequest({
   );
 }
 
+function chooseSitesToKeepRequest(locationIds: string[]) {
+  return api.post<LocationSite[]>("/locations/plan-choice", { locationIds });
+}
+
 /** The sites the caller may see: every site for owners and administrators. */
 export function useLocations() {
   return useQuery({
@@ -127,6 +131,25 @@ export function useReplaceLocationAssignments() {
         queryKey: userLocationsQueryKey(variables.userId),
       });
       void queryClient.invalidateQueries({ queryKey: POS_SITE_CONTEXT_QUERY_KEY });
+    },
+  });
+}
+
+/**
+ * S12: while over the sites limit, the org admin chooses once which active
+ * sites to keep; the rest are paused by the plan. Refreshes the directory,
+ * the POS eligibility and the plan-limits status that drives `mustChoose`.
+ */
+export function useChooseSitesToKeep() {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: (locationIds: string[]) =>
+      chooseSitesToKeepRequest(locationIds).then((res) => res.data),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: LOCATIONS_QUERY_KEY });
+      void queryClient.invalidateQueries({ queryKey: POS_SITE_CONTEXT_QUERY_KEY });
+      void queryClient.invalidateQueries({ queryKey: ["plan-limits"] });
     },
   });
 }

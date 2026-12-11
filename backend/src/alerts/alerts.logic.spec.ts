@@ -273,10 +273,10 @@ describe('alerts.logic — billing and limits', () => {
         limits: [
           {
             type: 'locations',
-            current: 1,
-            limit: 1,
+            current: 5,
+            limit: 5,
             exceeded: true,
-            warningAt: 1,
+            warningAt: 4,
           },
         ],
       }),
@@ -286,7 +286,7 @@ describe('alerts.logic — billing and limits', () => {
       id: 'limits:locations:at-limit',
       severity: 'warning',
       title: 'Alcanzaste el límite de sedes',
-      detail: 'Usas 1 de 1. Para agregar más, actualiza tu plan.',
+      detail: 'Usas 5 de 5. Llegaste al máximo de sedes de tu plan.',
     });
   });
 
@@ -331,6 +331,13 @@ describe('alerts.logic — billing and limits', () => {
       'limits:users:at-limit',
       'limits:products:near',
     ]);
+    // Non-sites limits keep inviting an upgrade at capacity; only the sites
+    // copy drops it (a PRO org cannot upgrade past the sites maximum).
+    expect(
+      alerts.find((alert) => alert.id === 'limits:users:at-limit'),
+    ).toMatchObject({
+      detail: 'Usas 3 de 3. Para agregar más, actualiza tu plan.',
+    });
   });
 
   it('does not show billing to a cashier', () => {

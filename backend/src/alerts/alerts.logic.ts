@@ -113,7 +113,13 @@ function limitAlerts(limits: AlertSignals['limits']): OrgAlert[] {
         category: 'limits',
         severity: 'warning',
         title: `Alcanzaste el límite de ${label}`,
-        detail: `Usas ${limit.current} de ${limit.limit}. Para agregar más, actualiza tu plan.`,
+        detail:
+          limit.type === 'locations'
+            ? // PRO cannot upgrade past the sites maximum, so the sites copy
+              // never invites an upgrade even at capacity (S12); other limits
+              // keep the upgrade invitation.
+              `Usas ${limit.current} de ${limit.limit}. Llegaste al máximo de sedes de tu plan.`
+            : `Usas ${limit.current} de ${limit.limit}. Para agregar más, actualiza tu plan.`,
         href: '/settings/billing',
         revision,
       });

@@ -15,9 +15,11 @@ import { EmptyState } from "@/components/ui/EmptyState";
 import { ErrorState } from "@/components/ui/ErrorState";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { useLocations } from "@/hooks/useLocations";
+import { usePlanLimits } from "@/hooks/usePlanLimits";
 import { cn } from "@/lib/utils";
 import type { LocationSite } from "@/types";
 import { SiteFormDialog } from "./SiteFormDialog";
+import { SitePlanChoiceDialog } from "./SitePlanChoiceDialog";
 
 /**
  * Site management (S2): every store and warehouse of the organization, each one
@@ -26,13 +28,29 @@ import { SiteFormDialog } from "./SiteFormDialog";
  */
 export default function LocationsPage() {
   const sites = useLocations();
+  const planLimits = usePlanLimits();
 
   const [isFormOpen, setIsFormOpen] = useState(false);
   const [editing, setEditing] = useState<LocationSite | null>(null);
+  const [choiceDismissed, setChoiceDismissed] = useState(false);
 
   const rows = sites.data ?? [];
   const storeCount = rows.filter((site) => site.type === "STORE").length;
   const warehouseCount = rows.filter((site) => site.type === "WAREHOUSE").length;
+
+  // S12: over the sites limit the admin must choose once which active sites
+  // keep operating; the dialog opens on arrival and can be postponed, then
+  // reopened from the strip below.
+  const locationsLimit = planLimits.data?.limits.find(
+    (limit) => limit.type === "locations",
+  );
+  const mustChoose = locationsLimit?.mustChoose === true;
+  const choiceOpen = mustChoose && !choiceDismissed;
+  const atSitesLimit =
+    locationsLimit != null &&
+    locationsLimit.limit >= 0 &&
+    locationsLimit.current >= locationsLimit.limit;
+  const activeSites = rows.filter((site) => site.active !== false);
 
   const openCreate = () => {
     setEditing(null);
@@ -58,12 +76,34 @@ export default function LocationsPage() {
               : undefined
           }
           actions={
-            <Button onClick={openCreate}>
-              <Plus className="h-4 w-4" aria-hidden="true" />
-              Nueva sede
-            </Button>
+            atSitesLimit ? (
+              <span className="text-[13px] text-muted-foreground">
+                {`Máximo de sedes: ${locationsLimit.limit}`}
+              </span>
+            ) : (
+              <Button onClick={openCreate}>
+                <Plus className="h-4 w-4" aria-hidden="true" />
+                Nueva sede
+              </Button>
+            )
           }
         />
+
+        {mustChoose && !choiceOpen && (
+          <Card className="flex flex-wrap items-center justify-between gap-3 border-warning/30 bg-warning/10 px-4 py-3">
+            <p className="min-w-0 flex-1 text-sm text-warning-text">
+              Tienes más sedes que las que permite tu plan. Elige cuáles
+              conservar; hasta que elijas, solo opera la sede principal.
+            </p>
+            <Button
+              size="sm"
+              variant="secondary"
+              onClick={() => setChoiceDismissed(false)}
+            >
+              Elegir sedes a conservar
+            </Button>
+          </Card>
+        )}
 
         {rows.length > 0 && (
           <Card className="flex flex-wrap items-center gap-x-5 gap-y-2 px-4 py-2.5">
@@ -125,6 +165,14 @@ export default function LocationsPage() {
       </div>
 
       {isFormOpen && <SiteFormDialog site={editing} onClose={closeForm} />}
+
+      {choiceOpen && locationsLimit && (
+        <SitePlanChoiceDialog
+          sites={activeSites}
+          limit={locationsLimit.limit}
+          onClose={() => setChoiceDismissed(true)}
+        />
+      )}
     </DashboardLayout>
   );
 }

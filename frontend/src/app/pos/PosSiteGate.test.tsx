@@ -7,6 +7,8 @@ import type { PosSite } from "@/hooks/usePosSiteContext";
 type Context = {
   locations: PosSite[];
   checkoutLocationId: string | null;
+  /** Backend S11/S12: whether any site accessible to this user operates. */
+  hasOperationalSite?: boolean;
 };
 
 /**
@@ -271,6 +273,38 @@ describe("PosSiteGate", () => {
         "Un administrador tiene que asignarte una sede en Sedes para que puedas cobrar.",
       ),
     ).toBeTruthy();
+    expect(screen.queryByRole("group", { name: "Sedes" })).toBeNull();
+  });
+
+  it("keeps the no-site notice when an assigned site still operates", () => {
+    siteState.value.data = {
+      locations: [],
+      checkoutLocationId: null,
+      hasOperationalSite: true,
+    };
+
+    renderGate((_site, scope) => <p>{scope}</p>);
+
+    expect(screen.getByText("No tienes sedes asignadas")).toBeTruthy();
+    expect(screen.queryByText("Tu sede está pausada")).toBeNull();
+  });
+
+  it("tells a cashier whose sites are all paused that their site is paused (S11)", () => {
+    siteState.value.data = {
+      locations: [],
+      checkoutLocationId: null,
+      hasOperationalSite: false,
+    };
+
+    renderGate((_site, scope) => <p>{scope}</p>);
+
+    expect(screen.getByText("Tu sede está pausada")).toBeTruthy();
+    expect(
+      screen.getByText(
+        "Pide a un administrador que elija las sedes a conservar en Sedes o que te asigne una sede operativa para poder cobrar.",
+      ),
+    ).toBeTruthy();
+    expect(screen.queryByText("No tienes sedes asignadas")).toBeNull();
     expect(screen.queryByRole("group", { name: "Sedes" })).toBeNull();
   });
 
