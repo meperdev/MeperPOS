@@ -31,6 +31,7 @@ import {
   isElectronicInvoicingActiveForPlan,
 } from '../settings/schema';
 import { assertPlanFeatureAvailable } from '../settings/plan-features';
+import { isOperationalSite } from '../locations/authorized-site';
 import { UpdateElectronicInvoicingDto } from './dto/update-electronic-invoicing.dto';
 
 /** A cash register candidate for the downgrade selection (S5). */
@@ -38,6 +39,7 @@ interface CashRegisterCandidate {
   id: string;
   isDefault: boolean;
   createdAt: Date | string;
+  locationId?: string;
 }
 
 function cashRegisterTime(register: CashRegisterCandidate): number {
@@ -48,18 +50,30 @@ function cashRegisterTime(register: CashRegisterCandidate): number {
 /**
  * IDs of the excess registers to deactivate on a PRO -> BASIC downgrade.
  *
- * The default register and then the oldest ones are kept, so the newest are
- * the excess (returned oldest first). The schema has no cash sessions, so the
+ * Registers of operational sites are kept first (S13): a register whose
+ * site cannot operate under the incoming plan is excess before an older
+ * register of a site that still operates. Within each group the default
+ * register and then the oldest ones are kept, so the newest are the excess
+ * (returned oldest first). The schema has no cash sessions, so the
  * requested "registers without an open session first" rule has nothing to
  * read and reduces to its own fallback: the newest go first.
  */
 function selectCashRegistersToDisable(
   registers: CashRegisterCandidate[],
   maxToKeep: number,
+  operationalLocationIds: ReadonlySet<string> = new Set(),
 ): string[] {
   const byIdAsc = (a: CashRegisterCandidate, b: CashRegisterCandidate) =>
     a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
   const keepOrder = [...registers].sort((a, b) => {
+    const operationalDiff =
+      Number(
+        b.locationId !== undefined && operationalLocationIds.has(b.locationId),
+      ) -
+      Number(
+        a.locationId !== undefined && operationalLocationIds.has(a.locationId),
+      );
+    if (operationalDiff !== 0) return operationalDiff;
     const defaultDiff = Number(b.isDefault) - Number(a.isDefault);
     if (defaultDiff !== 0) return defaultDiff;
     const timeDiff = cashRegisterTime(a) - cashRegisterTime(b);
@@ -78,6 +92,10 @@ const DOWNGRADE_LIMIT_TYPES: readonly LimitType[] = [
   'products',
   'customers',
   'cashRegisters',
+  // L12: taking the `locations` lock too serializes the downgrade against
+  // a concurrent site choice or create, so the operational-site reading
+  // below cannot race the site topology it judges registers by.
+  'locations',
 ];
 
 /** `1 fiscal document` / `3 fiscal documents`, for the delete conflict. */
@@ -193,9 +211,20 @@ export class AdminService {
         ],
       });
 
+      // S13: the initial register lives on the organization's default site
+      // (created with the organization above, or by the database trigger).
+      const defaultSite = await tx.location.findFirst({
+        where: { organizationId: organization.id, isDefault: true },
+        select: { id: true },
+        orderBy: { id: 'asc' },
+      });
+      if (!defaultSite) {
+        throw new Error('Default site missing for new organization');
+      }
       await tx.cashRegister.create({
         data: {
           organizationId: organization.id,
+          locationId: defaultSite.id,
           name: 'Caja Principal',
           isDefault: true,
         },
@@ -548,6 +577,26 @@ export class AdminService {
     const overLimit = (count: number, limit: number) =>
       limit !== -1 && count > limit;
 
+    // S13: operational under the incoming (BASIC) plan — active sites
+    // within the BASIC sites limit, plus the default site (S12). Computed
+    // from the fresh site rows, never the plan-limit cache.
+    const sites = await tx.location.findMany({
+      where: { organizationId },
+      select: { id: true, active: true, isDefault: true },
+    });
+    const activeSiteCount = sites.filter((site) => site.active).length;
+    const operationalLocationIds = new Set(
+      sites
+        .filter((site) =>
+          isOperationalSite(
+            site,
+            activeSiteCount,
+            PLAN_LIMITS.BASIC.maxLocations,
+          ),
+        )
+        .map((site) => site.id),
+    );
+
     const cashRegistersDisabled = overLimit(
       counts.cashRegisters,
       basicLimits.maxCashRegisters,
@@ -555,9 +604,15 @@ export class AdminService {
       ? selectCashRegistersToDisable(
           await tx.cashRegister.findMany({
             where: { organizationId, active: true },
-            select: { id: true, isDefault: true, createdAt: true },
+            select: {
+              id: true,
+              locationId: true,
+              isDefault: true,
+              createdAt: true,
+            },
           }),
           basicLimits.maxCashRegisters,
+          operationalLocationIds,
         )
       : [];
 

@@ -15,6 +15,11 @@ type Site = {
   active: boolean;
   deactivatedByPlan: boolean;
   operational: boolean;
+  cashRegisters: Array<{
+    id: string;
+    name: string;
+    isDefault: boolean;
+  }>;
 };
 
 const cashier = {
@@ -30,6 +35,7 @@ const main: Site = {
   active: true,
   deactivatedByPlan: false,
   operational: true,
+  cashRegisters: [],
 };
 const secondary: Site = {
   id: 'b',
@@ -39,6 +45,7 @@ const secondary: Site = {
   active: true,
   deactivatedByPlan: false,
   operational: true,
+  cashRegisters: [],
 };
 const warehouse: Site = {
   id: 'w',
@@ -48,6 +55,7 @@ const warehouse: Site = {
   active: true,
   deactivatedByPlan: false,
   operational: true,
+  cashRegisters: [],
 };
 const foreign: Site = {
   id: 'foreign',
@@ -57,6 +65,7 @@ const foreign: Site = {
   active: true,
   deactivatedByPlan: false,
   operational: true,
+  cashRegisters: [],
 };
 
 type AssignmentFilter = {
@@ -78,7 +87,18 @@ const byNominatingOrder = (left: Site, right: Site) =>
  * service uses (organization, grant list, type) so a test can only pass by the
  * rule it claims to pin.
  */
-function fixture(sites: Site[], assignments: string[]) {
+function fixture(
+  sites: Site[],
+  assignments: string[],
+  registers: Array<{
+    id: string;
+    organizationId: string;
+    locationId: string;
+    name: string;
+    isDefault: boolean;
+    active: boolean;
+  }> = [],
+) {
   const rows = [
     ...sites.map((site) => ({ organizationId: 'org-a', site })),
     { organizationId: 'org-b', site: foreign },
@@ -136,6 +156,19 @@ function fixture(sites: Site[], assignments: string[]) {
       ).length,
   );
   const location = { findMany, findFirst, count };
+  const cashRegister = {
+    findMany: jest.fn(
+      async ({ where }: { where: Prisma.CashRegisterWhereInput }) =>
+        registers.filter(
+          (register) =>
+            register.organizationId === where.organizationId &&
+            register.active === where.active &&
+            (where.locationId as { in: string[] }).in.includes(
+              register.locationId,
+            ),
+        ),
+    ),
+  };
   const organization = {
     findUnique: jest.fn(async () => ({ plan: 'PRO' })),
     findUniqueOrThrow: jest.fn(async () => ({ plan: 'PRO' })),
@@ -145,9 +178,10 @@ function fixture(sites: Site[], assignments: string[]) {
       read: (tx: {
         location: typeof location;
         organization: typeof organization;
+        cashRegister: typeof cashRegister;
       }) => unknown,
       _options?: { isolationLevel?: string },
-    ) => read({ location, organization }),
+    ) => read({ location, organization, cashRegister }),
   );
   const service = new LocationsService(
     {
@@ -222,6 +256,7 @@ describe('POS location context', () => {
       active: true,
       deactivatedByPlan: false,
       operational: true,
+      cashRegisters: [],
     };
     const storeB: Site = {
       id: 'd',
@@ -231,6 +266,7 @@ describe('POS location context', () => {
       active: true,
       deactivatedByPlan: false,
       operational: true,
+      cashRegisters: [],
     };
     const { controller } = fixture([warehousePrincipal, storeA, storeB], []);
     await expect(
@@ -292,6 +328,57 @@ describe('POS location context', () => {
       }),
     ).rejects.toBeInstanceOf(ForbiddenException);
     expect(transaction).not.toHaveBeenCalled();
+  });
+
+  it('attaches only the active registers of each listed store (S13)', async () => {
+    const { controller } = fixture(
+      [main, secondary],
+      [main.id],
+      [
+        {
+          id: 'cr-a1',
+          organizationId: 'org-a',
+          locationId: main.id,
+          name: 'Caja 1',
+          isDefault: true,
+          active: true,
+        },
+        {
+          id: 'cr-a-off',
+          organizationId: 'org-a',
+          locationId: main.id,
+          name: 'Caja apagada',
+          isDefault: false,
+          active: false,
+        },
+        {
+          id: 'cr-b1',
+          organizationId: 'org-a',
+          locationId: secondary.id,
+          name: 'Caja B',
+          isDefault: false,
+          active: true,
+        },
+        {
+          id: 'cr-foreign',
+          organizationId: 'org-b',
+          locationId: main.id,
+          name: 'Ajena',
+          isDefault: false,
+          active: true,
+        },
+      ],
+    );
+    await expect(controller.posContext(cashier)).resolves.toEqual({
+      locations: [
+        {
+          ...main,
+          cashRegisters: [{ id: 'cr-a1', name: 'Caja 1', isDefault: true }],
+        },
+      ],
+      checkoutLocationId: main.id,
+      hasOperationalSite: true,
+    });
   });
 
   it('keeps the existing location list contract for a restricted cashier', async () => {

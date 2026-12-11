@@ -99,6 +99,8 @@ export interface Sale {
    * before site attribution, so the history never guesses the default site.
    */
   originSite?: { id: string; name: string } | null;
+  /** S13: the register the sale was charged at; null on legacy sales. */
+  cashRegisterId?: string | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -1170,6 +1172,18 @@ export interface LocationSite {
   /** Printed on the receipt; null until an administrator fills it in. */
   address?: string | null;
   phone?: string | null;
+}
+
+/** A cash register of a site, as the cash-registers API returns it (S13). */
+export interface CashRegister {
+  id: string;
+  name: string;
+  organizationId: string;
+  locationId: string;
+  isDefault: boolean;
+  active: boolean;
+  createdAt: string;
+  updatedAt: string;
 }
 
 /** Where a transfer stands: only an in-transit one can be received or cancelled. */

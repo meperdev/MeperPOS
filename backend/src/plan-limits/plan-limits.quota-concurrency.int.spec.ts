@@ -44,6 +44,22 @@ describe('Plan quotas — concurrency and cache invalidation (integration)', () 
     orgCId = orgC.id;
   });
 
+  // S13: registers belong to a site; each fixture org needs its default
+  // site created (the database only provisions one lazily with the first
+  // product, and these orgs have none).
+  async function defaultSiteId(organizationId: string): Promise<string> {
+    const site = await prisma.location.create({
+      data: {
+        organizationId,
+        name: 'Sede principal',
+        type: 'STORE',
+        isDefault: true,
+      },
+      select: { id: true },
+    });
+    return site.id;
+  }
+
   afterAll(async () => {
     const orgIds = [orgAId, orgBId, orgCId].filter(Boolean);
     if (orgIds.length > 0) {
@@ -58,7 +74,11 @@ describe('Plan quotas — concurrency and cache invalidation (integration)', () 
   });
 
   it('normal create under quota still works (previous behaviour)', async () => {
-    const created = await cashRegisters.create({ name: 'Caja unica' }, orgCId);
+    const siteCId = await defaultSiteId(orgCId);
+    const created = await cashRegisters.create(
+      { name: 'Caja unica', locationId: siteCId },
+      orgCId,
+    );
 
     expect(created.name).toBe('Caja unica');
     expect(created.organizationId).toBe(orgCId);
@@ -66,7 +86,10 @@ describe('Plan quotas — concurrency and cache invalidation (integration)', () 
       planLimits.checkLimit('cashRegisters', orgCId),
     ).resolves.toMatchObject({ allowed: true, current: 1, limit: 2 });
 
-    const second = await cashRegisters.create({ name: 'Caja segunda' }, orgCId);
+    const second = await cashRegisters.create(
+      { name: 'Caja segunda', locationId: siteCId },
+      orgCId,
+    );
     expect(second.name).toBe('Caja segunda');
     await expect(
       planLimits.checkLimit('cashRegisters', orgCId),
@@ -74,12 +97,23 @@ describe('Plan quotas — concurrency and cache invalidation (integration)', () 
   });
 
   it('two concurrent creates at quota-1: exactly one succeeds (S-05)', async () => {
+    const siteAId = await defaultSiteId(orgAId);
     await prisma.cashRegister.create({
-      data: { name: 'Caja inicial', organizationId: orgAId },
+      data: {
+        name: 'Caja inicial',
+        organizationId: orgAId,
+        locationId: siteAId,
+      },
     });
     const results = await Promise.allSettled([
-      cashRegisters.create({ name: 'Caja concurrente 1' }, orgAId),
-      cashRegisters.create({ name: 'Caja concurrente 2' }, orgAId),
+      cashRegisters.create(
+        { name: 'Caja concurrente 1', locationId: siteAId },
+        orgAId,
+      ),
+      cashRegisters.create(
+        { name: 'Caja concurrente 2', locationId: siteAId },
+        orgAId,
+      ),
     ]);
 
     const fulfilled = results.filter((r) => r.status === 'fulfilled');
@@ -95,11 +129,20 @@ describe('Plan quotas — concurrency and cache invalidation (integration)', () 
   });
 
   it('removing a cash register frees the quota immediately, without waiting for the 60s cache (S-06)', async () => {
+    const siteBId = await defaultSiteId(orgBId);
     const seeded = await prisma.cashRegister.create({
-      data: { name: 'Caja a retirar', organizationId: orgBId },
+      data: {
+        name: 'Caja a retirar',
+        organizationId: orgBId,
+        locationId: siteBId,
+      },
     });
     await prisma.cashRegister.create({
-      data: { name: 'Caja que queda', organizationId: orgBId },
+      data: {
+        name: 'Caja que queda',
+        organizationId: orgBId,
+        locationId: siteBId,
+      },
     });
 
     // Prime the per-process cache at the BASIC limit.
@@ -114,7 +157,7 @@ describe('Plan quotas — concurrency and cache invalidation (integration)', () 
     ).resolves.toMatchObject({ allowed: true, current: 1, limit: 2 });
 
     const created = await cashRegisters.create(
-      { name: 'Caja repuesta' },
+      { name: 'Caja repuesta', locationId: siteBId },
       orgBId,
     );
     expect(created.name).toBe('Caja repuesta');

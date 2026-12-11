@@ -36,14 +36,41 @@ describe('Plan downgrade and member quota (integration)', () => {
     return org.id;
   }
 
+  // S13: registers belong to a site; each fixture org needs its default
+  // site created (the database only provisions one lazily with the first
+  // product, and these orgs have none).
+  const defaultSiteIds = new Map<string, string>();
+  async function defaultSiteId(organizationId: string): Promise<string> {
+    const cached = defaultSiteIds.get(organizationId);
+    if (cached) return cached;
+    const site = await prisma.location.create({
+      data: {
+        organizationId,
+        name: 'Sede principal',
+        type: 'STORE',
+        isDefault: true,
+      },
+      select: { id: true },
+    });
+    defaultSiteIds.set(organizationId, site.id);
+    return site.id;
+  }
+
   async function createRegister(
     organizationId: string,
     name: string,
     createdAt: string,
     isDefault = false,
+    locationId?: string,
   ) {
     return prisma.cashRegister.create({
-      data: { organizationId, name, isDefault, createdAt: new Date(createdAt) },
+      data: {
+        organizationId,
+        locationId: locationId ?? (await defaultSiteId(organizationId)),
+        name,
+        isDefault,
+        createdAt: new Date(createdAt),
+      },
     });
   }
 
@@ -152,7 +179,13 @@ describe('Plan downgrade and member quota (integration)', () => {
 
     const [downgrade, create] = await Promise.allSettled([
       adminService.updatePlan(orgId, { plan: PlanType.BASIC }),
-      cashRegisters.create({ name: 'Caja concurrente' }, orgId),
+      cashRegisters.create(
+        {
+          name: 'Caja concurrente',
+          locationId: await defaultSiteId(orgId),
+        },
+        orgId,
+      ),
     ]);
 
     // The downgrade itself must land; the create may either have committed
@@ -220,6 +253,61 @@ describe('Plan downgrade and member quota (integration)', () => {
     ).resolves.toBe(5);
   });
 
+  it('keeps registers of operational sites first on downgrade (S13)', async () => {
+    const orgId = await createOrg(PlanType.PRO, 'operational-first');
+    const defaultSite = await defaultSiteId(orgId);
+    // A site the plan has paused: its registers no longer operate.
+    const pausedSite = await prisma.location.create({
+      data: {
+        organizationId: orgId,
+        name: 'Sede pausada',
+        active: false,
+        deactivatedByPlan: true,
+      },
+      select: { id: true },
+    });
+    const pausedOldest = await createRegister(
+      orgId,
+      'Caja sede pausada',
+      '2026-01-01T00:00:00Z',
+      false,
+      pausedSite.id,
+    );
+    const operatingMid = await createRegister(
+      orgId,
+      'Caja operativa',
+      '2026-01-02T00:00:00Z',
+      false,
+      defaultSite,
+    );
+    const operatingDefault = await createRegister(
+      orgId,
+      'Caja principal operativa',
+      '2026-01-03T00:00:00Z',
+      true,
+      defaultSite,
+    );
+
+    await adminService.updatePlan(orgId, { plan: PlanType.BASIC });
+
+    // BASIC keeps 2: both registers of the operating site. The paused
+    // site's oldest register is excess first, despite being the oldest.
+    expect(await activeRegisterIds(orgId)).toEqual(
+      expect.arrayContaining([operatingMid.id, operatingDefault.id]),
+    );
+    expect(await activeRegisterIds(orgId)).not.toContain(pausedOldest.id);
+    const org = await prisma.organization.findUnique({
+      where: { id: orgId },
+      select: { settings: true },
+    });
+    const flags = (
+      org?.settings as {
+        downgradeFlags?: { cashRegistersDisabled?: string[] };
+      } | null
+    )?.downgradeFlags;
+    expect(flags?.cashRegistersDisabled).toEqual([pausedOldest.id]);
+  });
+
   it('waits out an in-flight PRO create instead of letting it escape (S5/A2)', async () => {
     const orgId = await createOrg(PlanType.PRO, 'inflight-create');
     const def = await createRegister(
@@ -245,7 +333,11 @@ describe('Plan downgrade and member quota (integration)', () => {
       async (tx) => {
         await planLimits.assertCanCreateWithinTx(tx, 'cashRegisters', orgId);
         const reg = await tx.cashRegister.create({
-          data: { name: 'Caja concurrente', organizationId: orgId },
+          data: {
+            name: 'Caja concurrente',
+            organizationId: orgId,
+            locationId: await defaultSiteId(orgId),
+          },
         });
         signal(reg.id);
         await gate;

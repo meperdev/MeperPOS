@@ -57,10 +57,11 @@ describe('Location access (HTTP integration)', () => {
     address: null,
     phone: null,
   };
-  // POS-context rows additionally carry the computed operational flag (S11).
-  const aPos = { ...a, operational: true };
-  const bPos = { ...b, operational: true };
-  const otherPos = { ...other, operational: true };
+  // POS-context rows additionally carry the computed operational flag (S11)
+  // and the site's active registers (S13); this fixture creates none.
+  const aPos = { ...a, operational: true, cashRegisters: [] };
+  const bPos = { ...b, operational: true, cashRegisters: [] };
+  const otherPos = { ...other, operational: true, cashRegisters: [] };
   /**
    * Inserts a fixture site. The `type` column arrives with this feature, so the
    * creation payload is written out instead of spreading a response shape that

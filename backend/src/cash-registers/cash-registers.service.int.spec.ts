@@ -20,12 +20,37 @@ describe('CashRegistersService — Integration (Two-Org Isolation)', () => {
       planLimitServiceMock as never,
     );
 
+    // S13: registers belong to a site; each fixture org needs its default
+    // site created (the database only provisions one lazily with the first
+    // product, and these orgs have none).
+    const defaultSiteOf = async (organizationId: string) =>
+      fixture.prisma.location.create({
+        data: {
+          organizationId,
+          name: 'Sede principal',
+          type: 'STORE',
+          isDefault: true,
+        },
+        select: { id: true },
+      });
+    const [siteA, siteB] = await Promise.all([
+      defaultSiteOf(fixture.orgAId),
+      defaultSiteOf(fixture.orgBId),
+    ]);
     const [registerA, registerB] = await Promise.all([
       fixture.prisma.cashRegister.create({
-        data: { name: 'Caja A', organizationId: fixture.orgAId },
+        data: {
+          name: 'Caja A',
+          organizationId: fixture.orgAId,
+          locationId: siteA.id,
+        },
       }),
       fixture.prisma.cashRegister.create({
-        data: { name: 'Caja B', organizationId: fixture.orgBId },
+        data: {
+          name: 'Caja B',
+          organizationId: fixture.orgBId,
+          locationId: siteB.id,
+        },
       }),
     ]);
     registerAId = registerA.id;
@@ -74,6 +99,44 @@ describe('CashRegistersService — Integration (Two-Org Isolation)', () => {
       where: { id: registerBId },
     });
     expect(stillThere.name).toBe('Caja B');
+  });
+
+  it('allows the same register name on another site and lists by site (S13)', async () => {
+    const otherSite = await fixture.prisma.location.create({
+      data: {
+        name: 'Sucursal espejo',
+        organizationId: fixture.orgAId,
+      },
+      select: { id: true },
+    });
+    const mirror = await fixture.prisma.cashRegister.create({
+      data: {
+        name: 'Caja A',
+        organizationId: fixture.orgAId,
+        locationId: otherSite.id,
+      },
+    });
+    try {
+      const listed = await service.findAll(fixture.orgAId, otherSite.id);
+      expect(listed.map((register) => register.id)).toEqual([mirror.id]);
+      // The same name twice on one site is refused by the database.
+      await expect(
+        fixture.prisma.cashRegister.create({
+          data: {
+            name: 'Caja A',
+            organizationId: fixture.orgAId,
+            locationId: otherSite.id,
+          },
+        }),
+      ).rejects.toThrow();
+    } finally {
+      await fixture.prisma.cashRegister.delete({
+        where: { id: mirror.id },
+      });
+      await fixture.prisma.location.delete({
+        where: { id: otherSite.id },
+      });
+    }
   });
 
   it('missing organization context is a hard error, never an all-orgs read', async () => {

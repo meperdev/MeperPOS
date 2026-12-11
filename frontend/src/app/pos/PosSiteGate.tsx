@@ -18,6 +18,8 @@ export interface PosCheckoutSite {
   /** The site every sale and financing of this workspace is written to. */
   id: string;
   name: string;
+  /** S13: the active registers of this site; the POS charges at one of them. */
+  cashRegisters: Array<{ id: string; name: string; isDefault: boolean }>;
   available: boolean;
   revalidate: () => Promise<boolean>;
   /**
@@ -100,6 +102,7 @@ export function PosSiteGate({
       {
         id: active.id,
         name: active.name,
+        cashRegisters: active.cashRegisters ?? [],
         available: !context.isError,
         revalidate: async () => {
           const next = await context.refetch();

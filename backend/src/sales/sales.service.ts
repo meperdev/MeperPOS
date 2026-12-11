@@ -41,7 +41,10 @@ import { ReceiptsService } from '../receipts/receipts.service';
 import { emitFiscalDocumentForSale } from '../electronic-invoicing/fiscal-emission';
 import { voidSaleFiscalDocument } from '../electronic-invoicing/fiscal-document.service';
 import { isElectronicInvoicingActiveForPlan } from '../settings/schema';
-import { resolveWritableSiteWithin } from '../locations/authorized-site';
+import {
+  assertOperationalSiteWithin,
+  resolveWritableSiteWithin,
+} from '../locations/authorized-site';
 import {
   applySiteStockDelta,
   resolveDefaultSiteWithin,
@@ -102,6 +105,9 @@ function saleRequestKeyHash(dto: CreateSaleDto, userId: string): string | null {
     userId,
     requestKey: dto.requestKey,
     customerId: dto.customerId ?? null,
+    // S13: the register is part of what the cashier confirmed; a retry
+    // naming another register is a different request.
+    cashRegisterId: dto.cashRegisterId ?? null,
     discountAmount: money(dto.discountAmount ?? 0),
     items: items.map((item) => ({
       productId: item.productId,
@@ -291,6 +297,7 @@ export class SalesService {
       discountAmount = 0,
       payments: requestedPayments,
       locationId,
+      cashRegisterId,
     } = createSaleDto;
 
     if (items.length === 0) {
@@ -527,6 +534,34 @@ export class SalesService {
             organizationId,
             locationId,
           );
+          // S13: a named register must be active, of this organization and
+          // of the sale's site, and that site must operate now. Any mismatch
+          // rejects the whole sale before anything is written.
+          if (cashRegisterId !== undefined) {
+            const register = await tx.cashRegister.findFirst({
+              where: { id: cashRegisterId, organizationId },
+              select: { locationId: true, active: true },
+            });
+            if (
+              !register ||
+              !register.active ||
+              register.locationId !== origin.locationId
+            ) {
+              throw new BadRequestException(
+                'La caja indicada no está activa en la sede de la venta',
+              );
+            }
+            const registerSite = await tx.location.findFirst({
+              where: { id: origin.locationId, organizationId },
+              select: { active: true, isDefault: true },
+            });
+            if (!registerSite) {
+              throw new BadRequestException(
+                'La caja indicada no está activa en la sede de la venta',
+              );
+            }
+            await assertOperationalSiteWithin(tx, organizationId, registerSite);
+          }
           const { number: saleNumber } = await this.sequenceService.nextNumber(
             tx,
             organizationId,
@@ -552,6 +587,8 @@ export class SalesService {
               status: 'COMPLETED',
               userId,
               organizationId,
+              // S13: the register the till charged at; null when none was named.
+              cashRegisterId: cashRegisterId ?? null,
               // SEC-014: the idempotency digest travels with the sale it
               // identifies, written in the same transaction.
               requestKeyHash,

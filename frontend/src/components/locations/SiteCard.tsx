@@ -5,7 +5,8 @@ import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
 import { cn } from "@/lib/utils";
-import type { LocationSite, LocationType } from "@/types";
+import type { CashRegister, LocationSite, LocationType } from "@/types";
+import { SiteCashRegisters } from "./SiteCashRegisters";
 
 /** The two kinds of site, named the way the business names them. */
 export const SITE_TYPE_LABEL: Record<LocationType, string> = {
@@ -27,9 +28,14 @@ const SITE_TYPE_ICON: Record<LocationType, typeof Store> = {
 export function SiteCard({
   site,
   onEdit,
+  registers = [],
+  atRegisterLimit = false,
 }: {
   site: LocationSite;
   onEdit: () => void;
+  /** S13: the site's registers, managed on the card. */
+  registers?: CashRegister[];
+  atRegisterLimit?: boolean;
 }) {
   const TypeIcon = SITE_TYPE_ICON[site.type];
 
@@ -103,6 +109,12 @@ export function SiteCard({
           )}
         </p>
       </div>
+
+      <SiteCashRegisters
+        site={site}
+        registers={registers}
+        atRegisterLimit={atRegisterLimit}
+      />
 
       <div className="mt-auto flex items-center justify-end border-t border-border/60 px-3 py-2.5">
         <Button

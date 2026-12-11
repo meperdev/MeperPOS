@@ -34,6 +34,7 @@ const useProductsMock = vi.fn();
 const quickSearchHookMock = vi.fn();
 const quickSearchMutateMock = vi.fn();
 const createSaleMutateMock = vi.fn();
+const createSaleHookCalls: unknown[][] = [];
 const createPosLoanMutateMock = vi.fn();
 const resumeSaleMock = vi.fn();
 const pauseSaleMock = vi.fn();
@@ -365,10 +366,13 @@ vi.mock("@/hooks/useCustomers", () => ({
 }));
 
 vi.mock("@/hooks/useSales", () => ({
-  useCreateSale: () => ({
-    mutateAsync: createSaleMutateMock,
-    isPending: false,
-  }),
+  useCreateSale: (...args: unknown[]) => {
+    createSaleHookCalls.push(args);
+    return {
+      mutateAsync: createSaleMutateMock,
+      isPending: false,
+    };
+  },
 }));
 
 // The real hook exposes the mutation's pending state through React state, so the
@@ -449,7 +453,19 @@ vi.mock("@/contexts/ToastContext", () => ({
 const authState = vi.hoisted(() => ({ role: "CASHIER" as string, loading: false, id: "user-a", organizationId: "org-a", isSuperAdmin: false }));
 const siteState = vi.hoisted(() => ({
   data: {
-    locations: [{ id: "site-a", name: "Sede principal", isDefault: true }],
+    locations: [
+      {
+        id: "site-a",
+        name: "Sede principal",
+        isDefault: true,
+        cashRegisters: [],
+      },
+    ] as Array<{
+      id: string;
+      name: string;
+      isDefault: boolean;
+      cashRegisters?: Array<{ id: string; name: string; isDefault: boolean }>;
+    }>,
     checkoutLocationId: "site-a" as string | null,
   },
   isFetchedAfterMount: true,
@@ -614,7 +630,7 @@ describe("POS site scope", () => {
     authState.isSuperAdmin = false;
     siteState.isFetchedAfterMount = true;
     siteState.isError = false;
-    siteState.data = { locations: [{ id: "site-a", name: "Sede principal", isDefault: true }], checkoutLocationId: "site-a" };
+    siteState.data = { locations: [{ id: "site-a", name: "Sede principal", isDefault: true, cashRegisters: [] }], checkoutLocationId: "site-a" };
     localStorage.removeItem("selectedOrganizationId");
   });
 
@@ -741,6 +757,90 @@ describe("POS site scope", () => {
     expect(screen.getByRole("button", { name: "Scoped product" })).toBeTruthy();
     expect(createSaleMutateMock).not.toHaveBeenCalled();
     expect(createPosLoanMutateMock).not.toHaveBeenCalled();
+  });
+
+  it("charges at the site's only register without offering a choice (S13)", () => {
+    createSaleHookCalls.length = 0;
+    siteState.data = {
+      locations: [
+        {
+          id: "site-a",
+          name: "Sede principal",
+          isDefault: true,
+          cashRegisters: [
+            { id: "cr-1", name: "Caja única", isDefault: true },
+          ],
+        },
+      ],
+      checkoutLocationId: "site-a",
+    };
+    render(<POSPage />);
+
+    expect(screen.getByText("Caja única")).toBeTruthy();
+    expect(createSaleHookCalls.at(-1)).toEqual([
+      { userId: "user-a", organizationId: "org-a" },
+      "site-a",
+      "cr-1",
+    ]);
+  });
+
+  it("remembers the register chosen per user and site (S13)", async () => {
+    createSaleHookCalls.length = 0;
+    localStorage.removeItem("pos_cash_register:user-a:site-a");
+    siteState.data = {
+      locations: [
+        {
+          id: "site-a",
+          name: "Sede principal",
+          isDefault: true,
+          cashRegisters: [
+            { id: "cr-1", name: "Caja uno", isDefault: true },
+            { id: "cr-2", name: "Caja dos", isDefault: false },
+          ],
+        },
+      ],
+      checkoutLocationId: "site-a",
+    };
+    render(<POSPage />);
+
+    // The site's default register is the starting pick.
+    expect(createSaleHookCalls.at(-1)?.[2]).toBe("cr-1");
+
+    await userEvent.click(screen.getByRole("button", { name: "Caja uno" }));
+    await userEvent.click(
+      await screen.findByRole("option", { name: "Caja dos" }),
+    );
+
+    await waitFor(() =>
+      expect(createSaleHookCalls.at(-1)?.[2]).toBe("cr-2"),
+    );
+    expect(localStorage.getItem("pos_cash_register:user-a:site-a")).toBe(
+      "cr-2",
+    );
+    localStorage.removeItem("pos_cash_register:user-a:site-a");
+  });
+
+  it("starts from the remembered register instead of the site default (S13)", () => {
+    createSaleHookCalls.length = 0;
+    localStorage.setItem("pos_cash_register:user-a:site-a", "cr-2");
+    siteState.data = {
+      locations: [
+        {
+          id: "site-a",
+          name: "Sede principal",
+          isDefault: true,
+          cashRegisters: [
+            { id: "cr-1", name: "Caja uno", isDefault: true },
+            { id: "cr-2", name: "Caja dos", isDefault: false },
+          ],
+        },
+      ],
+      checkoutLocationId: "site-a",
+    };
+    render(<POSPage />);
+
+    expect(createSaleHookCalls.at(-1)?.[2]).toBe("cr-2");
+    localStorage.removeItem("pos_cash_register:user-a:site-a");
   });
 
   it("does not charge after a cashier's site is revoked before confirmation", async () => {

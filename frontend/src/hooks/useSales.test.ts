@@ -113,6 +113,31 @@ describe("useCreateSale", () => {
     );
   });
 
+  it("charges at the register of the checkout site when the POS picked one (S13)", async () => {
+    post.mockResolvedValue({ data: { id: "sale-1" } } as never);
+    const scope = { userId: "user-1", organizationId: "org-1" };
+    const { result } = renderHook(
+      () => useCreateSale(scope, "site-b", "register-9"),
+      { wrapper: wrapper() },
+    );
+
+    await result.current.mutateAsync({
+      items: [{ productId: "p1", quantity: 2, discountAmount: 0 }],
+      requestKey: "checkout-attempt-key",
+    });
+
+    expect(post).toHaveBeenCalledWith(
+      "/sales",
+      {
+        items: [{ productId: "p1", quantity: 2, discountAmount: 0 }],
+        requestKey: "checkout-attempt-key",
+        locationId: "site-b",
+        cashRegisterId: "register-9",
+      },
+      { posScope: scope },
+    );
+  });
+
   it("keeps the plain sale for a caller without an active site", async () => {
     post.mockResolvedValue({ data: { id: "sale-1" } } as never);
     const { result } = renderHook(() => useCreateSale(undefined, undefined), {
@@ -127,5 +152,6 @@ describe("useCreateSale", () => {
       items: [{ productId: "p1", quantity: 1, discountAmount: 0 }],
     });
     expect(post.mock.calls[0][1]).not.toHaveProperty("locationId");
+    expect(post.mock.calls[0][1]).not.toHaveProperty("cashRegisterId");
   });
 });

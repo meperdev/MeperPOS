@@ -1,10 +1,17 @@
-import { ForbiddenException } from '@nestjs/common';
+import {
+  BadRequestException,
+  ConflictException,
+  ForbiddenException,
+} from '@nestjs/common';
 import { CashRegistersService } from './cash-registers.service';
 
 describe('CashRegistersService — plan quota (S-01/S-05/S-06)', () => {
   const orgId = 'org-1';
   const prismaMock = {
     $transaction: jest.fn(),
+    location: {
+      findFirst: jest.fn(),
+    },
     cashRegister: {
       findFirst: jest.fn(),
       findMany: jest.fn(),
@@ -23,6 +30,10 @@ describe('CashRegistersService — plan quota (S-01/S-05/S-06)', () => {
 
   beforeEach(() => {
     jest.clearAllMocks();
+    prismaMock.location.findFirst.mockResolvedValue({
+      id: 'site-1',
+      organizationId: orgId,
+    });
     prismaMock.$transaction.mockImplementation(
       async (callback: (tx: typeof prismaMock) => unknown) =>
         callback(prismaMock),
@@ -42,7 +53,10 @@ describe('CashRegistersService — plan quota (S-01/S-05/S-06)', () => {
       active: true,
     });
 
-    const result = await service.create({ name: 'Caja 1' }, orgId);
+    const result = await service.create(
+      { name: 'Caja 1', locationId: 'site-1' },
+      orgId,
+    );
 
     expect(result.name).toBe('Caja 1');
     expect(planLimitServiceMock.assertCanCreateWithinTx).toHaveBeenCalledWith(
@@ -63,7 +77,7 @@ describe('CashRegistersService — plan quota (S-01/S-05/S-06)', () => {
     );
 
     await expect(
-      service.create({ name: 'Caja 1' }, orgId),
+      service.create({ name: 'Caja 1', locationId: 'site-1' }, orgId),
     ).rejects.toBeInstanceOf(ForbiddenException);
     expect(prismaMock.cashRegister.create).not.toHaveBeenCalled();
     expect(prismaMock.cashRegister.updateMany).not.toHaveBeenCalled();
@@ -86,5 +100,100 @@ describe('CashRegistersService — plan quota (S-01/S-05/S-06)', () => {
       'cashRegisters',
       orgId,
     );
+  });
+
+  it('rejects a register created at a site that is not in the organization, writing nothing (S13)', async () => {
+    prismaMock.location.findFirst.mockResolvedValue(null);
+    prismaMock.cashRegister.findFirst.mockResolvedValue(null);
+
+    await expect(
+      service.create({ name: 'Caja 1', locationId: 'site-ajena' }, orgId),
+    ).rejects.toBeInstanceOf(BadRequestException);
+    expect(prismaMock.cashRegister.create).not.toHaveBeenCalled();
+    expect(planLimitServiceMock.assertCanCreateWithinTx).not.toHaveBeenCalled();
+  });
+
+  it('scopes the name conflict and the default clearing to the register site (S13)', async () => {
+    prismaMock.cashRegister.findFirst.mockResolvedValue(null);
+    prismaMock.cashRegister.create.mockResolvedValue({
+      id: 'cr-1',
+      name: 'Caja 1',
+      locationId: 'site-1',
+      organizationId: orgId,
+      active: true,
+    });
+
+    await service.create(
+      { name: 'Caja 1', locationId: 'site-1', isDefault: true },
+      orgId,
+    );
+
+    expect(prismaMock.cashRegister.findFirst).toHaveBeenCalledWith({
+      where: { organizationId: orgId, locationId: 'site-1', name: 'Caja 1' },
+    });
+    expect(prismaMock.cashRegister.updateMany).toHaveBeenCalledWith({
+      where: { organizationId: orgId, locationId: 'site-1', isDefault: true },
+      data: { isDefault: false },
+    });
+    expect(prismaMock.cashRegister.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({ locationId: 'site-1', isDefault: true }),
+    });
+  });
+
+  it('lists registers by site when a site filter is given (S13)', async () => {
+    prismaMock.cashRegister.findMany.mockResolvedValue([]);
+
+    await service.findAll(orgId, 'site-1');
+
+    expect(prismaMock.cashRegister.findMany).toHaveBeenCalledWith({
+      where: { organizationId: orgId, locationId: 'site-1' },
+      orderBy: { createdAt: 'desc' },
+    });
+  });
+
+  it('rejects moving a register to a site outside the organization (S13)', async () => {
+    prismaMock.cashRegister.findFirst
+      .mockResolvedValueOnce({
+        id: 'cr-1',
+        organizationId: orgId,
+        locationId: 'site-1',
+        name: 'Caja 1',
+      })
+      .mockResolvedValue(null);
+    prismaMock.location.findFirst.mockResolvedValue(null);
+
+    await expect(
+      service.update('cr-1', { locationId: 'site-ajena' }, orgId),
+    ).rejects.toBeInstanceOf(BadRequestException);
+    expect(prismaMock.cashRegister.update).not.toHaveBeenCalled();
+  });
+
+  it('checks the rename conflict against the target site when moving (S13)', async () => {
+    prismaMock.cashRegister.findFirst
+      .mockResolvedValueOnce({
+        id: 'cr-1',
+        organizationId: orgId,
+        locationId: 'site-1',
+        name: 'Caja 1',
+      })
+      .mockResolvedValueOnce({
+        id: 'cr-2',
+        organizationId: orgId,
+        locationId: 'site-2',
+        name: 'Caja 2',
+      });
+
+    await expect(
+      service.update('cr-1', { locationId: 'site-2', name: 'Caja 2' }, orgId),
+    ).rejects.toBeInstanceOf(ConflictException);
+    expect(prismaMock.cashRegister.findFirst).toHaveBeenCalledWith({
+      where: {
+        organizationId: orgId,
+        locationId: 'site-2',
+        name: 'Caja 2',
+        NOT: { id: 'cr-1' },
+      },
+    });
+    expect(prismaMock.cashRegister.update).not.toHaveBeenCalled();
   });
 });

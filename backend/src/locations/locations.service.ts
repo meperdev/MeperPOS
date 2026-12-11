@@ -138,6 +138,46 @@ export class LocationsService {
         const locations = stores
           .filter((site) => isOperationalSite(site, activeSiteCount, limit))
           .map((site) => ({ ...site, operational: true }));
+        // S13: the POS offers only the active registers of the checkout
+        // site, so each listed store carries its own registers. The sale
+        // transaction re-validates the choice; this list is a convenience.
+        const registerRows =
+          locations.length > 0
+            ? await tx.cashRegister.findMany({
+                where: {
+                  organizationId,
+                  locationId: { in: locations.map((site) => site.id) },
+                  active: true,
+                },
+                select: {
+                  id: true,
+                  locationId: true,
+                  name: true,
+                  isDefault: true,
+                },
+                orderBy: [
+                  { isDefault: 'desc' },
+                  { name: 'asc' },
+                  { id: 'asc' },
+                ],
+              })
+            : [];
+        const registersByLocation = new Map<string, typeof registerRows>();
+        for (const register of registerRows) {
+          const rows = registersByLocation.get(register.locationId) ?? [];
+          rows.push(register);
+          registersByLocation.set(register.locationId, rows);
+        }
+        const locationsWithRegisters = locations.map((site) => ({
+          ...site,
+          cashRegisters: (registersByLocation.get(site.id) ?? []).map(
+            (register) => ({
+              id: register.id,
+              name: register.name,
+              isDefault: register.isDefault,
+            }),
+          ),
+        }));
         // `hasOperationalSite` answers over every accessible site (any type):
         // a cashier assigned only to non-operational sites sees no checkout
         // site at all, and the UI can say why (S11).
@@ -167,7 +207,11 @@ export class LocationsService {
             : locations.length === 1
               ? locations[0].id
               : null;
-        return { locations, checkoutLocationId, hasOperationalSite };
+        return {
+          locations: locationsWithRegisters,
+          checkoutLocationId,
+          hasOperationalSite,
+        };
       },
       // Permissions and topology must come from one snapshot, so a list and the
       // principal site it is compared against cannot disagree.

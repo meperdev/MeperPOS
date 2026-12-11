@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
-import type { LocationSite, PlanLimitsStatus } from "@/types";
+import type { CashRegister, LocationSite, PlanLimitsStatus } from "@/types";
 
 const {
   createMutateAsync,
@@ -11,6 +11,7 @@ const {
   toastSuccess,
   toastError,
   state,
+  registerState,
 } = vi.hoisted(() => {
   const state = {
     sites: [] as LocationSite[],
@@ -25,6 +26,11 @@ const {
     toastSuccess: vi.fn(),
     toastError: vi.fn(),
     state,
+    registerState: {
+      registers: [] as CashRegister[],
+      createMutateAsync: vi.fn(),
+      updateMutateAsync: vi.fn(),
+    },
   };
 });
 
@@ -57,6 +63,18 @@ vi.mock("@/hooks/usePlanLimits", () => ({
   }),
 }));
 
+vi.mock("@/hooks/useCashRegisters", () => ({
+  useCashRegisters: () => ({ data: registerState.registers }),
+  useCreateCashRegister: () => ({
+    mutateAsync: registerState.createMutateAsync,
+    isPending: false,
+  }),
+  useUpdateCashRegister: () => ({
+    mutateAsync: registerState.updateMutateAsync,
+    isPending: false,
+  }),
+}));
+
 import LocationsPage from "./page";
 
 const principal: LocationSite = {
@@ -77,6 +95,9 @@ beforeEach(() => {
   state.planLimits = undefined;
   state.isLoading = false;
   state.isError = false;
+  registerState.registers = [];
+  registerState.createMutateAsync.mockResolvedValue({});
+  registerState.updateMutateAsync.mockResolvedValue({});
   vi.clearAllMocks();
   createMutateAsync.mockResolvedValue({});
   updateMutateAsync.mockResolvedValue({});
@@ -477,5 +498,124 @@ describe("site management page", () => {
     );
     expect(screen.getByRole("dialog")).toBeInTheDocument();
     expect(chooseMutateAsync).not.toHaveBeenCalled();
+  });
+});
+
+describe("per-site cash registers (S13)", () => {
+  const register = (overrides: Partial<CashRegister> = {}): CashRegister => ({
+    id: "cr-1",
+    name: "Caja principal",
+    organizationId: "org-1",
+    locationId: principal.id,
+    isDefault: true,
+    active: true,
+    createdAt: "2026-01-01T00:00:00.000Z",
+    updatedAt: "2026-01-01T00:00:00.000Z",
+    ...overrides,
+  });
+
+  it("lists each site's registers on its card, with the principal and inactive marks", () => {
+    state.sites = [principal, warehouse];
+    registerState.registers = [
+      register(),
+      register({
+        id: "cr-2",
+        name: "Caja norte",
+        locationId: warehouse.id,
+        isDefault: false,
+        active: false,
+      }),
+    ];
+    render(<LocationsPage />);
+
+    expect(screen.getByText("Caja principal")).toBeInTheDocument();
+    expect(screen.getByText("Caja norte")).toBeInTheDocument();
+    expect(screen.getByText("Inactiva")).toBeInTheDocument();
+    // The warehouse register carries its own toggle, back to active.
+    expect(
+      screen.getByRole("button", {
+        name: "Activar o desactivar caja Caja norte",
+      }),
+    ).toBeInTheDocument();
+  });
+
+  it("creates a register at the site whose card asked for it", async () => {
+    state.sites = [principal];
+    const user = userEvent.setup();
+    render(<LocationsPage />);
+
+    await user.click(screen.getByRole("button", { name: /Nueva caja/ }));
+    const dialog = screen.getByRole("dialog");
+    await user.type(
+      within(dialog).getByRole("textbox", { name: /Nombre/ }),
+      "Caja lateral",
+    );
+    await user.click(within(dialog).getByRole("button", { name: "Crear caja" }));
+
+    await waitFor(() =>
+      expect(registerState.createMutateAsync).toHaveBeenCalledWith({
+        name: "Caja lateral",
+        locationId: principal.id,
+      }),
+    );
+    expect(toastSuccess).toHaveBeenCalledWith("Caja creada", {
+      description: "Caja lateral",
+    });
+  });
+
+  it("makes a register the site default and toggles activation from the card", async () => {
+    state.sites = [principal];
+    registerState.registers = [
+      register({
+        id: "cr-9",
+        name: "Caja secundaria",
+        isDefault: false,
+      }),
+    ];
+    const user = userEvent.setup();
+    render(<LocationsPage />);
+
+    await user.click(screen.getByRole("button", { name: "Hacer principal" }));
+    await waitFor(() =>
+      expect(registerState.updateMutateAsync).toHaveBeenCalledWith({
+        id: "cr-9",
+        data: { isDefault: true },
+      }),
+    );
+
+    await user.click(
+      screen.getByRole("button", {
+        name: "Activar o desactivar caja Caja secundaria",
+      }),
+    );
+    await waitFor(() =>
+      expect(registerState.updateMutateAsync).toHaveBeenCalledWith({
+        id: "cr-9",
+        data: { active: false },
+      }),
+    );
+  });
+
+  it("renames a register from its card", async () => {
+    state.sites = [principal];
+    registerState.registers = [register()];
+    const user = userEvent.setup();
+    render(<LocationsPage />);
+
+    await user.click(
+      screen.getByRole("button", { name: "Renombrar caja Caja principal" }),
+    );
+    const dialog = screen.getByRole("dialog");
+    const nameField = within(dialog).getByRole("textbox", { name: /Nombre/ });
+    await user.clear(nameField);
+    await user.type(nameField, "Caja mostrador");
+    await user.click(within(dialog).getByRole("button", { name: "Guardar" }));
+
+    await waitFor(() =>
+      expect(registerState.updateMutateAsync).toHaveBeenCalledWith({
+        id: "cr-1",
+        data: { name: "Caja mostrador" },
+      }),
+    );
   });
 });

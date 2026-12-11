@@ -16,14 +16,37 @@ export class CashRegistersService {
     private planLimitService: PlanLimitService,
   ) {}
 
+  /** S13: the site a register names must be a site of the organization. */
+  private async assertSiteInOrganization(
+    locationId: string,
+    organizationId: string,
+  ): Promise<void> {
+    const site = await this.prisma.location.findFirst({
+      where: { id: locationId, organizationId },
+      select: { id: true },
+    });
+    if (!site) {
+      throw new BadRequestException(
+        'Cash register site must belong to the organization',
+      );
+    }
+  }
+
   async create(dto: CreateCashRegisterDto, organizationId: string | undefined) {
     if (!organizationId) {
       throw new BadRequestException(
         'Organization ID is required for this operation',
       );
     }
+    await this.assertSiteInOrganization(dto.locationId, organizationId);
+
+    // S13: register names are unique per site, not per organization.
     const existing = await this.prisma.cashRegister.findFirst({
-      where: { organizationId, name: dto.name },
+      where: {
+        organizationId,
+        locationId: dto.locationId,
+        name: dto.name,
+      },
     });
 
     if (existing) {
@@ -43,8 +66,13 @@ export class CashRegistersService {
       );
 
       if (dto.isDefault) {
+        // S13: one default register per site.
         await tx.cashRegister.updateMany({
-          where: { organizationId, isDefault: true },
+          where: {
+            organizationId,
+            locationId: dto.locationId,
+            isDefault: true,
+          },
           data: { isDefault: false },
         });
       }
@@ -52,6 +80,7 @@ export class CashRegistersService {
       return tx.cashRegister.create({
         data: {
           name: dto.name,
+          locationId: dto.locationId,
           isDefault: dto.isDefault ?? false,
           organizationId,
         },
@@ -72,9 +101,12 @@ export class CashRegistersService {
     return organizationId;
   }
 
-  async findAll(organizationId: string | undefined) {
+  async findAll(organizationId: string | undefined, locationId?: string) {
     return this.prisma.cashRegister.findMany({
-      where: { organizationId: this.requireOrganizationId(organizationId) },
+      where: {
+        organizationId: this.requireOrganizationId(organizationId),
+        ...(locationId ? { locationId } : {}),
+      },
       orderBy: { createdAt: 'desc' },
     });
   }
@@ -104,12 +136,21 @@ export class CashRegistersService {
         'Organization ID is required for this operation',
       );
     }
-    await this.findOne(id, organizationId);
+    const current = await this.findOne(id, organizationId);
+
+    // S13: an update may move the register to another site of the
+    // organization; the name conflict and the default clearing are judged
+    // against the target site.
+    const targetLocationId = dto.locationId ?? current.locationId;
+    if (dto.locationId !== undefined) {
+      await this.assertSiteInOrganization(dto.locationId, organizationId);
+    }
 
     if (dto.name) {
       const existing = await this.prisma.cashRegister.findFirst({
         where: {
           organizationId,
+          locationId: targetLocationId,
           name: dto.name,
           NOT: { id },
         },
@@ -124,14 +165,23 @@ export class CashRegistersService {
 
     if (dto.isDefault) {
       await this.prisma.cashRegister.updateMany({
-        where: { organizationId, isDefault: true },
+        where: {
+          organizationId,
+          locationId: targetLocationId,
+          isDefault: true,
+        },
         data: { isDefault: false },
       });
     }
 
     const updated = await this.prisma.cashRegister.update({
       where: { id },
-      data: dto,
+      data: {
+        ...(dto.name !== undefined ? { name: dto.name } : {}),
+        ...(dto.locationId !== undefined ? { locationId: dto.locationId } : {}),
+        ...(dto.isDefault !== undefined ? { isDefault: dto.isDefault } : {}),
+        ...(dto.active !== undefined ? { active: dto.active } : {}),
+      },
     });
     if (dto.active !== undefined) {
       // An edit can flip `active`, which is what the cached count counts.

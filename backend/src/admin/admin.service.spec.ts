@@ -62,6 +62,7 @@ describe('AdminService', () => {
     location: {
       count: jest.fn().mockResolvedValue(1),
       findMany: jest.fn().mockResolvedValue([]),
+      findFirst: jest.fn().mockResolvedValue({ id: 'site-default' }),
       updateMany: jest.fn(),
     },
     expenseGroup: {
@@ -184,6 +185,7 @@ describe('AdminService', () => {
         expect.objectContaining({
           data: expect.objectContaining({
             organizationId: 'org-1',
+            locationId: 'site-default',
             name: 'Caja Principal',
             isDefault: true,
           }),
@@ -996,6 +998,66 @@ describe('AdminService', () => {
         },
         data: { active: false },
       });
+    });
+
+    it('keeps registers of operational sites before older registers of paused sites (S13)', async () => {
+      prismaMock.organization.findUnique.mockResolvedValue({
+        id: 'org-1',
+        plan: PlanType.PRO,
+        settingsVersion: 3,
+        settings: {},
+      });
+      prismaMock.organization.update.mockResolvedValue({
+        id: 'org-1',
+        plan: PlanType.BASIC,
+        settingsVersion: 4,
+      });
+      prismaMock.cashRegister.updateMany.mockResolvedValue({ count: 1 });
+      planLimitServiceMock.countWithinTx.mockImplementation(
+        (_tx: unknown, type: string) =>
+          Promise.resolve(type === 'cashRegisters' ? 3 : 1),
+      );
+      prismaMock.location.findMany.mockResolvedValueOnce([
+        { id: 'site-a', active: true, isDefault: true },
+        { id: 'site-b', active: false, isDefault: false },
+      ]);
+      prismaMock.cashRegister.findMany.mockResolvedValue([
+        {
+          id: 'r-paused-oldest',
+          locationId: 'site-b',
+          isDefault: false,
+          createdAt: new Date('2026-01-01T00:00:00Z'),
+        },
+        {
+          id: 'r-a-mid',
+          locationId: 'site-a',
+          isDefault: false,
+          createdAt: new Date('2026-01-02T00:00:00Z'),
+        },
+        {
+          id: 'r-a-default',
+          locationId: 'site-a',
+          isDefault: true,
+          createdAt: new Date('2026-01-03T00:00:00Z'),
+        },
+      ]);
+
+      await service.updatePlan('org-1', { plan: PlanType.BASIC });
+
+      // Both registers of the operational default site are kept; the oldest
+      // register of the paused site is the excess, even though the newest-
+      // first fallback alone would have kept it.
+      expect(writtenSettings().downgradeFlags).toEqual(
+        expect.objectContaining({
+          cashRegistersDisabled: ['r-paused-oldest'],
+        }),
+      );
+      // L12: the downgrade takes the locations lock as well.
+      expect(planLimitServiceMock.lockWithinTx).toHaveBeenCalledWith(
+        expect.anything(),
+        'locations',
+        'org-1',
+      );
     });
 
     it('disables the newest first behind the default register', async () => {

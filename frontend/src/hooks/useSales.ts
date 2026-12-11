@@ -48,10 +48,13 @@ export function useSaleByNumber(saleNumber: number) {
  * `checkoutLocationId` is the site the till is charging at: it is sent only
  * when a site is active (T3g), and it stays out of the idempotency signature so
  * a retried attempt keeps its pinned `requestKey`.
+ * `checkoutCashRegisterId` is the register of that site the till charges at
+ * (S13): sent only when the POS picked one, under the same retry rule.
  */
 export function useCreateSale(
   posScope?: PosRequestScope,
   checkoutLocationId?: string,
+  checkoutCashRegisterId?: string,
 ) {
   const queryClient = useQueryClient();
 
@@ -80,6 +83,9 @@ export function useCreateSale(
       const body = {
         ...data,
         ...(checkoutLocationId ? { locationId: checkoutLocationId } : {}),
+        ...(checkoutCashRegisterId
+          ? { cashRegisterId: checkoutCashRegisterId }
+          : {}),
       };
       // No config at all outside the POS: the plain call stays byte-identical.
       return (

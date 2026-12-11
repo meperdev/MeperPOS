@@ -15,6 +15,8 @@ export interface PosSite {
   address?: string | null;
   /** A number the cashier can read back to a caller; null until it is set. */
   phone?: string | null;
+  /** S13: the site's active registers, default first; absent on older payloads. */
+  cashRegisters?: Array<{ id: string; name: string; isDefault: boolean }>;
 }
 
 export interface PosSiteContext {

@@ -56,6 +56,7 @@ import {
   HandCoins,
   Store,
   ArrowLeftRight,
+  Wallet,
 } from "lucide-react";
 import { cn, formatCurrency, safeGetItem, safeSetItem } from "@/lib/utils";
 import { toCheckoutCents } from "@/lib/pos-checkout-money";
@@ -415,7 +416,28 @@ function POSWorkspace({
       scopeUserId ? { userId: scopeUserId, organizationId } : undefined,
     [scopeUserId, organizationId],
   );
-  const createSale = useCreateSale(posScope, activeSiteId);
+  // S13: the till charges at one register of its site. The cashier's choice
+  // is remembered per user and site; with a single active register there is
+  // nothing to choose, and with several the site's default register is the
+  // starting pick.
+  const cashRegisterStorageKey = `pos_cash_register:${scopeUserId ?? ""}:${activeSiteId}`;
+  const [rememberedCashRegisterId, setRememberedCashRegisterId] = useState<
+    string | undefined
+  >(() => {
+    if (typeof window === "undefined" || !scopeUserId) return undefined;
+    return safeGetItem(cashRegisterStorageKey) ?? undefined;
+  });
+  const siteCashRegisters = site.cashRegisters;
+  const selectedCashRegisterId =
+    siteCashRegisters.find((register) => register.id === rememberedCashRegisterId)
+      ?.id ??
+    siteCashRegisters.find((register) => register.isDefault)?.id ??
+    siteCashRegisters[0]?.id;
+  const selectCashRegister = (id: string) => {
+    setRememberedCashRegisterId(id);
+    safeSetItem(cashRegisterStorageKey, id);
+  };
+  const createSale = useCreateSale(posScope, activeSiteId, selectedCashRegisterId);
   // Once dispatched, this body (including the key) owns the cart until the
   // outcome is known. Promotions and their derived amounts cannot change it.
   const checkoutAttemptRef = useRef<Parameters<typeof createSale.mutateAsync>[0] | null>(null);
@@ -1488,6 +1510,30 @@ function POSWorkspace({
                   <span className="text-xs text-muted-foreground">
                     Pausa o termina la venta para cambiar de sede
                   </span>
+                )}
+                {siteCashRegisters.length === 1 && (
+                  <span
+                    className="inline-flex min-h-9 items-center gap-2 rounded-lg border border-border/60 bg-muted/30 px-3 text-[13px]"
+                    title={`Caja: ${siteCashRegisters[0].name}`}
+                  >
+                    <Wallet className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+                    <span className="truncate text-foreground">
+                      {siteCashRegisters[0].name}
+                    </span>
+                  </span>
+                )}
+                {siteCashRegisters.length > 1 && (
+                  <Select
+                    value={selectedCashRegisterId ?? ""}
+                    onChange={selectCashRegister}
+                    placeholder="Caja"
+                    disabled={cartLocked}
+                    options={siteCashRegisters.map((register) => ({
+                      value: register.id,
+                      label: register.name,
+                    }))}
+                    className="min-w-[10rem] flex-none"
+                  />
                 )}
               </div>
               {/* Intrinsic wrap, like FilterBar: Favoritos and the category select share a row under the search when narrow. */}

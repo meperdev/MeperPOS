@@ -14,6 +14,7 @@ import {
 import { EmptyState } from "@/components/ui/EmptyState";
 import { ErrorState } from "@/components/ui/ErrorState";
 import { PageHeader } from "@/components/ui/PageHeader";
+import { useCashRegisters } from "@/hooks/useCashRegisters";
 import { useLocations } from "@/hooks/useLocations";
 import { usePlanLimits } from "@/hooks/usePlanLimits";
 import { cn } from "@/lib/utils";
@@ -29,6 +30,8 @@ import { SitePlanChoiceDialog } from "./SitePlanChoiceDialog";
 export default function LocationsPage() {
   const sites = useLocations();
   const planLimits = usePlanLimits();
+  // S13: registers are managed per site on this page.
+  const cashRegisters = useCashRegisters();
 
   const [isFormOpen, setIsFormOpen] = useState(false);
   const [editing, setEditing] = useState<LocationSite | null>(null);
@@ -51,6 +54,20 @@ export default function LocationsPage() {
     locationsLimit.limit >= 0 &&
     locationsLimit.current >= locationsLimit.limit;
   const activeSites = rows.filter((site) => site.active !== false);
+
+  const registersBySite = new Map<string, NonNullable<typeof cashRegisters.data>>();
+  for (const register of cashRegisters.data ?? []) {
+    const rows = registersBySite.get(register.locationId) ?? [];
+    rows.push(register);
+    registersBySite.set(register.locationId, rows);
+  }
+  const registersLimit = planLimits.data?.limits.find(
+    (limit) => limit.type === "cashRegisters",
+  );
+  const atRegisterLimit =
+    registersLimit != null &&
+    registersLimit.limit >= 0 &&
+    registersLimit.current >= registersLimit.limit;
 
   const openCreate = () => {
     setEditing(null);
@@ -157,6 +174,8 @@ export default function LocationsPage() {
               <SiteCard
                 key={site.id}
                 site={site}
+                registers={registersBySite.get(site.id) ?? []}
+                atRegisterLimit={atRegisterLimit}
                 onEdit={() => openEdit(site)}
               />
             ))}
