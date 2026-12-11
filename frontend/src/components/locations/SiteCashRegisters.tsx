@@ -19,16 +19,20 @@ import type { CashRegister, LocationSite } from "@/types";
  * The registers of one site (S13): created, renamed, made the site's default
  * or activated from here. The plan quota is the server's to enforce — the
  * create is refused there when the organization is at its limit — and the
- * page disables the button when the known limit is already reached.
+ * page disables the button when the known limit is already reached. A paused
+ * site (A3) renders the same list read-only: no create and no per-register
+ * actions, because its registers cannot operate while it is paused.
  */
 export function SiteCashRegisters({
   site,
   registers,
   atRegisterLimit = false,
+  readOnly = false,
 }: {
   site: LocationSite;
   registers: CashRegister[];
   atRegisterLimit?: boolean;
+  readOnly?: boolean;
 }) {
   const toast = useToast();
   const updateRegister = useUpdateCashRegister();
@@ -58,16 +62,18 @@ export function SiteCashRegisters({
     >
       <div className="flex items-center justify-between gap-2">
         <h3 className="text-[13px] font-semibold text-foreground">Cajas</h3>
-        <Button
-          size="sm"
-          variant="ghost"
-          onClick={() => setDialog("create")}
-          disabled={atRegisterLimit}
-          title={atRegisterLimit ? "Máximo de cajas alcanzado" : undefined}
-        >
-          <Plus className="h-4 w-4" aria-hidden="true" />
-          Nueva caja
-        </Button>
+        {!readOnly && (
+          <Button
+            size="sm"
+            variant="ghost"
+            onClick={() => setDialog("create")}
+            disabled={atRegisterLimit}
+            title={atRegisterLimit ? "Máximo de cajas alcanzado" : undefined}
+          >
+            <Plus className="h-4 w-4" aria-hidden="true" />
+            Nueva caja
+          </Button>
+        )}
       </div>
 
       {registers.length === 0 ? (
@@ -99,7 +105,8 @@ export function SiteCashRegisters({
                   Inactiva
                 </Badge>
               )}
-              <span className="flex shrink-0 items-center gap-1">
+              {!readOnly && (
+                <span className="flex shrink-0 items-center gap-1">
                 {!register.isDefault && (
                   <Button
                     size="sm"
@@ -143,13 +150,14 @@ export function SiteCashRegisters({
                   <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
                   Renombrar
                 </Button>
-              </span>
+                </span>
+              )}
             </li>
           ))}
         </ul>
       )}
 
-      {dialog !== null && (
+      {dialog !== null && !readOnly && (
         <CashRegisterDialog
           site={site}
           register={dialog === "create" ? null : dialog}

@@ -332,4 +332,61 @@ describe('SalesService — cash register of the sale site (S13, integration)', (
     await expect(saleCount(tenant.organizationId)).resolves.toBe(0);
     await expect(productStock(tenant.productId)).resolves.toBe(stockBefore);
   });
+
+  it('treats a null cashRegisterId as omitted: sale without a register (B1)', async () => {
+    const tenant = await openTenant('null-register');
+    const sale = await salesService.create(
+      saleDto(tenant, {
+        locationId: tenant.defaultSiteId,
+        cashRegisterId: null,
+      }),
+      tenant.actor.userId,
+      tenant.organizationId,
+      tenant.actor,
+    );
+    expect(sale.cashRegisterId).toBeNull();
+    await expect(saleCount(tenant.organizationId)).resolves.toBe(1);
+  });
+
+  it('rejects an empty cashRegisterId with 400 and writes nothing (B1)', async () => {
+    const tenant = await openTenant('empty-register');
+    const stockBefore = await productStock(tenant.productId);
+    await expect(
+      salesService.create(
+        saleDto(tenant, {
+          locationId: tenant.defaultSiteId,
+          cashRegisterId: '',
+        }),
+        tenant.actor.userId,
+        tenant.organizationId,
+        tenant.actor,
+      ),
+    ).rejects.toBeInstanceOf(BadRequestException);
+    await expect(saleCount(tenant.organizationId)).resolves.toBe(0);
+    await expect(productStock(tenant.productId)).resolves.toBe(stockBefore);
+  });
+
+  it('replays the same sale for the same requestKey and register (idempotency pin)', async () => {
+    const tenant = await openTenant('replay-register');
+    const request = {
+      locationId: tenant.defaultSiteId,
+      cashRegisterId: tenant.registerId,
+      requestKey: 'sales-register-replay-key',
+    };
+    const first = await salesService.create(
+      saleDto(tenant, request),
+      tenant.actor.userId,
+      tenant.organizationId,
+      tenant.actor,
+    );
+    const replay = await salesService.create(
+      saleDto(tenant, request),
+      tenant.actor.userId,
+      tenant.organizationId,
+      tenant.actor,
+    );
+    expect(replay.id).toBe(first.id);
+    expect(replay.cashRegisterId).toBe(tenant.registerId);
+    await expect(saleCount(tenant.organizationId)).resolves.toBe(1);
+  });
 });

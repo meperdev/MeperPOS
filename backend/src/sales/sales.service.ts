@@ -297,8 +297,11 @@ export class SalesService {
       discountAmount = 0,
       payments: requestedPayments,
       locationId,
-      cashRegisterId,
+      cashRegisterId: requestedCashRegisterId,
     } = createSaleDto;
+    // B1: the DTO strips a null register to omitted, but a direct caller may
+    // still send one; null names no register, exactly like omission.
+    const cashRegisterId = requestedCashRegisterId ?? undefined;
 
     if (items.length === 0) {
       throw new BadRequestException('Sale must have at least one item');

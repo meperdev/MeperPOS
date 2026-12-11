@@ -110,11 +110,17 @@ export function SiteCard({
         </p>
       </div>
 
-      <SiteCashRegisters
-        site={site}
-        registers={registers}
-        atRegisterLimit={atRegisterLimit}
-      />
+      {/* A3: registers belong to a store's till — a warehouse shows no
+          register management, and a paused site shows its registers
+          read-only until it operates again. */}
+      {site.type !== "WAREHOUSE" && (
+        <SiteCashRegisters
+          site={site}
+          registers={registers}
+          atRegisterLimit={atRegisterLimit}
+          readOnly={site.active === false || site.operational === false}
+        />
+      )}
 
       <div className="mt-auto flex items-center justify-end border-t border-border/60 px-3 py-2.5">
         <Button

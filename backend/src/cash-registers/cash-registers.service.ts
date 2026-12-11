@@ -4,7 +4,9 @@ import {
   ConflictException,
   BadRequestException,
 } from '@nestjs/common';
+import { LocationType } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
+import { assertOperationalSiteWithin } from '../locations/authorized-site';
 import { PlanLimitService } from '../plan-limits/plan-limits.service';
 import { CreateCashRegisterDto } from './dto/create-cash-register.dto';
 import { UpdateCashRegisterDto } from './dto/update-cash-register.dto';
@@ -16,20 +18,28 @@ export class CashRegistersService {
     private planLimitService: PlanLimitService,
   ) {}
 
-  /** S13: the site a register names must be a site of the organization. */
+  /**
+   * S13/A3: the site a register names must be an operational store of the
+   * organization — a warehouse has no till, and a paused (non-operational)
+   * site cannot operate registers until it operates again.
+   */
   private async assertSiteInOrganization(
     locationId: string,
     organizationId: string,
   ): Promise<void> {
     const site = await this.prisma.location.findFirst({
       where: { id: locationId, organizationId },
-      select: { id: true },
+      select: { id: true, type: true, active: true, isDefault: true },
     });
     if (!site) {
       throw new BadRequestException(
         'Cash register site must belong to the organization',
       );
     }
+    if (site.type !== LocationType.STORE) {
+      throw new BadRequestException('Cash register site must be a store');
+    }
+    await assertOperationalSiteWithin(this.prisma, organizationId, site);
   }
 
   async create(dto: CreateCashRegisterDto, organizationId: string | undefined) {
@@ -159,6 +169,31 @@ export class CashRegistersService {
       if (existing) {
         throw new ConflictException(
           'Cash register with this name already exists',
+        );
+      }
+    }
+
+    // A1: moving the site's default register carries its default flag with
+    // it; when the target site already has a default, moving would break
+    // the one-default-per-site index, so refuse it here — like the name
+    // conflict above — and leave the register where it is. An explicit
+    // `isDefault: true` on the update keeps the clearing behaviour below.
+    if (
+      dto.isDefault === undefined &&
+      current.isDefault &&
+      targetLocationId !== current.locationId
+    ) {
+      const existingDefault = await this.prisma.cashRegister.findFirst({
+        where: {
+          organizationId,
+          locationId: targetLocationId,
+          isDefault: true,
+          NOT: { id },
+        },
+      });
+      if (existingDefault) {
+        throw new ConflictException(
+          'A default cash register already exists at this site',
         );
       }
     }

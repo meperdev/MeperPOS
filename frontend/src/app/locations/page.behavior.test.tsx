@@ -515,13 +515,19 @@ describe("per-site cash registers (S13)", () => {
   });
 
   it("lists each site's registers on its card, with the principal and inactive marks", () => {
-    state.sites = [principal, warehouse];
+    const branch = {
+      ...principal,
+      id: "site-branch",
+      name: "Sucursal norte",
+      isDefault: false,
+    };
+    state.sites = [principal, branch];
     registerState.registers = [
       register(),
       register({
         id: "cr-2",
         name: "Caja norte",
-        locationId: warehouse.id,
+        locationId: branch.id,
         isDefault: false,
         active: false,
       }),
@@ -531,7 +537,7 @@ describe("per-site cash registers (S13)", () => {
     expect(screen.getByText("Caja principal")).toBeInTheDocument();
     expect(screen.getByText("Caja norte")).toBeInTheDocument();
     expect(screen.getByText("Inactiva")).toBeInTheDocument();
-    // The warehouse register carries its own toggle, back to active.
+    // The branch register carries its own toggle, back to active.
     expect(
       screen.getByRole("button", {
         name: "Activar o desactivar caja Caja norte",

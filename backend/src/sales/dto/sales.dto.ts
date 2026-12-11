@@ -111,8 +111,12 @@ export class CreateSaleDto {
    * of the sale's operational site, or the sale is rejected whole.
    */
   @ApiPropertyOptional({ example: 'uuid-cash-register-id' })
+  @Transform(({ obj, key }) => (obj[key] === null ? undefined : obj[key]), {
+    toClassOnly: true,
+  })
   @IsString()
   @MaxLength(64)
+  @IsNotEmpty()
   @IsOptional()
   cashRegisterId?: string;
 
