@@ -38,6 +38,26 @@ S7. S-09. User decision, verbatim: "Corregir el copy (no se borran usuarios)". T
 
 S8. S-08: provisioning a SuperAdmin account rejects an invalid email and never reports success for an account that cannot sign in (an inactive account is reactivated or the run fails with a clear message).
 
+S9. Plan redesign. User decisions, verbatim: "Dos planes: BASIC y PRO"; BASIC "Pequeño negocio real (recomendado)" = "Sedes: 1, Cajas: 2, Usuarios: 5, Productos: 1.000, Clientes: ilimitados"; PRO "Hasta 3 sedes" and "Sí, todo lo demás ilimitado".
+- `PLAN_LIMITS` holds these numbers plus a new `locations` limit; `LimitType` gains `locations`, counted over active sites.
+- Creating a site respects the quota like the other creates (guard + in-transaction re-check under the plan-limit lock; SuperAdmin included).
+- The billing page shows the sites usage bar.
+- The test-org seed and the tests that pin limit numbers follow the new numbers.
+
+S10. Plan-only features. User decision, verbatim: "Facturación electrónica DIAN, WhatsApp (reportes y asistente)" are exclusive to PRO; on BASIC: "creo que no he usado nada de eso por que solo hay uno funcional y no ha usado anda de eso asid que no poasa nada, igual si algo apagalo".
+- On BASIC, activating electronic invoicing or WhatsApp is rejected, and both behave as off at runtime even if a stored setting says on (covers existing BASIC orgs and PRO→BASIC downgrades without a data migration).
+
+S11. Sites can be inactive. User decisions, verbatim: "Se desactivan las sedes sobrantes"; inactive site "Solo lectura; se puede sacar el stock": "POS: no aparece / Ventas/compras/ajustes: bloqueados / Transferir stock HACIA ella: bloqueado / Transferir stock DESDE ella: permitido / Reportes e historial: visibles / Usuarios asignados solo a ella: sin sede operativa (aviso)".
+- Manual deactivation by the org admin: "No, solo por plan".
+- The default site is never deactivated.
+
+S12. Over the site limit. User decisions, verbatim: "El admin elige cuáles conservar" and, until the admin chooses, "Solo opera la principal hasta que elija".
+- Rule computed at runtime (no data migration): when an org has more active sites than its plan allows, only the default site operates; the others behave as inactive (S11) until the admin chooses.
+- The org ADMIN chooses which sites to keep (default always kept, total within the limit); the rest become inactive and are marked as deactivated by plan.
+- Upgrading reactivates exactly the sites deactivated by plan, within the new limit.
+
+S13. `CashRegister` stays organization-wide (no site); per-site registers are out of scope (L10).
+
 ## Tasks
 
 | ID | Spec | Route | Commit |
@@ -46,7 +66,10 @@ S8. S-08: provisioning a SuperAdmin account rejects an invalid email and never r
 | T2 | S4 (S-01, S-05, S-06) | writer: quota enforcement in plan-limits, imports and entity services | `86e4eed3`, `9f3cc67b` |
 | T3 | S4 (admin members), S5, S6, S7, S8 | writer: admin service + admin UI + provisioning | `66196b9e`, `9f3cc67b` |
 | T4 | S2 | after T1: lifecycle in the billing scheduler (Risk item 1) | `a449d329` |
-| T5 | all | parent: full suites, docs, verify, native review | |
+| T5 | all | parent: full suites, docs, verify, native review | `972af772` |
+| T6 | S9 | writer: new limits + `locations` quota + billing sites bar + seed/tests | |
+| T7 | S10 | writer: PRO-only electronic invoicing and WhatsApp (activation rejected and runtime off on BASIC) | |
+| T8 | S11, S12 | after T6: `Location.active` + deactivated-by-plan marker (migration), inactive-site enforcement across POS/sales/purchases/adjustments/transfers, over-limit runtime rule, admin choice endpoint + UI, reactivation on upgrade (Risk item 1) | |
 
 ## Log
 
@@ -59,3 +82,4 @@ L6. Parent: `addOrganizationMember` moved to `assertCanCreateWithinTx` inside on
 L7. Independent verification per unit: T1 met (advisories A1 sub-centavo, A2 paidUntil race fixed); T2/T3 blockers (fail-open stubs, downgrade outside the transaction, provisioning email, member error order, unlimited creates without lock, member-removal cache) fixed and re-verified with real-DB probes; T4 met with no blockers.
 L8. Full suites: frontend 2415/2415, tsc, lint:ci 0 errors, eslint-plugin, backend build green. Backend int suites `loans.pos-fiscal`, `sales.service.int`, `purchase-order-documents.int` fail only under parallel workers with Serializable conflicts (P2034/40001); reproduced on the base commit `026888c1` — pre-existing, not caused by this branch (follow-up: run int specs serially / map 40001 in loans).
 L9. Native review of `da8b254d` (lineage `review-87d11d26530a0d1f`) stopped: reviewer `review-reliability` hit the 120 s stream-idle bound; the user will raise `GENTLE_PI_REVIEW_RELAY_IDLE_TIMEOUT_MS` and authorized one retry.
+L10. User asked: "Bueno partamos primero con el comentario que me das de que de por si el plan basic es chico. primero acomodemos entonces los planes poprque hay algo que tambien toca ver y es que ahora hay sedes, no?". Exploration: sites (`Location`) have no plan limit and no active flag; only counts differ between plans (no feature is plan-gated); `CashRegister` has no site; downgrade logic assumes BASIC. Decisions in S9-S12; runtime over-limit rule and runtime feature gating chosen by the parent to avoid data migrations.
