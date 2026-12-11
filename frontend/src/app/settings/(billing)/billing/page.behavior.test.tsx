@@ -338,6 +338,34 @@ describe("Billing settings page", () => {
     expect(secondPayload.idempotencyKey).toBe(firstPayload.idempotencyKey);
   });
 
+  it("uses a new idempotency key when the payment is edited after a failure (S-04)", async () => {
+    mockQueries(
+      okState({ ...statusData, paidUntil: "2099-03-15T00:00:00.000Z" }),
+      okState(limitsData),
+      okState([]),
+    );
+    registerMutateMock
+      .mockRejectedValueOnce(new Error("network"))
+      .mockResolvedValueOnce({ id: "pay_2" });
+    render(<BillingSettingsPage />);
+
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "Registrar pago" }));
+    const amountInput = screen.getByLabelText(/Monto/, { selector: "input" });
+    await user.type(amountInput, "150000");
+    await user.click(screen.getByRole("button", { name: "Guardar pago" }));
+    await user.clear(amountInput);
+    await user.type(amountInput, "160000");
+    await user.click(screen.getByRole("button", { name: "Guardar pago" }));
+
+    expect(registerMutateMock).toHaveBeenCalledTimes(2);
+    const firstPayload = registerMutateMock.mock.calls[0][0];
+    const secondPayload = registerMutateMock.mock.calls[1][0];
+    expect(secondPayload.amount).toBe(160000);
+    expect(secondPayload.idempotencyKey).toBeTruthy();
+    expect(secondPayload.idempotencyKey).not.toBe(firstPayload.idempotencyKey);
+  });
+
   it("blocks a zero amount in the web form without calling the API (S-02)", async () => {
     mockQueries(
       okState(statusData),

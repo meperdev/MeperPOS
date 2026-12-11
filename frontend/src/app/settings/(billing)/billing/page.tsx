@@ -121,10 +121,13 @@ export default function BillingSettingsPage() {
     date: new Date().toISOString().split("T")[0],
     ...defaultCoveredPeriod(null),
   });
-  // One idempotency key per submission attempt: generated when the form
-  // opens, reused when the same submission is retried after a failure, and
-  // replaced for the next attempt (S-04).
-  const [paymentIdempotencyKey, setPaymentIdempotencyKey] = useState<string | null>(null);
+  // One idempotency key per submitted payload: reused only when the exact
+  // same payment is retried after a failure, replaced as soon as any field
+  // changes, and cleared once the payment is stored (S-04).
+  const [paymentAttempt, setPaymentAttempt] = useState<{
+    key: string;
+    payload: string;
+  } | null>(null);
 
   const isSuperAdmin = user?.role === "SUPER_ADMIN";
   const isLoading = limitsLoading || statusLoading;
@@ -157,10 +160,8 @@ export default function BillingSettingsPage() {
         ...form,
         ...defaultCoveredPeriod(billingStatus?.paidUntil),
       }));
-      setPaymentIdempotencyKey(newIdempotencyKey());
-    } else {
-      setPaymentIdempotencyKey(null);
     }
+    setPaymentAttempt(null);
     setShowPaymentForm((s) => !s);
   };
 
@@ -180,24 +181,24 @@ export default function BillingSettingsPage() {
       toast.error("El periodo cubierto no es válido");
       return;
     }
-    const idempotencyKey = paymentIdempotencyKey ?? newIdempotencyKey();
-    if (!paymentIdempotencyKey) {
-      setPaymentIdempotencyKey(idempotencyKey);
-    }
+    const payment = {
+      organizationId: billingStatus.id,
+      amount,
+      method: paymentForm.method,
+      date: paymentForm.date,
+      status: "PAID" as const,
+      periodStart: paymentForm.periodStart,
+      periodEnd: paymentForm.periodEnd,
+    };
+    const payload = JSON.stringify(payment);
+    const idempotencyKey =
+      paymentAttempt?.payload === payload ? paymentAttempt.key : newIdempotencyKey();
+    setPaymentAttempt({ key: idempotencyKey, payload });
     try {
-      await registerPayment.mutateAsync({
-        organizationId: billingStatus.id,
-        amount,
-        method: paymentForm.method,
-        date: paymentForm.date,
-        status: "PAID",
-        periodStart: paymentForm.periodStart,
-        periodEnd: paymentForm.periodEnd,
-        idempotencyKey,
-      });
+      await registerPayment.mutateAsync({ ...payment, idempotencyKey });
       toast.success("Pago registrado correctamente");
       setShowPaymentForm(false);
-      setPaymentIdempotencyKey(null);
+      setPaymentAttempt(null);
       setPaymentForm({
         amount: "",
         method: "CASH",
@@ -205,8 +206,9 @@ export default function BillingSettingsPage() {
         ...defaultCoveredPeriod(billingStatus.paidUntil),
       });
     } catch (error) {
-      // The idempotency key stays in place so a retry of this same
-      // submission returns the first record instead of duplicating it.
+      // The attempt stays in place so a retry of this same payload returns
+      // the first record instead of duplicating it; an edited payload gets a
+      // new key so the service never confirms values it did not store.
       toast.error(getApiErrorMessage(error, "No se pudo registrar el pago"));
     }
   };
