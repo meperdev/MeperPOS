@@ -166,6 +166,7 @@ POST   /api/loans/:id/collections/:paymentId/reverse              A--  [loans/lo
 POST   /api/loans/:id/pos-completion                              AC-  [loans/loans.controller.ts]
 POST   /api/loans/pos-initiation                                  AC-  [loans/loans.controller.ts]
 POST   /api/locations                                             A--  [locations/locations.controller.ts]
+POST   /api/locations/plan-choice                                 A--  [locations/locations.controller.ts]
 POST   /api/payroll/cash-returns                                  A--  [payroll/payroll.controller.ts]
 POST   /api/payroll/group-installments                            A--  [payroll/payroll.controller.ts]
 POST   /api/payroll/group-installments/correct                    A--  [payroll/payroll.controller.ts]

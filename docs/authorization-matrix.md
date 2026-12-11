@@ -390,6 +390,7 @@ Note: `GET /api/products/search` and `GET /api/products/quick-search` are served
 | /api/locations/pos-context | GET | ADMIN, CASHIER, INVENTORY_USER, SUPER_ADMIN | selected org; eligible checkout site must be assigned or accessible and the organization's sole default site | backend/src/locations/locations.pos-context.spec.ts |
 | /api/locations/:id | GET | ADMIN, CASHIER, INVENTORY_USER, SUPER_ADMIN | selected org; limited roles require a membership assignment | backend/src/locations/locations.http.int.spec.ts |
 | /api/locations/:id | PATCH | ADMIN, SUPER_ADMIN | selected org; the principal site stays a store | backend/src/locations/locations.http.int.spec.ts |
+| /api/locations/plan-choice | POST | ADMIN, SUPER_ADMIN | selected org; only while active sites exceed the plan limit; keeps the chosen sites (at least one store) and pauses the rest | backend/src/locations/site-operational.int.spec.ts |
 
 ## transfers
 

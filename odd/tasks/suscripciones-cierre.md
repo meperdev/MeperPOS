@@ -74,10 +74,10 @@ S13. Per-site cash registers. User decision, verbatim: "Si cada sede tiene su ca
 | T3 | S4 (admin members), S5, S6, S7, S8 | writer: admin service + admin UI + provisioning | `66196b9e`, `9f3cc67b` |
 | T4 | S2 | after T1: lifecycle in the billing scheduler (Risk item 1) | `a449d329` |
 | T5 | all | parent: full suites, docs, verify, native review | `972af772` |
-| T6 | S9 | writer: new limits + `locations` quota + billing sites bar + seed/tests | |
-| T7 | S10 | writer: PRO-only electronic invoicing and WhatsApp (activation rejected and runtime off on BASIC) | |
-| T9 | S13 | after T8: `CashRegister.locationId` migration + create/POS by site (Risk item 1) | |
-| T8 | S11, S12 | after T6: `Location.active` + deactivated-by-plan marker (migration), inactive-site enforcement across POS/sales/purchases/adjustments/transfers, over-limit runtime rule, admin choice endpoint + UI, reactivation on upgrade (Risk item 1) | |
+| T6 | S9 | writer: new limits + `locations` quota + billing sites bar + seed/tests | `189b0ed9` |
+| T7 | S10 | writer: PRO-only electronic invoicing and WhatsApp (activation rejected and runtime off on BASIC) | `73b6ea80`, `5e6b52c3` |
+| T9 | S13 | after T8: `CashRegister.locationId` migration + create/POS by site (Risk item 1) | `cbe42948`, `4050c695` |
+| T8 | S11, S12 | after T6: `Location.active` + deactivated-by-plan marker (migration), inactive-site enforcement across POS/sales/purchases/adjustments/transfers, over-limit runtime rule, admin choice endpoint + UI, reactivation on upgrade (Risk item 1) | `f653b96c`, `232d11bd`, `1a569f6d` |
 
 ## Log
 
@@ -93,3 +93,4 @@ L9. Native review of `da8b254d` (lineage `review-87d11d26530a0d1f`) stopped: rev
 L10. User asked: "Bueno partamos primero con el comentario que me das de que de por si el plan basic es chico. primero acomodemos entonces los planes poprque hay algo que tambien toca ver y es que ahora hay sedes, no?". Exploration: sites (`Location`) have no plan limit and no active flag; only counts differ between plans (no feature is plan-gated); `CashRegister` has no site; downgrade logic assumes BASIC. Decisions in S9-S12; runtime over-limit rule and runtime feature gating chosen by the parent to avoid data migrations.
 L11. T8 backend done (predicate `isOperationalSite`, choice endpoint, upgrade reactivation). User, on whether a BASIC admin may keep a non-default site: "cambio de plans, basci 2 sedes, pro 5 y pueden seleccionar cual conservar y cual pausar. UNa vez nada mas." Parent decision: undoing prior operations at a non-operational site (sale cancellation, transfer cancellation to origin, POS-loan cancel-release) stays allowed so money and stock are never stranded; new operations there are rejected.
 L12. T8 independently verified (no blockers; races probed on a real DB, committed as `t8-verify.int.spec.ts`). Advisory: downgrade does not take the `locations` lock (recoverable by the runtime rule). Exploration: cash registers are only a quota count today (no UI, no POS selection, no sale column). User chose "Cajas por sede + elegir caja al cobrar".
+L13. T9 verified (migration, register validation, lock ordering and races on a real DB; no deadlock); its findings (null register 500, default-move 500, registers on warehouses/paused sites) fixed in `4050c695`. Full suites after T6-T9: frontend 2450/2450, backend 5742 passed with only the authorization-matrix row and permission snapshot missing for `POST /locations/plan-choice` (added).
