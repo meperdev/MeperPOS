@@ -62,6 +62,8 @@ S13. Per-site cash registers. User decision, verbatim: "Si cada sede tiene su ca
 - Creating a register requires a site of the organization; the POS only offers the registers of the checkout site.
 - Register quotas stay per organization (S9: BASIC 2, PRO unlimited).
 - Registers of an inactive site (S11/S12) cannot be used for sales.
+- Scope (user, L12): "Cajas por sede + elegir caja al cobrar". Registers are managed on the Sedes page; the POS chooses a register of its site; the sale records `cashRegisterId` (validated: same org, active, belongs to the sale's operational site). Register name unique per site; one default register per site. Downgrade keeps registers of operational sites first.
+- Out of scope: opening/closing/cash count per register.
 
 ## Tasks
 
@@ -90,3 +92,4 @@ L8. Full suites: frontend 2415/2415, tsc, lint:ci 0 errors, eslint-plugin, backe
 L9. Native review of `da8b254d` (lineage `review-87d11d26530a0d1f`) stopped: reviewer `review-reliability` hit the 120 s stream-idle bound; the user will raise `GENTLE_PI_REVIEW_RELAY_IDLE_TIMEOUT_MS` and authorized one retry.
 L10. User asked: "Bueno partamos primero con el comentario que me das de que de por si el plan basic es chico. primero acomodemos entonces los planes poprque hay algo que tambien toca ver y es que ahora hay sedes, no?". Exploration: sites (`Location`) have no plan limit and no active flag; only counts differ between plans (no feature is plan-gated); `CashRegister` has no site; downgrade logic assumes BASIC. Decisions in S9-S12; runtime over-limit rule and runtime feature gating chosen by the parent to avoid data migrations.
 L11. T8 backend done (predicate `isOperationalSite`, choice endpoint, upgrade reactivation). User, on whether a BASIC admin may keep a non-default site: "cambio de plans, basci 2 sedes, pro 5 y pueden seleccionar cual conservar y cual pausar. UNa vez nada mas." Parent decision: undoing prior operations at a non-operational site (sale cancellation, transfer cancellation to origin, POS-loan cancel-release) stays allowed so money and stock are never stranded; new operations there are rejected.
+L12. T8 independently verified (no blockers; races probed on a real DB, committed as `t8-verify.int.spec.ts`). Advisory: downgrade does not take the `locations` lock (recoverable by the runtime rule). Exploration: cash registers are only a quota count today (no UI, no POS selection, no sale column). User chose "Cajas por sede + elegir caja al cobrar".
