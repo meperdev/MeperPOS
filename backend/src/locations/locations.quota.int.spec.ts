@@ -14,7 +14,7 @@ jest.setTimeout(30_000);
  * S9 against the real test database: creating a site respects the plan
  * quota like the other creates — the route carries `@PlanLimit('locations')`
  * behind PlanLimitGuard, and the service re-checks inside the write
- * transaction, SuperAdmin included. BASIC allows 1 site, PRO allows 3.
+ * transaction, SuperAdmin included. BASIC allows 2 sites, PRO allows 5.
  */
 describe('Location quota (integration)', () => {
   let prisma: PrismaClient;
@@ -87,7 +87,7 @@ describe('Location quota (integration)', () => {
     ).toBe('locations');
   });
 
-  it('creates a first site under quota on BASIC, then rejects the second with nothing written', async () => {
+  it('creates sites under quota on BASIC, then rejects the third with nothing written', async () => {
     const orgId = await createOrg(PlanType.BASIC, 'basic-under', []);
     const actor = adminOf(orgId);
 
@@ -99,58 +99,69 @@ describe('Location quota (integration)', () => {
       name: 'Sede principal',
       isDefault: false,
     });
+    const second = await locations.create(actor, {
+      name: 'Sede segunda',
+      type: LocationType.STORE,
+    });
+    expect(second).toMatchObject({
+      name: 'Sede segunda',
+      isDefault: false,
+    });
     expect(
       await prisma.location.count({ where: { organizationId: orgId } }),
-    ).toBe(1);
+    ).toBe(2);
 
     const error = await locations
-      .create(actor, { name: 'Sede segunda', type: LocationType.STORE })
+      .create(actor, { name: 'Sede tercera', type: LocationType.STORE })
       .catch((caught: unknown) => caught);
     expect(error).toBeInstanceOf(ForbiddenException);
     expect((error as ForbiddenException).getResponse()).toMatchObject({
       message: 'Plan limit exceeded for locations',
-      limit: 1,
-      current: 1,
+      limit: 2,
+      current: 2,
       exceeded: true,
       type: 'locations',
     });
     expect(
       await prisma.location.count({ where: { organizationId: orgId } }),
-    ).toBe(1);
+    ).toBe(2);
     expect(
       await prisma.location.count({
-        where: { organizationId: orgId, name: 'Sede segunda' },
+        where: { organizationId: orgId, name: 'Sede tercera' },
       }),
     ).toBe(0);
   });
 
-  it('rejects a fourth site on PRO with nothing written', async () => {
+  it('rejects a sixth site on PRO with nothing written', async () => {
     const orgId = await createOrg(PlanType.PRO, 'pro-full', [
       'Sede uno',
       'Sede dos',
       'Sede tres',
+      'Sede cuatro',
+      'Sede cinco',
     ]);
 
     const error = await locations
-      .create(adminOf(orgId), { name: 'Sede cuatro', type: LocationType.STORE })
+      .create(adminOf(orgId), { name: 'Sede seis', type: LocationType.STORE })
       .catch((caught: unknown) => caught);
 
     expect(error).toBeInstanceOf(ForbiddenException);
     expect((error as ForbiddenException).getResponse()).toMatchObject({
       message: 'Plan limit exceeded for locations',
-      limit: 3,
-      current: 3,
+      limit: 5,
+      current: 5,
       exceeded: true,
       type: 'locations',
     });
     expect(
       await prisma.location.count({ where: { organizationId: orgId } }),
-    ).toBe(3);
+    ).toBe(5);
   });
 
   it('rejects a SuperAdmin creating over quota too (no bypass)', async () => {
     const orgId = await createOrg(PlanType.BASIC, 'superadmin-full', [
       'Sede principal',
+      'Sede segunda',
     ]);
 
     const error = await locations
@@ -162,12 +173,12 @@ describe('Location quota (integration)', () => {
 
     expect(error).toBeInstanceOf(ForbiddenException);
     expect((error as ForbiddenException).getResponse()).toMatchObject({
-      limit: 1,
-      current: 1,
+      limit: 2,
+      current: 2,
       type: 'locations',
     });
     expect(
       await prisma.location.count({ where: { organizationId: orgId } }),
-    ).toBe(1);
+    ).toBe(2);
   });
 });

@@ -350,6 +350,7 @@ export class AdminService {
     let settings: Prisma.InputJsonObject | undefined;
     let cashRegistersToReactivate: string[] = [];
     let cashRegistersDisabled: string[] = [];
+    let locationsReactivated = 0;
 
     if (isUpgrade && existingFlags) {
       cashRegistersToReactivate = flaggedCashRegisterIds;
@@ -444,6 +445,55 @@ export class AdminService {
             });
           }
 
+          // S12: an upgrade reactivates exactly the sites the plan choice
+          // deactivated (`deactivatedByPlan`), oldest first (default
+          // first), up to the new plan's sites limit — in this same
+          // transaction and under the same settings-version CAS as the
+          // register reactivation above, so a lost CAS rolls it back too.
+          // The `locations` lock serializes against a concurrent choice or
+          // site create, and the capacity comes from a fresh active count.
+          if (isUpgrade) {
+            await this.planLimitService.lockWithinTx(tx, 'locations', id);
+            const newLimit = PLAN_LIMITS[dto.plan].maxLocations;
+            const activeCount = await tx.location.count({
+              where: { organizationId: id, active: true },
+            });
+            const capacity =
+              newLimit === -1
+                ? Number.POSITIVE_INFINITY
+                : Math.max(0, newLimit - activeCount);
+            if (capacity > 0) {
+              const candidates = await tx.location.findMany({
+                where: {
+                  organizationId: id,
+                  active: false,
+                  deactivatedByPlan: true,
+                },
+                select: { id: true },
+                orderBy: [
+                  { isDefault: 'desc' },
+                  { createdAt: 'asc' },
+                  { id: 'asc' },
+                ],
+                ...(capacity === Number.POSITIVE_INFINITY
+                  ? {}
+                  : { take: capacity }),
+              });
+              if (candidates.length > 0) {
+                const reactivated = await tx.location.updateMany({
+                  where: {
+                    id: { in: candidates.map((site) => site.id) },
+                    organizationId: id,
+                    active: false,
+                    deactivatedByPlan: true,
+                  },
+                  data: { active: true, deactivatedByPlan: false },
+                });
+                locationsReactivated = reactivated.count;
+              }
+            }
+          }
+
           return written;
         },
         { timeout: 30_000, maxWait: 5_000 },
@@ -454,6 +504,9 @@ export class AdminService {
         cashRegistersToReactivate.length > 0
       ) {
         this.planLimitService.invalidateCache('cashRegisters', id);
+      }
+      if (locationsReactivated > 0) {
+        this.planLimitService.invalidateCache('locations', id);
       }
 
       return updated;

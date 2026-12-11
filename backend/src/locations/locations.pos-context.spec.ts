@@ -12,6 +12,9 @@ type Site = {
   name: string;
   type: SiteType;
   isDefault: boolean;
+  active: boolean;
+  deactivatedByPlan: boolean;
+  operational: boolean;
 };
 
 const cashier = {
@@ -19,24 +22,41 @@ const cashier = {
   organizationId: 'org-a',
   role: OrgRole.CASHIER,
 } as RequestUser;
-const main: Site = { id: 'a', name: 'Main', type: 'STORE', isDefault: true };
+const main: Site = {
+  id: 'a',
+  name: 'Main',
+  type: 'STORE',
+  isDefault: true,
+  active: true,
+  deactivatedByPlan: false,
+  operational: true,
+};
 const secondary: Site = {
   id: 'b',
   name: 'Secondary',
   type: 'STORE',
   isDefault: false,
+  active: true,
+  deactivatedByPlan: false,
+  operational: true,
 };
 const warehouse: Site = {
   id: 'w',
   name: 'Bodega',
   type: 'WAREHOUSE',
   isDefault: false,
+  active: true,
+  deactivatedByPlan: false,
+  operational: true,
 };
 const foreign: Site = {
   id: 'foreign',
   name: 'Foreign',
   type: 'STORE',
   isDefault: true,
+  active: true,
+  deactivatedByPlan: false,
+  operational: true,
 };
 
 type AssignmentFilter = {
@@ -109,16 +129,30 @@ function fixture(sites: Site[], assignments: string[]) {
       return rows[0] ?? null;
     },
   );
-  const location = { findMany, findFirst };
+  const count = jest.fn(
+    async ({ where }: { where: Prisma.LocationWhereInput }) =>
+      inOrganization(String(where.organizationId)).filter(
+        ({ site }) => site.active === (where.active ?? true),
+      ).length,
+  );
+  const location = { findMany, findFirst, count };
+  const organization = {
+    findUnique: jest.fn(async () => ({ plan: 'PRO' })),
+    findUniqueOrThrow: jest.fn(async () => ({ plan: 'PRO' })),
+  };
   const transaction = jest.fn(
     async (
-      read: (tx: { location: typeof location }) => unknown,
+      read: (tx: {
+        location: typeof location;
+        organization: typeof organization;
+      }) => unknown,
       _options?: { isolationLevel?: string },
-    ) => read({ location }),
+    ) => read({ location, organization }),
   );
   const service = new LocationsService(
     {
       location,
+      organization,
       $transaction: transaction,
     } as unknown as PrismaService,
     {
@@ -135,6 +169,7 @@ describe('POS location context', () => {
     await expect(controller.posContext(cashier)).resolves.toEqual({
       locations: [main],
       checkoutLocationId: main.id,
+      hasOperationalSite: true,
     });
 
     // The same organization, seen by an organization-wide role: the principal
@@ -144,6 +179,7 @@ describe('POS location context', () => {
     await expect(wide.controller.posContext(admin)).resolves.toEqual({
       locations: [main, secondary],
       checkoutLocationId: main.id,
+      hasOperationalSite: true,
     });
     expect(transaction).toHaveBeenCalledTimes(1);
     expect(transaction).toHaveBeenCalledWith(expect.any(Function), {
@@ -156,6 +192,7 @@ describe('POS location context', () => {
     await expect(controller.posContext(cashier)).resolves.toEqual({
       locations: [secondary],
       checkoutLocationId: secondary.id,
+      hasOperationalSite: true,
     });
   });
 
@@ -164,11 +201,12 @@ describe('POS location context', () => {
     await expect(controller.posContext(cashier)).resolves.toEqual({
       locations: [main],
       checkoutLocationId: main.id,
+      hasOperationalSite: true,
     });
 
     const onlyWarehouse = fixture([main, warehouse], [warehouse.id]);
     await expect(onlyWarehouse.controller.posContext(cashier)).resolves.toEqual(
-      { locations: [], checkoutLocationId: null },
+      { locations: [], checkoutLocationId: null, hasOperationalSite: true },
     );
   });
 
@@ -181,12 +219,18 @@ describe('POS location context', () => {
       name: 'Norte',
       type: 'STORE',
       isDefault: false,
+      active: true,
+      deactivatedByPlan: false,
+      operational: true,
     };
     const storeB: Site = {
       id: 'd',
       name: 'Sur',
       type: 'STORE',
       isDefault: false,
+      active: true,
+      deactivatedByPlan: false,
+      operational: true,
     };
     const { controller } = fixture([warehousePrincipal, storeA, storeB], []);
     await expect(
@@ -194,6 +238,7 @@ describe('POS location context', () => {
     ).resolves.toEqual({
       locations: [storeA, storeB],
       checkoutLocationId: null,
+      hasOperationalSite: true,
     });
 
     // With exactly one of those stores reachable, it is the default again.
@@ -204,6 +249,7 @@ describe('POS location context', () => {
     await expect(restricted.controller.posContext(cashier)).resolves.toEqual({
       locations: [storeA],
       checkoutLocationId: storeA.id,
+      hasOperationalSite: true,
     });
   });
 
@@ -212,6 +258,7 @@ describe('POS location context', () => {
     await expect(controller.posContext(cashier)).resolves.toEqual({
       locations: [],
       checkoutLocationId: null,
+      hasOperationalSite: false,
     });
   });
 
@@ -222,6 +269,7 @@ describe('POS location context', () => {
     await expect(controller.posContext(cashier)).resolves.toEqual({
       locations: [secondary],
       checkoutLocationId: secondary.id,
+      hasOperationalSite: true,
     });
   });
 

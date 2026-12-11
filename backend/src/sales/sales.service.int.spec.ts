@@ -1031,6 +1031,22 @@ describe('SalesService — Integration (Numbering + Isolation)', () => {
     });
 
     it('sells from any authorized store of a multi-site organization', async () => {
+      // S12: the shared fixture org is BASIC (2 sites); this multi-store case
+      // needs its sites within the limit, so it rides on PRO (5).
+      await prisma.organization.update({
+        where: { id: fixture.orgAId },
+        data: { plan: 'PRO' },
+      });
+      // Earlier cases in this shared fixture added sites to org A; park them
+      // so the sites this case sells from are the ones within PRO.
+      await prisma.location.updateMany({
+        where: {
+          organizationId: fixture.orgAId,
+          isDefault: false,
+          active: true,
+        },
+        data: { active: false },
+      });
       const unique = `${Date.now()}-${Math.floor(Math.random() * 1e6)}`;
       const [store, otherStore] = await Promise.all([
         prisma.location.create({

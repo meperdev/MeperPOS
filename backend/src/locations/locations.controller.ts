@@ -126,6 +126,18 @@ class UpdateLocationDto {
   phone?: string | null;
 }
 
+class ChooseSitesToKeepDto {
+  @ApiProperty({
+    type: [String],
+    description:
+      'Active site ids to keep operating while over the plan sites limit; they must fit the limit and include at least one store, and the rest are deactivated by plan',
+  })
+  @IsArray()
+  @ArrayUnique()
+  @IsUUID('all', { each: true })
+  locationIds!: string[];
+}
+
 class ReplaceMembershipLocationsDto {
   @ApiProperty({
     type: [String],
@@ -179,6 +191,19 @@ export class LocationsController {
   })
   create(@CurrentUser() user: RequestUser, @Body() dto: CreateLocationDto) {
     return this.locations.create(user, dto);
+  }
+
+  @Post('locations/plan-choice')
+  @Roles(OrgRole.ADMIN)
+  @ApiOperation({
+    summary:
+      'Choose which active sites keep operating under the plan sites limit; the rest become inactive (deactivated by plan)',
+  })
+  chooseSitesToKeep(
+    @CurrentUser() user: RequestUser,
+    @Body() dto: ChooseSitesToKeepDto,
+  ) {
+    return this.locations.chooseSitesToKeep(user, dto.locationIds);
   }
 
   @Patch('locations/:id')

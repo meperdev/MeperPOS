@@ -101,6 +101,14 @@ model Location {
   name           String
   type           LocationType @default(STORE)
   isDefault      Boolean      @default(false)
+  /// S11: a site can be inactive (read-only; stock may only leave it).
+  /// The default site is never inactive — enforced by the
+  /// `Location_default_site_active_check` SQL constraint (see the
+  /// `active` migration), not expressible in Prisma.
+  active         Boolean      @default(true)
+  /// S12: set when the plan-choice deactivated this site, so an upgrade
+  /// reactivates exactly the sites the plan deactivated.
+  deactivatedByPlan Boolean   @default(false)
   /// Contact details printed on a receipt: optional, null until an
   /// administrator fills them in.
   address        String?      @db.VarChar(200)

@@ -1330,6 +1330,10 @@ export class LoansService {
                 orgId,
                 actor,
                 cancelIntent.originSite.locationId,
+                // Releasing a hold only undoes the initiation reservation;
+                // like a transfer cancellation it may touch a site that has
+                // since become non-operational (S11).
+                { allowNonOperational: true },
               )
             ).locationId;
           }

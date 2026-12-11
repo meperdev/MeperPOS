@@ -32,6 +32,8 @@ describe('Location access (HTTP integration)', () => {
     name: 'A',
     type: 'STORE',
     isDefault: true,
+    active: true,
+    deactivatedByPlan: false,
     address: null,
     phone: null,
   };
@@ -40,6 +42,8 @@ describe('Location access (HTTP integration)', () => {
     name: 'B',
     type: 'STORE',
     isDefault: false,
+    active: true,
+    deactivatedByPlan: false,
     address: null,
     phone: null,
   };
@@ -48,9 +52,15 @@ describe('Location access (HTTP integration)', () => {
     name: 'Other',
     type: 'STORE',
     isDefault: true,
+    active: true,
+    deactivatedByPlan: false,
     address: null,
     phone: null,
   };
+  // POS-context rows additionally carry the computed operational flag (S11).
+  const aPos = { ...a, operational: true };
+  const bPos = { ...b, operational: true };
+  const otherPos = { ...other, operational: true };
   /**
    * Inserts a fixture site. The `type` column arrives with this feature, so the
    * creation payload is written out instead of spreading a response shape that
@@ -93,7 +103,7 @@ describe('Location access (HTTP integration)', () => {
         data: {
           name: 'Pilot business',
           slug: slugs[0],
-          // PRO (max 3 sites) so the fixture's two seeded sites fit the
+          // PRO (max 5 sites) so the fixture's two seeded sites fit the
           // sites quota the create route now enforces (S9).
           plan: PlanType.PRO,
           locations: { create: [seeded(a), seeded(b)] },
@@ -303,7 +313,7 @@ describe('Location access (HTTP integration)', () => {
       .get(`/api/users/${id}/locations`)
       .set('Authorization', auth);
 
-  // The create route enforces the sites quota (S9): PRO allows 3 sites and
+  // The create route enforces the sites quota (S9): PRO allows 5 sites and
   // this fixture already seeds 2 (plus direct inserts). Cases that create
   // sites through the API temporarily release quota slots and restore the
   // second seeded site afterwards, so they keep proving the behaviour they
@@ -469,8 +479,9 @@ describe('Location access (HTTP integration)', () => {
   it('nominates the reachable principal store and lists stores only', async () => {
     await assign(admin, cashierId, [a.id]).expect(200, { locationIds: [a.id] });
     await get(cashier, 'pos-context').expect(200, {
-      locations: [a],
+      locations: [aPos],
       checkoutLocationId: a.id,
+      hasOperationalSite: true,
     });
     // A warehouse is never offered to the till, even when it is assigned.
     const bodegaId = randomUUID();
@@ -487,12 +498,14 @@ describe('Location access (HTTP integration)', () => {
       locationIds: [a.id, bodegaId],
     });
     await get(cashier, 'pos-context').expect(200, {
-      locations: [a],
+      locations: [aPos],
       checkoutLocationId: a.id,
+      hasOperationalSite: true,
     });
     await get(cashierInOtherOrg, 'pos-context').expect(200, {
-      locations: [other],
+      locations: [otherPos],
       checkoutLocationId: other.id,
+      hasOperationalSite: true,
     });
   });
 
@@ -508,8 +521,9 @@ describe('Location access (HTTP integration)', () => {
     try {
       await grant([other.id]).expect(200, { locationIds: [other.id] });
       await context().expect(200, {
-        locations: [other],
+        locations: [otherPos],
         checkoutLocationId: other.id,
+        hasOperationalSite: true,
       });
 
       await prisma.location.create({
@@ -518,18 +532,24 @@ describe('Location access (HTTP integration)', () => {
       // T3g: the principal store stays nominated while the caller reaches it;
       // adding a site no longer takes checkout away from it.
       await context().expect(200, {
-        locations: [other],
+        locations: [otherPos],
         checkoutLocationId: other.id,
+        hasOperationalSite: true,
       });
 
       await prisma.location.delete({ where: { id: addedId } });
       await context().expect(200, {
-        locations: [other],
+        locations: [otherPos],
         checkoutLocationId: other.id,
+        hasOperationalSite: true,
       });
 
       await grant([]).expect(200, { locationIds: [] });
-      await context().expect(200, { locations: [], checkoutLocationId: null });
+      await context().expect(200, {
+        locations: [],
+        checkoutLocationId: null,
+        hasOperationalSite: false,
+      });
     } finally {
       await prisma.location.deleteMany({ where: { id: addedId } });
       await grant([]).expect(200, { locationIds: [] });
@@ -543,7 +563,11 @@ describe('Location access (HTTP integration)', () => {
     });
     await get(superAdmin, 'pos-context')
       .set('x-organization-id', orgId)
-      .expect(200, { locations: [a, b], checkoutLocationId: a.id });
+      .expect(200, {
+        locations: [aPos, bPos],
+        checkoutLocationId: a.id,
+        hasOperationalSite: true,
+      });
   });
 
   it('serializes a role promotion behind the assignment replacement it overlaps', async () => {
@@ -825,7 +849,7 @@ describe('Location access (HTTP integration)', () => {
     );
     createdLocationIds.push(plain.id);
     expect(plain).toMatchObject({ address: null, phone: null });
-    // Free the last quota slot so the oversized creates below reach
+    // Free a quota slot so the oversized creates below reach
     // validation (400) instead of the plan-limit guard (403).
     await prisma.location.delete({ where: { id: plain.id } });
 
@@ -1014,19 +1038,19 @@ describe('Location access (HTTP integration)', () => {
 
   it('enforces the PRO sites quota on the create route, SuperAdmin included (S9)', async () => {
     await restoreSites();
-    const third = siteBody(
-      await createSite(admin, {
-        name: 'Sede tercera',
-        type: 'STORE',
-      }).expect(201),
-    );
-    createdLocationIds.push(third.id);
+    const created = [] as { id: string }[];
+    for (const name of ['Sede tercera', 'Sede cuarta', 'Sede quinta']) {
+      created.push(
+        siteBody(await createSite(admin, { name, type: 'STORE' }).expect(201)),
+      );
+    }
+    createdLocationIds.push(...created.map((site) => site.id));
     await expect(
       prisma.location.count({ where: { organizationId: orgId } }),
-    ).resolves.toBe(3);
+    ).resolves.toBe(5);
 
     const rejected = await createSite(admin, {
-      name: 'Sede cuarta',
+      name: 'Sede sexta',
       type: 'STORE',
     }).expect(403);
     // The global error filter serializes only the message; the full
@@ -1037,7 +1061,7 @@ describe('Location access (HTTP integration)', () => {
     });
 
     const superAdminRejected = await createSite(superAdmin, {
-      name: 'Sede cuarta del SuperAdmin',
+      name: 'Sede sexta del SuperAdmin',
       type: 'STORE',
     })
       .set('x-organization-id', orgId)
@@ -1048,10 +1072,10 @@ describe('Location access (HTTP integration)', () => {
 
     await expect(
       prisma.location.count({ where: { organizationId: orgId } }),
-    ).resolves.toBe(3);
+    ).resolves.toBe(5);
     await expect(
       prisma.location.count({
-        where: { organizationId: orgId, name: 'Sede cuarta' },
+        where: { organizationId: orgId, name: 'Sede sexta' },
       }),
     ).resolves.toBe(0);
     await restoreSites();

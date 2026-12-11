@@ -20,7 +20,7 @@ export const PLAN_LIMITS: Record<PlanType, PlanLimits> = {
     maxProducts: 1000,
     maxCustomers: -1,
     maxCashRegisters: 2,
-    maxLocations: 1,
+    maxLocations: 2,
     hasForceClose: false,
   },
   PRO: {
@@ -28,7 +28,7 @@ export const PLAN_LIMITS: Record<PlanType, PlanLimits> = {
     maxProducts: -1,
     maxCustomers: -1,
     maxCashRegisters: -1,
-    maxLocations: 3,
+    maxLocations: 5,
     hasForceClose: true,
   },
 };
@@ -47,4 +47,7 @@ export interface PlanLimitResult {
   limit: number;
   exceeded: boolean;
   warningAt: number; // 80%
+  /** Locations only (S12): active sites exceed the plan limit, so the org
+   * admin must choose which sites to keep (only the default operates). */
+  mustChoose?: boolean;
 }

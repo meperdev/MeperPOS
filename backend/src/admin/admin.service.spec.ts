@@ -59,6 +59,11 @@ describe('AdminService', () => {
       findMany: jest.fn(),
       updateMany: jest.fn(),
     },
+    location: {
+      count: jest.fn().mockResolvedValue(1),
+      findMany: jest.fn().mockResolvedValue([]),
+      updateMany: jest.fn(),
+    },
     expenseGroup: {
       create: jest.fn().mockResolvedValue({ id: 'group-1' }),
     },

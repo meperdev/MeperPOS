@@ -47,7 +47,7 @@ describe('PlanLimitService', () => {
       expect(PLAN_LIMITS.BASIC.maxProducts).toBe(1000);
       expect(PLAN_LIMITS.BASIC.maxCustomers).toBe(-1);
       expect(PLAN_LIMITS.BASIC.maxCashRegisters).toBe(2);
-      expect(PLAN_LIMITS.BASIC.maxLocations).toBe(1);
+      expect(PLAN_LIMITS.BASIC.maxLocations).toBe(2);
       expect(PLAN_LIMITS.BASIC.hasForceClose).toBe(false);
     });
 
@@ -56,7 +56,7 @@ describe('PlanLimitService', () => {
       expect(PLAN_LIMITS.PRO.maxProducts).toBe(-1);
       expect(PLAN_LIMITS.PRO.maxCustomers).toBe(-1);
       expect(PLAN_LIMITS.PRO.maxCashRegisters).toBe(-1);
-      expect(PLAN_LIMITS.PRO.maxLocations).toBe(3);
+      expect(PLAN_LIMITS.PRO.maxLocations).toBe(5);
       expect(PLAN_LIMITS.PRO.hasForceClose).toBe(true);
     });
 
@@ -126,28 +126,37 @@ describe('PlanLimitService', () => {
 
     it('counts sites against the locations limit on BASIC and PRO', async () => {
       prismaMock.organization.findUnique.mockResolvedValue({ plan: 'BASIC' });
-      prismaMock.location.count.mockResolvedValue(1);
+      prismaMock.location.count.mockResolvedValue(2);
 
       await expect(
         service.getLimitStatus('locations', 'org-1'),
       ).resolves.toMatchObject({
         type: 'locations',
-        current: 1,
-        limit: 1,
+        current: 2,
+        limit: 2,
         exceeded: true,
+        mustChoose: false,
       });
 
       prismaMock.organization.findUnique.mockResolvedValue({ plan: 'PRO' });
-      prismaMock.location.count.mockResolvedValue(3);
+      prismaMock.location.count.mockResolvedValue(5);
 
       await expect(
         service.getLimitStatus('locations', 'org-2'),
       ).resolves.toMatchObject({
         type: 'locations',
-        current: 3,
-        limit: 3,
+        current: 5,
+        limit: 5,
         exceeded: true,
+        mustChoose: false,
       });
+
+      // Strictly over the limit forces the admin choice (S12).
+      prismaMock.organization.findUnique.mockResolvedValue({ plan: 'BASIC' });
+      prismaMock.location.count.mockResolvedValue(3);
+      await expect(
+        service.getLimitStatus('locations', 'org-3'),
+      ).resolves.toMatchObject({ current: 3, limit: 2, mustChoose: true });
     });
 
     it('returns exceeded for missing organization', async () => {
@@ -205,15 +214,14 @@ describe('PlanLimitService', () => {
       });
     });
 
-    it('counts every site of the org (Location has no active column yet)', async () => {
+    it('counts active sites of the org (S11)', async () => {
       prismaMock.location.count.mockResolvedValue(2);
 
       const result = await service.count('locations', 'org-1');
 
       expect(result).toBe(2);
-      // T8 adds Location.active and will switch this count to active only.
       expect(prismaMock.location.count).toHaveBeenCalledWith({
-        where: { organizationId: 'org-1' },
+        where: { organizationId: 'org-1', active: true },
       });
     });
 
@@ -359,7 +367,7 @@ describe('PlanLimitService', () => {
     it('counts every site for the locations quota', async () => {
       const tx = makeTx();
       tx.organization.findUnique.mockResolvedValue({ plan: 'BASIC' });
-      tx.location.count.mockResolvedValue(1);
+      tx.location.count.mockResolvedValue(2);
 
       const error = await service
         .assertCanCreateWithinTx(tx as never, 'locations', 'org-1')
@@ -368,13 +376,13 @@ describe('PlanLimitService', () => {
       expect(error).toBeInstanceOf(ForbiddenException);
       expect((error as ForbiddenException).getResponse()).toMatchObject({
         message: 'Plan limit exceeded for locations',
-        limit: 1,
-        current: 1,
+        limit: 2,
+        current: 2,
         exceeded: true,
         type: 'locations',
       });
       expect(tx.location.count).toHaveBeenCalledWith({
-        where: { organizationId: 'org-1' },
+        where: { organizationId: 'org-1', active: true },
       });
     });
 

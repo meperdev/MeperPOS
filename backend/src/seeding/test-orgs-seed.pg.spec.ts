@@ -457,8 +457,8 @@ describeWithDatabase('test organizations seed writer (PostgreSQL)', () => {
     expect(result.stdout).toContain('plan limit products: 12/1000');
     expect(result.stdout).toContain('plan limit cashRegisters: 2/2');
     expect(result.stdout).toContain('plan limit users: 1/5');
-    expect(result.stdout).toContain('plan limit locations: 1/1');
-    expect(result.stdout).toContain('plan limit locations: 2/3');
+    expect(result.stdout).toContain('plan limit locations: 1/2');
+    expect(result.stdout).toContain('plan limit locations: 2/5');
     expect(result.stdout).toContain('plan limit products: 26 (sin límite)');
   });
 });

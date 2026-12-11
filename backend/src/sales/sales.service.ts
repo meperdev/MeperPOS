@@ -819,6 +819,7 @@ export class SalesService {
     userId: string,
     organizationId: string,
     locationId?: string,
+    options: { allowNonOperational?: boolean } = {},
   ) {
     // The explicit site, else the organization default: both are the site the
     // sale writes to, so both take the same authorization. Omitting the field
@@ -841,6 +842,7 @@ export class SalesService {
     // a warehouse is not a till.
     return resolveWritableSiteWithin(tx, user, siteId, {
       requireStore: true,
+      allowNonOperational: options.allowNonOperational,
     });
   }
 
@@ -1095,12 +1097,18 @@ export class SalesService {
       const locationId = existingSale.originSite?.locationId;
       await this.prisma.$transaction(async (tx) => {
         if (locationId !== undefined) {
+          // L11: cancelling restores the stock the sale took from its origin
+          // site, so it is an undo leg like a transfer cancellation: the
+          // origin may have become non-operational since the sale, and that
+          // must not strand the money and stock. Authorization and the
+          // store rule still apply; only the operational gate is skipped.
           await this.resolveSaleLocation(
             tx,
             user,
             userId,
             organizationId,
             locationId,
+            { allowNonOperational: true },
           );
         }
         // Sale has no version column. Claim its expected state before effects;

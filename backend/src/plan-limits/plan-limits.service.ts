@@ -58,6 +58,7 @@ export class PlanLimitService {
         limit: -1,
         exceeded: false,
         warningAt: Number.POSITIVE_INFINITY,
+        ...(type === 'locations' ? { mustChoose: false } : {}),
       };
     }
 
@@ -69,6 +70,9 @@ export class PlanLimitService {
       limit,
       exceeded: current >= limit,
       warningAt,
+      // S12: strictly over the limit (not merely at it) is what forces the
+      // admin choice; at the limit every active site still operates.
+      ...(type === 'locations' ? { mustChoose: current > limit } : {}),
     };
   }
 
@@ -114,10 +118,9 @@ export class PlanLimitService {
         });
         break;
       case 'locations':
-        // Location has no `active` column yet, so every site of the org
-        // counts. T8 adds `active` and switches this count to active only.
+        // S11: only active sites count against the sites quota.
         value = await this.prisma.location.count({
-          where: { organizationId },
+          where: { organizationId, active: true },
         });
         break;
     }
@@ -241,8 +244,10 @@ export class PlanLimitService {
           where: { organizationId, active: true },
         });
       case 'locations':
-        // See `count`: Location has no `active` column yet (T8 adds it).
-        return tx.location.count({ where: { organizationId } });
+        // See `count`: only active sites count (S11).
+        return tx.location.count({
+          where: { organizationId, active: true },
+        });
     }
   }
 
