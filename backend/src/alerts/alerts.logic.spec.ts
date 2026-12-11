@@ -267,6 +267,29 @@ describe('alerts.logic — billing and limits', () => {
     });
   });
 
+  it('reports the sites limit at capacity with the sedes label (S9)', () => {
+    const [alert] = buildAlerts(
+      signals({
+        limits: [
+          {
+            type: 'locations',
+            current: 1,
+            limit: 1,
+            exceeded: true,
+            warningAt: 1,
+          },
+        ],
+      }),
+    );
+
+    expect(alert).toMatchObject({
+      id: 'limits:locations:at-limit',
+      severity: 'warning',
+      title: 'Alcanzaste el límite de sedes',
+      detail: 'Usas 1 de 1. Para agregar más, actualiza tu plan.',
+    });
+  });
+
   it('separates at-limit from over-limit and skips unlimited plans', () => {
     const alerts = buildAlerts(
       signals({

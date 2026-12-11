@@ -3,7 +3,7 @@ import type { Server } from 'node:http';
 import type { INestApplication } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import { Test } from '@nestjs/testing';
-import { OrgRole, Prisma, PrismaClient } from '@prisma/client';
+import { OrgRole, PlanType, Prisma, PrismaClient } from '@prisma/client';
 import request, { type Response } from 'supertest';
 import { configureApp, configureErrorHandling } from '../app-configuration';
 import { AppModule } from '../app.module';
@@ -93,6 +93,9 @@ describe('Location access (HTTP integration)', () => {
         data: {
           name: 'Pilot business',
           slug: slugs[0],
+          // PRO (max 3 sites) so the fixture's two seeded sites fit the
+          // sites quota the create route now enforces (S9).
+          plan: PlanType.PRO,
           locations: { create: [seeded(a), seeded(b)] },
         },
       }),
@@ -100,6 +103,7 @@ describe('Location access (HTTP integration)', () => {
         data: {
           name: 'Separate business',
           slug: slugs[1],
+          plan: PlanType.PRO,
           locations: { create: [seeded(other)] },
         },
       }),
@@ -298,6 +302,48 @@ describe('Location access (HTTP integration)', () => {
     request(app.getHttpServer())
       .get(`/api/users/${id}/locations`)
       .set('Authorization', auth);
+
+  // The create route enforces the sites quota (S9): PRO allows 3 sites and
+  // this fixture already seeds 2 (plus direct inserts). Cases that create
+  // sites through the API temporarily release quota slots and restore the
+  // second seeded site afterwards, so they keep proving the behaviour they
+  // were written for instead of tripping the quota.
+  let secondSiteRemoved = false;
+  const deleteCreatedSites = async () => {
+    if (createdLocationIds.length > 0) {
+      await prisma.location.deleteMany({
+        where: { id: { in: [...createdLocationIds] } },
+      });
+      createdLocationIds.length = 0;
+    }
+  };
+  const restoreSecondSite = async () => {
+    if (!secondSiteRemoved) return;
+    await prisma.location.create({
+      data: {
+        id: b.id,
+        organizationId: orgId,
+        name: b.name,
+        type: 'STORE',
+        isDefault: false,
+      },
+    });
+    secondSiteRemoved = false;
+  };
+  const freeSitesQuota = async () => {
+    await deleteCreatedSites();
+    const bExists = await prisma.location.count({
+      where: { id: b.id, organizationId: orgId },
+    });
+    if (bExists > 0) {
+      await prisma.location.delete({ where: { id: b.id } });
+      secondSiteRemoved = true;
+    }
+  };
+  const restoreSites = async () => {
+    await deleteCreatedSites();
+    await restoreSecondSite();
+  };
 
   type SiteBody = {
     id: string;
@@ -666,6 +712,7 @@ describe('Location access (HTTP integration)', () => {
       data: { role: OrgRole.CASHIER },
     });
     await assign(admin, cashierId, [a.id]).expect(200, { locationIds: [a.id] });
+    await freeSitesQuota();
 
     const warehouse = siteBody(
       await createSite(admin, {
@@ -721,9 +768,11 @@ describe('Location access (HTTP integration)', () => {
       type: 'STORE',
     });
     await get(cashier, warehouse.id).expect(404);
+    await restoreSites();
   });
 
   it('stores, trims and clears the contact details of a site', async () => {
+    await freeSitesQuota();
     const created = siteBody(
       await createSite(admin, {
         name: 'Sucursal con contacto',
@@ -776,6 +825,9 @@ describe('Location access (HTTP integration)', () => {
     );
     createdLocationIds.push(plain.id);
     expect(plain).toMatchObject({ address: null, phone: null });
+    // Free the last quota slot so the oversized creates below reach
+    // validation (400) instead of the plan-limit guard (403).
+    await prisma.location.delete({ where: { id: plain.id } });
 
     // The bounds follow the columns: 200 characters for the address, 40 for
     // the phone.
@@ -803,9 +855,11 @@ describe('Location access (HTTP integration)', () => {
         where: { name: 'Sucursal larga', organizationId: orgId },
       }),
     ).resolves.toBe(0);
+    await restoreSites();
   });
 
   it('refuses a duplicate site name in the same organization, ignoring case and spacing', async () => {
+    await freeSitesQuota();
     const created = siteBody(
       await createSite(admin, {
         name: '  Bodega réplica  ',
@@ -825,6 +879,12 @@ describe('Location access (HTTP integration)', () => {
     expect(duplicate.body).toMatchObject({
       message: 'A location with this name already exists',
     });
+    await expect(
+      prisma.location.count({ where: { organizationId: orgId } }),
+    ).resolves.toBe(before);
+
+    // The rename collision needs the second seeded site back.
+    await restoreSecondSite();
     const renameCollision = await patchSite(admin, b.id, {
       name: 'bodega réplica',
     }).expect(409);
@@ -833,7 +893,7 @@ describe('Location access (HTTP integration)', () => {
     });
     await expect(
       prisma.location.count({ where: { organizationId: orgId } }),
-    ).resolves.toBe(before);
+    ).resolves.toBe(before + 1);
 
     // The unique name is per organization, not global.
     const elsewhere = siteBody(
@@ -845,6 +905,7 @@ describe('Location access (HTTP integration)', () => {
         .expect(201),
     );
     createdLocationIds.push(elsewhere.id);
+    await restoreSites();
   });
 
   it('rejects a blank, oversized or unknown site definition', async () => {
@@ -949,5 +1010,50 @@ describe('Location access (HTTP integration)', () => {
       locationIds: [],
       orgWideAccess: false,
     });
+  });
+
+  it('enforces the PRO sites quota on the create route, SuperAdmin included (S9)', async () => {
+    await restoreSites();
+    const third = siteBody(
+      await createSite(admin, {
+        name: 'Sede tercera',
+        type: 'STORE',
+      }).expect(201),
+    );
+    createdLocationIds.push(third.id);
+    await expect(
+      prisma.location.count({ where: { organizationId: orgId } }),
+    ).resolves.toBe(3);
+
+    const rejected = await createSite(admin, {
+      name: 'Sede cuarta',
+      type: 'STORE',
+    }).expect(403);
+    // The global error filter serializes only the message; the full
+    // guard-shaped payload is asserted on the exception in
+    // locations.quota.int.spec.ts.
+    expect(rejected.body).toMatchObject({
+      message: 'Plan limit exceeded for locations',
+    });
+
+    const superAdminRejected = await createSite(superAdmin, {
+      name: 'Sede cuarta del SuperAdmin',
+      type: 'STORE',
+    })
+      .set('x-organization-id', orgId)
+      .expect(403);
+    expect(superAdminRejected.body).toMatchObject({
+      message: 'Plan limit exceeded for locations',
+    });
+
+    await expect(
+      prisma.location.count({ where: { organizationId: orgId } }),
+    ).resolves.toBe(3);
+    await expect(
+      prisma.location.count({
+        where: { organizationId: orgId, name: 'Sede cuarta' },
+      }),
+    ).resolves.toBe(0);
+    await restoreSites();
   });
 });

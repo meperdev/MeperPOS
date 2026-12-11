@@ -64,6 +64,8 @@ const limitsData = {
   limits: [
     { type: "users" as const, current: 2, limit: 5, exceeded: false, warningAt: 4 },
     { type: "products" as const, current: 3, limit: 10, exceeded: false, warningAt: 8 },
+    { type: "customers" as const, current: 123, limit: -1, exceeded: false, warningAt: 0 },
+    { type: "locations" as const, current: 1, limit: 3, exceeded: false, warningAt: 2 },
   ],
 };
 
@@ -148,6 +150,16 @@ describe("Billing settings page", () => {
     expect(
       screen.getByRole("button", { name: "Registrar pago" }),
     ).toBeInTheDocument();
+  });
+
+  it("shows the sites usage bar and Ilimitado for an unlimited limit (S9)", () => {
+    mockQueries();
+    render(<BillingSettingsPage />);
+
+    expect(screen.getByText("Sedes")).toBeInTheDocument();
+    expect(screen.getByText("1 / 3")).toBeInTheDocument();
+    expect(screen.getByText("Clientes")).toBeInTheDocument();
+    expect(screen.getByText("Ilimitado")).toBeInTheDocument();
   });
 
   it("shows a limits error card when only plan-limits fail while plan and payments still render (S9)", async () => {

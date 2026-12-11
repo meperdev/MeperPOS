@@ -9,9 +9,10 @@ jest.setTimeout(60_000);
 
 /**
  * S-05 against the real test database (meperpos_test via global setup):
- * two concurrent creates at quota-1 for products (99/100), customers
- * (49/50) and users (2/3) — exactly one succeeds, the other is rejected
- * with the guard's 403, and the final count stays at the limit.
+ * two concurrent creates at quota-1 for products (999/1000) and users
+ * (4/5) — exactly one succeeds, the other is rejected with the guard's
+ * 403, and the final count stays at the limit. Customers are unlimited
+ * on BASIC, so both concurrent customer creates succeed.
  */
 describe('Plan quotas — entity concurrency (integration)', () => {
   let prisma: PrismaClient;
@@ -74,7 +75,7 @@ describe('Plan quotas — entity concurrency (integration)', () => {
     categoryId = category.id;
 
     await prisma.product.createMany({
-      data: Array.from({ length: 99 }, (_, i) => ({
+      data: Array.from({ length: 999 }, (_, i) => ({
         name: `Seed product ${i + 1}`,
         sku: `quota-seed-${stamp}-${i + 1}`,
         costPrice: 100,
@@ -86,17 +87,8 @@ describe('Plan quotas — entity concurrency (integration)', () => {
       })),
     });
 
-    await prisma.customer.createMany({
-      data: Array.from({ length: 49 }, (_, i) => ({
-        name: `Seed customer ${i + 1}`,
-        documentType: 'CC',
-        documentNumber: `quota-seed-${stamp}-${i + 1}`,
-        organizationId: customersOrgId,
-      })),
-    });
-
     await prisma.user.createMany({
-      data: [1, 2].map((n) => ({
+      data: [1, 2, 3, 4].map((n) => ({
         email: `quota-seed-user-${stamp}-${n}@example.com`,
         password: 'seed-hash-not-a-credential',
         name: `Seed user ${n}`,
@@ -162,7 +154,7 @@ describe('Plan quotas — entity concurrency (integration)', () => {
     expect(rejected[0].reason).toBeInstanceOf(ForbiddenException);
   };
 
-  it('two concurrent product creates at 99/100: exactly one succeeds, final count 100', async () => {
+  it('two concurrent product creates at 999/1000: exactly one succeeds, final count 1000', async () => {
     const create = (n: number) =>
       products.create(
         {
@@ -186,10 +178,10 @@ describe('Plan quotas — entity concurrency (integration)', () => {
       await prisma.product.count({
         where: { organizationId: productsOrgId, active: true },
       }),
-    ).toBe(100);
+    ).toBe(1000);
   });
 
-  it('two concurrent customer creates at 49/50: exactly one succeeds, final count 50', async () => {
+  it('two concurrent customer creates on BASIC (unlimited customers) both succeed', async () => {
     const create = (n: number) =>
       customers.create(
         {
@@ -201,16 +193,16 @@ describe('Plan quotas — entity concurrency (integration)', () => {
       );
 
     const results = await Promise.allSettled([create(1), create(2)]);
-    expectOneWinOneForbidden(results);
+    expect(results.filter((r) => r.status === 'fulfilled')).toHaveLength(2);
 
     expect(
       await prisma.customer.count({
         where: { organizationId: customersOrgId, active: true },
       }),
-    ).toBe(50);
+    ).toBe(2);
   });
 
-  it('two concurrent user creates at 2/3: exactly one succeeds, final count 3', async () => {
+  it('two concurrent user creates at 4/5: exactly one succeeds, final count 5', async () => {
     const create = (n: number) =>
       users.create(
         {
@@ -229,6 +221,6 @@ describe('Plan quotas — entity concurrency (integration)', () => {
       await prisma.organizationUser.count({
         where: { organizationId: usersOrgId },
       }),
-    ).toBe(3);
+    ).toBe(5);
   });
 });

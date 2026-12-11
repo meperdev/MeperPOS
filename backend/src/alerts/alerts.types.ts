@@ -47,7 +47,7 @@ export interface AlertSignals {
   now: Date;
   organization: AlertOrganization | null;
   limits: Array<{
-    type: 'users' | 'products' | 'customers' | 'cashRegisters';
+    type: 'users' | 'products' | 'customers' | 'cashRegisters' | 'locations';
     current: number;
     limit: number;
     exceeded: boolean;

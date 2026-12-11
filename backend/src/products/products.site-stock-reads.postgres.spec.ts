@@ -88,7 +88,10 @@ const USER_SHAPE = { tokenVersion: 0, isSuperAdmin: false } as const;
         { uploadImage: jest.fn() } as never,
         { invalidateCache: jest.fn() } as never,
       );
-      locations = new LocationsService(prismaService);
+      locations = new LocationsService(prismaService, {
+        assertCanCreateWithinTx: jest.fn().mockResolvedValue(undefined),
+        invalidateCache: jest.fn(),
+      } as never);
       controller = new ProductsController(products, locations);
 
       const unique = `${label}-${randomUUID()}`;

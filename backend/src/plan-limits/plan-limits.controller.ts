@@ -33,6 +33,7 @@ export class PlanLimitsController {
       'products',
       'customers',
       'cashRegisters',
+      'locations',
     ];
 
     const limits = await Promise.all(

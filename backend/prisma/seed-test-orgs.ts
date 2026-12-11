@@ -1715,6 +1715,7 @@ const LIMIT_TYPES = [
   'products',
   'customers',
   'cashRegisters',
+  'locations',
 ] as const;
 
 async function verifyOrganization(
@@ -1812,12 +1813,14 @@ async function verifyOrganization(
     products,
     customers,
     cashRegisters,
+    locations,
   };
   const limitByType: Record<(typeof LIMIT_TYPES)[number], number> = {
     users: limits.maxUsers,
     products: limits.maxProducts,
     customers: limits.maxCustomers,
     cashRegisters: limits.maxCashRegisters,
+    locations: limits.maxLocations,
   };
   for (const type of LIMIT_TYPES) {
     const limit = limitByType[type];

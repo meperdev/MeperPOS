@@ -7,8 +7,8 @@ jest.setTimeout(30_000);
 
 /**
  * S-05/S-06 against the real test database (meperpos_test via global setup).
- * BASIC allows exactly 1 active cash register, which makes the race
- * observable with two concurrent creates and no seeding of 100 rows.
+ * BASIC allows exactly 2 active cash registers, which makes the race
+ * observable with two concurrent creates and no seeding of 1000 rows.
  */
 describe('Plan quotas — concurrency and cache invalidation (integration)', () => {
   let prisma: PrismaClient;
@@ -64,10 +64,19 @@ describe('Plan quotas — concurrency and cache invalidation (integration)', () 
     expect(created.organizationId).toBe(orgCId);
     await expect(
       planLimits.checkLimit('cashRegisters', orgCId),
-    ).resolves.toMatchObject({ allowed: false, current: 1, limit: 1 });
+    ).resolves.toMatchObject({ allowed: true, current: 1, limit: 2 });
+
+    const second = await cashRegisters.create({ name: 'Caja segunda' }, orgCId);
+    expect(second.name).toBe('Caja segunda');
+    await expect(
+      planLimits.checkLimit('cashRegisters', orgCId),
+    ).resolves.toMatchObject({ allowed: false, current: 2, limit: 2 });
   });
 
   it('two concurrent creates at quota-1: exactly one succeeds (S-05)', async () => {
+    await prisma.cashRegister.create({
+      data: { name: 'Caja inicial', organizationId: orgAId },
+    });
     const results = await Promise.allSettled([
       cashRegisters.create({ name: 'Caja concurrente 1' }, orgAId),
       cashRegisters.create({ name: 'Caja concurrente 2' }, orgAId),
@@ -82,24 +91,27 @@ describe('Plan quotas — concurrency and cache invalidation (integration)', () 
     const active = await prisma.cashRegister.count({
       where: { organizationId: orgAId, active: true },
     });
-    expect(active).toBe(1);
+    expect(active).toBe(2);
   });
 
   it('removing a cash register frees the quota immediately, without waiting for the 60s cache (S-06)', async () => {
     const seeded = await prisma.cashRegister.create({
       data: { name: 'Caja a retirar', organizationId: orgBId },
     });
+    await prisma.cashRegister.create({
+      data: { name: 'Caja que queda', organizationId: orgBId },
+    });
 
     // Prime the per-process cache at the BASIC limit.
     await expect(
       planLimits.checkLimit('cashRegisters', orgBId),
-    ).resolves.toMatchObject({ allowed: false, current: 1, limit: 1 });
+    ).resolves.toMatchObject({ allowed: false, current: 2, limit: 2 });
 
     await cashRegisters.remove(seeded.id, orgBId);
 
     await expect(
       planLimits.checkLimit('cashRegisters', orgBId),
-    ).resolves.toMatchObject({ allowed: true, current: 0, limit: 1 });
+    ).resolves.toMatchObject({ allowed: true, current: 1, limit: 2 });
 
     const created = await cashRegisters.create(
       { name: 'Caja repuesta' },

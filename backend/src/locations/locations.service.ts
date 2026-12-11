@@ -9,6 +9,7 @@ import { LocationType, OrgRole, Prisma } from '@prisma/client';
 import type { RequestUser } from '../common/interfaces/request-user.interface';
 import { PrismaService } from '../prisma/prisma.service';
 import { hasEffectiveRole } from '../common/guards/role-hierarchy';
+import { PlanLimitService } from '../plan-limits/plan-limits.service';
 
 /**
  * The site shape every location response shares — directory, detail, create,
@@ -84,7 +85,10 @@ function isDuplicateSiteName(error: unknown): boolean {
 
 @Injectable()
 export class LocationsService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly planLimitService: PlanLimitService,
+  ) {}
 
   list(user: RequestUser) {
     return this.prisma.location.findMany({
@@ -155,19 +159,31 @@ export class LocationsService {
    */
   async create(actor: RequestUser, input: CreateLocationInput) {
     const organizationId = this.requireAdmin(actor);
+    let created;
     try {
-      return await this.prisma.location.create({
-        data: {
+      // S9/S-05: re-check the sites quota inside the write transaction,
+      // under the per-organization advisory lock, so concurrent creates
+      // cannot both take the last slot. The route guard already checked,
+      // but two racing creates can both pass it at quota-1.
+      created = await this.prisma.$transaction(async (tx) => {
+        await this.planLimitService.assertCanCreateWithinTx(
+          tx,
+          'locations',
           organizationId,
-          name: input.name,
-          type: input.type ?? LocationType.STORE,
-          // A created site is never the principal site: that one is owned by
-          // provisioning and keeps the organization's default topology.
-          isDefault: false,
-          address: input.address ?? null,
-          phone: input.phone ?? null,
-        },
-        select: siteFields,
+        );
+        return tx.location.create({
+          data: {
+            organizationId,
+            name: input.name,
+            type: input.type ?? LocationType.STORE,
+            // A created site is never the principal site: that one is owned by
+            // provisioning and keeps the organization's default topology.
+            isDefault: false,
+            address: input.address ?? null,
+            phone: input.phone ?? null,
+          },
+          select: siteFields,
+        });
       });
     } catch (error) {
       if (isDuplicateSiteName(error)) {
@@ -175,6 +191,8 @@ export class LocationsService {
       }
       throw error;
     }
+    this.planLimitService.invalidateCache('locations', organizationId);
+    return created;
   }
 
   /** Renames a site and/or changes its type, always inside the active tenant. */

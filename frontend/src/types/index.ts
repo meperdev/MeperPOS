@@ -759,7 +759,7 @@ export interface SkippedDuplicateItem {
 }
 
 export interface PlanLimit {
-  type: "users" | "products" | "customers" | "cashRegisters";
+  type: "users" | "products" | "customers" | "cashRegisters" | "locations";
   current: number;
   limit: number;
   exceeded: boolean;

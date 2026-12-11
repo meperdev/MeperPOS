@@ -75,8 +75,12 @@ describe('AlertsService', () => {
 
     await service.list(user());
 
-    expect(planLimits.getLimitStatus).toHaveBeenCalledTimes(4);
+    expect(planLimits.getLimitStatus).toHaveBeenCalledTimes(5);
     expect(planLimits.getLimitStatus).toHaveBeenCalledWith('users', 'org-1');
+    expect(planLimits.getLimitStatus).toHaveBeenCalledWith(
+      'locations',
+      'org-1',
+    );
     expect(prisma.product.findMany).toHaveBeenCalledWith(
       expect.objectContaining({
         where: expect.objectContaining({
@@ -191,7 +195,7 @@ describe('AlertsService', () => {
       });
 
     await expect(service.list(user())).resolves.toEqual([]);
-    expect(planLimits.getLimitStatus).toHaveBeenCalledTimes(4);
+    expect(planLimits.getLimitStatus).toHaveBeenCalledTimes(5);
   });
 
   it('does not let a failing tasks query empty the feed', async () => {

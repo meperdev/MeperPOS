@@ -20,7 +20,13 @@ const url = process.env.MULTI_VERIFY_URL;
 (url ? describe : describe.skip)('Independent multisedes release', () => {
   const db = new PrismaClient({ datasourceUrl: url });
   const seq = new SequenceService();
-  const sites = new LocationsService(db as never);
+  const sites = new LocationsService(
+    db as never,
+    {
+      assertCanCreateWithinTx: jest.fn().mockResolvedValue(undefined),
+      invalidateCache: jest.fn(),
+    } as never,
+  );
   const sales = new SalesService(
     db as never,
     new CacheService(),

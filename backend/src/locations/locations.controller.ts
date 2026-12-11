@@ -37,6 +37,8 @@ import { RolesGuard } from '../common/guards/roles.guard';
 import { AdminOrganizationInterceptor } from '../common/interceptors/admin-organization.interceptor';
 import { AuditInterceptor } from '../common/interceptors/audit.interceptor';
 import type { RequestUser } from '../common/interfaces/request-user.interface';
+import { PlanLimitGuard } from '../plan-limits/plan-limits.guard';
+import { PlanLimit } from '../plan-limits/plan-limits.decorator';
 import { LocationsService } from './locations.service';
 
 /** Trimmed before validation so a padded name cannot be stored twice. */
@@ -139,7 +141,7 @@ class ReplaceMembershipLocationsDto {
 @ApiBearerAuth()
 @Controller()
 @Roles(OrgRole.ADMIN, OrgRole.CASHIER, OrgRole.INVENTORY_USER)
-@UseGuards(JwtAuthGuard, RolesGuard, OrganizationRequiredGuard)
+@UseGuards(JwtAuthGuard, RolesGuard, OrganizationRequiredGuard, PlanLimitGuard)
 @UseInterceptors(AdminOrganizationInterceptor)
 export class LocationsController {
   constructor(private readonly locations: LocationsService) {}
@@ -171,6 +173,7 @@ export class LocationsController {
 
   @Post('locations')
   @Roles(OrgRole.ADMIN)
+  @PlanLimit('locations')
   @ApiOperation({
     summary: 'Create a store or warehouse in the selected organization',
   })

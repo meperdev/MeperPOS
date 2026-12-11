@@ -91,7 +91,10 @@ const MESSAGES = {
         { uploadImage: jest.fn() } as never,
         { invalidateCache: jest.fn() } as never,
       );
-      const locations = new LocationsService(prismaService);
+      const locations = new LocationsService(prismaService, {
+        assertCanCreateWithinTx: jest.fn().mockResolvedValue(undefined),
+        invalidateCache: jest.fn(),
+      } as never);
       controller = new ProductsController(products, locations);
 
       const unique = `${label}-${randomUUID()}`;

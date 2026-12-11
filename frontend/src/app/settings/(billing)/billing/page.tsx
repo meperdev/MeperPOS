@@ -26,6 +26,7 @@ import {
   Users,
   Package,
   UserCircle,
+  Building2,
   Store,
   Calendar,
   Shield,
@@ -39,6 +40,7 @@ const typeLabels: Record<string, string> = {
   products: "Productos",
   customers: "Clientes",
   cashRegisters: "Cajas",
+  locations: "Sedes",
 };
 
 const typeIcons: Record<string, React.ReactNode> = {
@@ -46,6 +48,7 @@ const typeIcons: Record<string, React.ReactNode> = {
   products: <Package className="w-4 h-4" />,
   customers: <UserCircle className="w-4 h-4" />,
   cashRegisters: <Store className="w-4 h-4" />,
+  locations: <Building2 className="w-4 h-4" />,
 };
 
 const statusConfig: Record<

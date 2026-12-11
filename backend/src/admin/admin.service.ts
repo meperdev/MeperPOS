@@ -491,21 +491,27 @@ export class AdminService {
       );
     }
 
-    const cashRegistersDisabled =
-      counts.cashRegisters > basicLimits.maxCashRegisters
-        ? selectCashRegistersToDisable(
-            await tx.cashRegister.findMany({
-              where: { organizationId, active: true },
-              select: { id: true, isDefault: true, createdAt: true },
-            }),
-            basicLimits.maxCashRegisters,
-          )
-        : [];
+    // -1 means unlimited: nothing can be over it.
+    const overLimit = (count: number, limit: number) =>
+      limit !== -1 && count > limit;
+
+    const cashRegistersDisabled = overLimit(
+      counts.cashRegisters,
+      basicLimits.maxCashRegisters,
+    )
+      ? selectCashRegistersToDisable(
+          await tx.cashRegister.findMany({
+            where: { organizationId, active: true },
+            select: { id: true, isDefault: true, createdAt: true },
+          }),
+          basicLimits.maxCashRegisters,
+        )
+      : [];
 
     return {
-      usersOverLimit: counts.users > basicLimits.maxUsers,
-      productsOverLimit: counts.products > basicLimits.maxProducts,
-      customersOverLimit: counts.customers > basicLimits.maxCustomers,
+      usersOverLimit: overLimit(counts.users, basicLimits.maxUsers),
+      productsOverLimit: overLimit(counts.products, basicLimits.maxProducts),
+      customersOverLimit: overLimit(counts.customers, basicLimits.maxCustomers),
       cashRegistersDisabled,
     };
   }

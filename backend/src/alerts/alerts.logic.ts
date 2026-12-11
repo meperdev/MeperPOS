@@ -53,6 +53,7 @@ const LIMIT_LABELS: Record<AlertSignals['limits'][number]['type'], string> = {
   products: 'productos',
   customers: 'clientes',
   cashRegisters: 'cajas',
+  locations: 'sedes',
 };
 
 const SEVERITY_RANK: Record<AlertSeverity, number> = {

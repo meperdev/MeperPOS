@@ -5,6 +5,7 @@ export interface PlanLimits {
   maxProducts: number;
   maxCustomers: number;
   maxCashRegisters: number;
+  maxLocations: number;
   hasForceClose: boolean;
 }
 
@@ -15,10 +16,11 @@ export interface PlanLimits {
  */
 export const PLAN_LIMITS: Record<PlanType, PlanLimits> = {
   BASIC: {
-    maxUsers: 3,
-    maxProducts: 100,
-    maxCustomers: 50,
-    maxCashRegisters: 1,
+    maxUsers: 5,
+    maxProducts: 1000,
+    maxCustomers: -1,
+    maxCashRegisters: 2,
+    maxLocations: 1,
     hasForceClose: false,
   },
   PRO: {
@@ -26,12 +28,18 @@ export const PLAN_LIMITS: Record<PlanType, PlanLimits> = {
     maxProducts: -1,
     maxCustomers: -1,
     maxCashRegisters: -1,
+    maxLocations: 3,
     hasForceClose: true,
   },
 };
 
 export type { PlanType };
-export type LimitType = 'users' | 'products' | 'customers' | 'cashRegisters';
+export type LimitType =
+  | 'users'
+  | 'products'
+  | 'customers'
+  | 'cashRegisters'
+  | 'locations';
 
 export interface PlanLimitResult {
   type: LimitType;

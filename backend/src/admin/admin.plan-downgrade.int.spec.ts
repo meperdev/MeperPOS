@@ -10,7 +10,7 @@ jest.setTimeout(30_000);
  * S5/S-07 downgrade and S4 member quota against the real test database
  * (meperpos_test via global setup), driven through the services the way
  * `plan-limits.quota-concurrency.int.spec.ts` drives CashRegistersService.
- * BASIC allows exactly 1 active cash register and 3 users, which makes the
+ * BASIC allows exactly 2 active cash registers and 5 users, which makes the
  * downgrade and the full-quota duplicate observable without seeding 100 rows.
  */
 describe('Plan downgrade and member quota (integration)', () => {
@@ -116,7 +116,11 @@ describe('Plan downgrade and member quota (integration)', () => {
     });
 
     expect(updated.plan).toBe(PlanType.BASIC);
-    expect(await activeRegisterIds(orgId)).toEqual([defaultRegister.id]);
+    // BASIC keeps 2 registers: the default and the oldest of the rest.
+    expect(await activeRegisterIds(orgId)).toEqual([
+      defaultRegister.id,
+      second.id,
+    ]);
 
     const org = await prisma.organization.findUnique({
       where: { id: orgId },
@@ -127,18 +131,23 @@ describe('Plan downgrade and member quota (integration)', () => {
         downgradeFlags?: { cashRegistersDisabled?: string[] };
       } | null
     )?.downgradeFlags;
-    expect(flags?.cashRegistersDisabled).toEqual([second.id, third.id]);
+    expect(flags?.cashRegistersDisabled).toEqual([third.id]);
     // The cache is invalidated after commit, so the count is truthful again.
-    await expect(planLimits.count('cashRegisters', orgId)).resolves.toBe(1);
+    await expect(planLimits.count('cashRegisters', orgId)).resolves.toBe(2);
   });
 
-  it('ends with exactly the default register active when a register is created concurrently with the downgrade (S5)', async () => {
+  it('ends with exactly the kept registers active when a register is created concurrently with the downgrade (S5)', async () => {
     const orgId = await createOrg(PlanType.PRO, 'concurrent-create');
     const defaultRegister = await createRegister(
       orgId,
       'Caja principal',
       '2026-01-01T00:00:00Z',
       true,
+    );
+    const secondRegister = await createRegister(
+      orgId,
+      'Caja segunda',
+      '2026-01-02T00:00:00Z',
     );
 
     const [downgrade, create] = await Promise.allSettled([
@@ -159,15 +168,20 @@ describe('Plan downgrade and member quota (integration)', () => {
       select: { plan: true },
     });
     expect(org?.plan).toBe(PlanType.BASIC);
-    expect(await activeRegisterIds(orgId)).toEqual([defaultRegister.id]);
+    // BASIC keeps 2 registers, so the concurrent create (a third) must not
+    // survive the downgrade either way it raced.
+    expect(await activeRegisterIds(orgId)).toEqual([
+      defaultRegister.id,
+      secondRegister.id,
+    ]);
   });
 
   it('answers ConflictException for a duplicate member even at full user quota (S4)', async () => {
     const orgId = await createOrg(PlanType.BASIC, 'full-quota-member');
 
-    // BASIC allows 3 users: fill the org, keeping the first member's email.
+    // BASIC allows 5 users: fill the org, keeping the first member's email.
     let existingEmail = '';
-    for (let index = 0; index < 3; index += 1) {
+    for (let index = 0; index < 5; index += 1) {
       const user = await prisma.user.create({
         data: {
           name: `Downgrade member ${index}`,
@@ -203,7 +217,7 @@ describe('Plan downgrade and member quota (integration)', () => {
 
     await expect(
       prisma.organizationUser.count({ where: { organizationId: orgId } }),
-    ).resolves.toBe(3);
+    ).resolves.toBe(5);
   });
 
   it('waits out an in-flight PRO create instead of letting it escape (S5/A2)', async () => {
@@ -213,6 +227,11 @@ describe('Plan downgrade and member quota (integration)', () => {
       'Caja principal',
       '2026-01-01T00:00:00Z',
       true,
+    );
+    const secondRegister = await createRegister(
+      orgId,
+      'Caja segunda',
+      '2026-01-02T00:00:00Z',
     );
     let signal!: (id: string) => void;
     const inserted = new Promise<string>((resolve) => {
@@ -248,7 +267,9 @@ describe('Plan downgrade and member quota (integration)', () => {
     await createPromise;
     await downgrade;
     expect(outcome).toBe('blocked');
-    expect(await activeRegisterIds(orgId)).toEqual([def.id]);
+    // BASIC keeps 2 registers, so the in-flight third register is deactivated
+    // by the downgrade that waited for it instead of escaping past it.
+    expect(await activeRegisterIds(orgId)).toEqual([def.id, secondRegister.id]);
   });
 
   it('refreshes the cached user count when a member is removed (S-06)', async () => {

@@ -28,6 +28,7 @@ const LIMIT_TYPES: readonly LimitType[] = [
   'products',
   'customers',
   'cashRegisters',
+  'locations',
 ];
 
 /**

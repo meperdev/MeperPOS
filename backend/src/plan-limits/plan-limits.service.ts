@@ -113,6 +113,13 @@ export class PlanLimitService {
           where: { organizationId, active: true },
         });
         break;
+      case 'locations':
+        // Location has no `active` column yet, so every site of the org
+        // counts. T8 adds `active` and switches this count to active only.
+        value = await this.prisma.location.count({
+          where: { organizationId },
+        });
+        break;
     }
 
     this.cache.set(cacheKey, {
@@ -233,6 +240,9 @@ export class PlanLimitService {
         return tx.cashRegister.count({
           where: { organizationId, active: true },
         });
+      case 'locations':
+        // See `count`: Location has no `active` column yet (T8 adds it).
+        return tx.location.count({ where: { organizationId } });
     }
   }
 

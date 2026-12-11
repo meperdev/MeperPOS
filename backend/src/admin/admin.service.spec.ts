@@ -526,8 +526,8 @@ describe('AdminService', () => {
       planLimitServiceMock.countWithinTx.mockImplementation(
         (_tx: unknown, type: string) => {
           const counts: Record<string, number> = {
-            users: 5,
-            products: 200,
+            users: 6,
+            products: 1200,
             customers: 60,
             cashRegisters: 3,
           };
@@ -565,8 +565,9 @@ describe('AdminService', () => {
             downgradeFlags: expect.objectContaining({
               usersOverLimit: true,
               productsOverLimit: true,
-              customersOverLimit: true,
-              cashRegistersDisabled: ['cr-2', 'cr-3'],
+              // BASIC customers are unlimited (-1): never over the limit.
+              customersOverLimit: false,
+              cashRegistersDisabled: ['cr-3'],
             }),
           }),
           settingsVersion: { increment: 1 },
@@ -580,7 +581,7 @@ describe('AdminService', () => {
       // transaction as the plan write, and the cached count is refreshed.
       expect(prismaMock.cashRegister.updateMany).toHaveBeenCalledWith({
         where: {
-          id: { in: ['cr-2', 'cr-3'] },
+          id: { in: ['cr-3'] },
           organizationId: 'org-1',
           active: true,
         },
@@ -689,6 +690,7 @@ describe('AdminService', () => {
               downgradeFlags: {
                 usersOverLimit: false,
                 productsOverLimit: false,
+                // BASIC customers are unlimited (-1): never over the limit.
                 customersOverLimit: false,
                 cashRegistersDisabled: [],
               },
@@ -956,13 +958,13 @@ describe('AdminService', () => {
           createdAt: new Date('2026-01-01T00:00:00Z'),
         },
         {
-          id: 'r-default',
-          isDefault: true,
+          id: 'r-new',
+          isDefault: false,
           createdAt: new Date('2026-01-02T00:00:00Z'),
         },
         {
-          id: 'r-new',
-          isDefault: false,
+          id: 'r-default',
+          isDefault: true,
           createdAt: new Date('2026-01-03T00:00:00Z'),
         },
         {
@@ -974,15 +976,16 @@ describe('AdminService', () => {
 
       await service.updatePlan('org-1', { plan: PlanType.BASIC });
 
-      // BASIC keeps 1 register: the default one, even if it is not the oldest.
+      // BASIC keeps 2 registers: the default one, even though it is not among
+      // the two oldest, plus the oldest. The newest excess is deactivated.
       expect(writtenSettings().downgradeFlags).toEqual(
         expect.objectContaining({
-          cashRegistersDisabled: ['r-old', 'r-new', 'r-newest'],
+          cashRegistersDisabled: ['r-new', 'r-newest'],
         }),
       );
       expect(prismaMock.cashRegister.updateMany).toHaveBeenCalledWith({
         where: {
-          id: { in: ['r-old', 'r-new', 'r-newest'] },
+          id: { in: ['r-new', 'r-newest'] },
           organizationId: 'org-1',
           active: true,
         },
@@ -1027,12 +1030,14 @@ describe('AdminService', () => {
 
       await service.updatePlan('org-1', { plan: PlanType.BASIC });
 
+      // BASIC keeps 2 registers (the default and the oldest), so only the
+      // newest is disabled.
       expect(writtenSettings().downgradeFlags).toEqual(
-        expect.objectContaining({ cashRegistersDisabled: ['r-2', 'r-3'] }),
+        expect.objectContaining({ cashRegistersDisabled: ['r-3'] }),
       );
       expect(prismaMock.cashRegister.updateMany).toHaveBeenCalledWith({
         where: {
-          id: { in: ['r-2', 'r-3'] },
+          id: { in: ['r-3'] },
           organizationId: 'org-1',
           active: true,
         },
