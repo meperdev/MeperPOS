@@ -239,6 +239,27 @@ describe('Subscription lifecycle (BillingScheduler) — Integration', () => {
     expect(authMock.revokeOrganizationTokens).toHaveBeenCalledWith(org.id);
   });
 
+  it('a failed session revocation keeps the org PAST_DUE so the next run suspends and revokes it', async () => {
+    const org = await createOrg({
+      status: OrgStatus.PAST_DUE,
+      billingStatus: BillingStatus.OVERDUE,
+      pastDueAt: daysAgo(PAST_DUE_GRACE_DAYS, 1),
+    });
+    authMock.revokeOrganizationTokens.mockRejectedValueOnce(
+      new Error('revocation unavailable'),
+    );
+
+    await scheduler.handleBillingTransitions(NOW);
+
+    expect((await snapshot(org.id)).status).toBe(OrgStatus.PAST_DUE);
+
+    await scheduler.handleBillingTransitions(NOW);
+
+    expect((await snapshot(org.id)).status).toBe(OrgStatus.SUSPENDED);
+    expect(authMock.revokeOrganizationTokens).toHaveBeenCalledTimes(2);
+    expect(authMock.revokeOrganizationTokens).toHaveBeenLastCalledWith(org.id);
+  });
+
   it('PAST_DUE inside the grace window is untouched', async () => {
     const org = await createOrg({
       status: OrgStatus.PAST_DUE,

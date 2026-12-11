@@ -19,6 +19,7 @@ describe('BillingScheduler', () => {
       findMany: jest.fn(),
       updateMany: jest.fn(),
     },
+    $transaction: jest.fn(),
   };
 
   const authMock = {
@@ -30,6 +31,9 @@ describe('BillingScheduler', () => {
     prismaMock.organization.updateMany.mockResolvedValue({ count: 0 });
     prismaMock.organization.findMany.mockResolvedValue([]);
     authMock.revokeOrganizationTokens.mockResolvedValue(undefined);
+    prismaMock.$transaction.mockImplementation(
+      (fn: (tx: typeof prismaMock) => unknown) => fn(prismaMock),
+    );
     scheduler = new BillingScheduler(prismaMock as never, authMock as never);
   });
 

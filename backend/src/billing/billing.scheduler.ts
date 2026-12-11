@@ -89,29 +89,37 @@ export class BillingScheduler {
         select: { id: true },
       });
 
+      // The suspension commits only after its sessions were revoked: a
+      // revocation failure (or a crash before commit) rolls the suspension
+      // back, the org stays PAST_DUE beyond the grace, and the next run
+      // retries both. A revocation whose commit then fails is simply
+      // repeated next run.
       let suspended = 0;
       for (const candidate of candidates) {
-        const transitioned = await this.prisma.organization.updateMany({
-          where: {
-            id: candidate.id,
-            status: OrgStatus.PAST_DUE,
-            pastDueAt: { lt: graceCutoff },
-          },
-          data: { status: OrgStatus.SUSPENDED },
-        });
-        if (transitioned.count === 1) {
-          suspended += 1;
-          try {
-            await this.authService.revokeOrganizationTokens(candidate.id);
-          } catch (revokeError) {
-            this.logger.error(
-              `Billing transitions: failed to revoke tokens for suspended organization ${candidate.id}: ${
-                revokeError instanceof Error
-                  ? revokeError.message
-                  : String(revokeError)
-              }`,
-            );
-          }
+        try {
+          const transitioned = await this.prisma.$transaction(async (tx) => {
+            const result = await tx.organization.updateMany({
+              where: {
+                id: candidate.id,
+                status: OrgStatus.PAST_DUE,
+                pastDueAt: { lt: graceCutoff },
+              },
+              data: { status: OrgStatus.SUSPENDED },
+            });
+            if (result.count === 1) {
+              await this.authService.revokeOrganizationTokens(candidate.id);
+            }
+            return result.count === 1;
+          });
+          if (transitioned) suspended += 1;
+        } catch (suspendError) {
+          this.logger.error(
+            `Billing transitions: failed to suspend organization ${candidate.id}; it stays PAST_DUE and is retried next run: ${
+              suspendError instanceof Error
+                ? suspendError.message
+                : String(suspendError)
+            }`,
+          );
         }
       }
       this.logger.log(
