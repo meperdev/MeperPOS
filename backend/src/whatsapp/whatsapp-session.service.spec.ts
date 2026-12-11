@@ -25,8 +25,14 @@ function fakeProvider(): WhatsAppProvider {
   };
 }
 
-function fakeConnections() {
+function fakeConnections(plans: Record<string, string> = {}) {
   return {
+    // Spec S10: every organization is PRO unless the test says otherwise.
+    organizationPlan: jest
+      .fn()
+      .mockImplementation((organizationId: string) =>
+        Promise.resolve(plans[organizationId] ?? 'PRO'),
+      ),
     getOrCreateCommercial: jest
       .fn()
       .mockImplementation((organizationId: string) =>
@@ -42,6 +48,7 @@ function statefulConnections(accountId: string | null) {
   const state = { accountId };
   return {
     state,
+    organizationPlan: jest.fn().mockResolvedValue('PRO'),
     getOrCreateCommercial: jest
       .fn()
       .mockImplementation((organizationId: string) =>
@@ -81,6 +88,41 @@ const commercial = (organizationId: string | undefined) =>
   ({ channel: 'COMMERCIAL', organizationId }) as const;
 
 describe('WhatsAppSessionService', () => {
+  // Spec S10: the commercial channel is PRO-only. Linking it on a BASIC
+  // organization is rejected before the provider or the registry is touched.
+  it('rejects connecting the commercial session of a BASIC organization (S10)', async () => {
+    const provider = fakeProvider();
+    const connections = fakeConnections({ 'org-a': 'BASIC' });
+    const { service } = build(MASTER, provider, connections);
+
+    let error: unknown;
+    try {
+      await service.connect(commercial('org-a'));
+    } catch (caught) {
+      error = caught;
+    }
+
+    expect(error).toBeInstanceOf(ForbiddenException);
+    expect((error as ForbiddenException).getResponse()).toMatchObject({
+      feature: 'whatsapp',
+      plan: 'BASIC',
+      exceeded: true,
+    });
+    expect(provider.ensureStarted).not.toHaveBeenCalled();
+    expect(connections.getOrCreateCommercial).not.toHaveBeenCalled();
+  });
+
+  it('rejects the QR of a BASIC organization without asking the provider (S10)', async () => {
+    const provider = fakeProvider();
+    const connections = fakeConnections({ 'org-a': 'BASIC' });
+    const { service } = build(MASTER, provider, connections);
+
+    await expect(service.qr(commercial('org-a'))).rejects.toBeInstanceOf(
+      ForbiddenException,
+    );
+    expect(provider.qr).not.toHaveBeenCalled();
+  });
+
   it('drives the commercial session derived from the organization, never a supplied name', async () => {
     const { service, provider, connections } = build(MASTER);
 

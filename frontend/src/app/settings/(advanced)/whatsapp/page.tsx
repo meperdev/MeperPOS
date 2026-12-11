@@ -35,6 +35,7 @@ import {
   useWhatsAppStatus,
   useWhatsAppStop,
 } from "@/hooks/useWhatsApp";
+import { useBillingStatus } from "@/hooks/useBilling";
 import { getApiErrorMessage } from "@/lib/api";
 import { hasAnyRole } from "@/lib/auth";
 import { formatDateShort, formatDateTime } from "@/lib/utils";
@@ -186,6 +187,11 @@ function RestrictedNotice() {
 
 function WhatsAppSettings() {
   const toast = useToast();
+  const { data: billingStatus } = useBillingStatus();
+  // Spec S10: WhatsApp (daily report and assistant) is PRO-only. On BASIC
+  // every activation control below is disabled and the plan notice shows;
+  // the backend enforces the gate, this is display only.
+  const planLocked = billingStatus?.plan === "BASIC";
 
   const statusQuery = useWhatsAppStatus();
   const connectSession = useWhatsAppConnect();
@@ -336,6 +342,22 @@ function WhatsAppSettings() {
     <div className="@container space-y-4">
       <PageIntro />
 
+      {planLocked && (
+        <SettingsCard
+          title="Funciones de WhatsApp"
+          description="Reporte diario y asistente administrativo"
+          icon={<MessageCircle className="h-4 w-4" aria-hidden="true" />}
+        >
+          <p className="text-[13px] font-medium text-foreground">
+            Disponible en el plan Profesional
+          </p>
+          <p className="mt-0.5 text-[13px] text-muted-foreground">
+            WhatsApp no está incluido en tu plan actual: el canal comercial,
+            los números vinculados y el reporte diario no se pueden activar.
+          </p>
+        </SettingsCard>
+      )}
+
       <div className="grid gap-4 @4xl:grid-cols-2 @4xl:items-stretch">
         <SettingsCard
           className="h-full @container"
@@ -397,7 +419,7 @@ function WhatsAppSettings() {
                   size="sm"
                   onClick={handleConnect}
                   loading={connectSession.isPending}
-                  disabled={!canStart}
+                  disabled={!canStart || planLocked}
                 >
                   <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
                   Conectar sesión
@@ -435,6 +457,7 @@ function WhatsAppSettings() {
                 className="shrink-0 whitespace-nowrap"
                 onClick={toggleQr}
                 loading={qrRequested && qrQuery.isFetching}
+                disabled={planLocked}
               >
                 <QrCode className="h-3.5 w-3.5" aria-hidden="true" />
                 {qrRequested ? "Actualizar QR" : "Mostrar QR"}
@@ -500,6 +523,7 @@ function WhatsAppSettings() {
                 size="sm"
                 onClick={handleRequestCode}
                 loading={requestChallenge.isPending}
+                disabled={planLocked}
               >
                 <Link2 className="h-3.5 w-3.5" aria-hidden="true" />
                 Solicitar código
@@ -636,6 +660,7 @@ function WhatsAppSettings() {
             onResume={handleSendReport}
             linking={requestChallenge.isPending}
             resuming={sendReport.isPending}
+            planLocked={planLocked}
           />
 
           <div className="flex flex-wrap items-center justify-between gap-2">
@@ -646,6 +671,7 @@ function WhatsAppSettings() {
               size="sm"
               onClick={handleSendReport}
               loading={sendReport.isPending}
+              disabled={planLocked}
             >
               <Send className="h-3.5 w-3.5" aria-hidden="true" />
               Enviar reporte ahora

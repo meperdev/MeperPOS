@@ -1155,7 +1155,9 @@ describe('WhatsAppEventsService', () => {
         // fakes answer the two lookups the real service makes.
         user: { findFirst: jest.fn().mockResolvedValue({ id: 'user-1' }) },
         organization: {
-          findFirst: jest.fn().mockResolvedValue({ status: 'ACTIVE' }),
+          findFirst: jest
+            .fn()
+            .mockResolvedValue({ status: 'ACTIVE', plan: 'PRO' }),
         },
         $transaction: jest.fn(
           async (run: (client: typeof tx) => Promise<unknown>) => run(tx),

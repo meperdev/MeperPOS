@@ -40,7 +40,7 @@ import { PLAN_LIMITS } from '../plan-limits/plan-limits.constants';
 import { ReceiptsService } from '../receipts/receipts.service';
 import { emitFiscalDocumentForSale } from '../electronic-invoicing/fiscal-emission';
 import { voidSaleFiscalDocument } from '../electronic-invoicing/fiscal-document.service';
-import { isElectronicInvoicingActive } from '../settings/schema';
+import { isElectronicInvoicingActiveForPlan } from '../settings/schema';
 import { resolveWritableSiteWithin } from '../locations/authorized-site';
 import {
   applySiteStockDelta,
@@ -702,10 +702,15 @@ export class SalesService {
           // discount.
           const activation = await tx.organization.findFirst({
             where: { id: organizationId },
-            select: { settings: true },
+            select: { settings: true, plan: true },
           });
           if (
-            isElectronicInvoicingActive(activation?.settings) &&
+            // Spec S10: a BASIC organization with a stored `on` flag behaves
+            // as not activated — no reconciliation refusal, no document.
+            isElectronicInvoicingActiveForPlan(
+              activation?.settings,
+              activation?.plan,
+            ) &&
             !saleLinesReconcile(saleItems, {
               lineExtensionAmount: subtotal,
               taxAmount: totalTax,

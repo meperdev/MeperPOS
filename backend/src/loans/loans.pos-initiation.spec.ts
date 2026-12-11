@@ -152,6 +152,7 @@ function fixture() {
   const organization = {
     id: 'org',
     taxId: '900123456',
+    plan: 'PRO',
     settings: { electronicInvoicing: { enabled: true } } as Record<
       string,
       unknown

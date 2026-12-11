@@ -234,7 +234,7 @@ export default function OrganizationDetailPage({ params }: { params: Promise<{ i
         </Card>
       </div>
 
-      <OrganizationModulesCard organizationId={org.id} />
+      <OrganizationModulesCard organizationId={org.id} plan={org.plan} />
 
       <Card>
         <CardHeader>

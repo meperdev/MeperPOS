@@ -2,6 +2,7 @@ import { Injectable, Logger, NotFoundException } from '@nestjs/common';
 import type { WhatsAppIdentity } from '@prisma/client';
 import { createHash, randomInt } from 'crypto';
 import { PrismaService } from '../prisma/prisma.service';
+import { assertPlanFeatureAvailable } from '../settings/plan-features';
 
 /**
  * A code the administrator has to read from the web app and type on a phone:
@@ -77,6 +78,15 @@ export class WhatsAppIdentityService {
     userId: string,
     organizationId: string,
   ): Promise<{ code: string; expiresAt: Date }> {
+    // Spec S10: linking a WhatsApp number is PRO-only. The rejection happens
+    // before any challenge row is touched, so a BASIC organization stores
+    // nothing here.
+    const organization = await this.prisma.organization.findUnique({
+      where: { id: organizationId },
+      select: { plan: true },
+    });
+    assertPlanFeatureAvailable(organization?.plan, 'whatsapp');
+
     const code = generateLinkCode();
     const codeHash = hashLinkCode(code);
 

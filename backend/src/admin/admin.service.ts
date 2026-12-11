@@ -28,8 +28,9 @@ import { DEFAULT_EXPENSE_TAXONOMY } from '../expenses/default-expense-categories
 import { applySystemKeys } from '../settings/settings.service';
 import {
   ELECTRONIC_INVOICING_KEY,
-  isElectronicInvoicingActive,
+  isElectronicInvoicingActiveForPlan,
 } from '../settings/schema';
+import { assertPlanFeatureAvailable } from '../settings/plan-features';
 import { UpdateElectronicInvoicingDto } from './dto/update-electronic-invoicing.dto';
 
 /** A cash register candidate for the downgrade selection (S5). */
@@ -705,11 +706,18 @@ export class AdminService {
 
     const organization = await this.prisma.organization.findUnique({
       where: { id },
-      select: { id: true, settings: true, settingsVersion: true },
+      select: { id: true, plan: true, settings: true, settingsVersion: true },
     });
 
     if (!organization) {
       throw new NotFoundException('Organization not found');
+    }
+
+    // Spec S10: electronic invoicing is PRO-only. Activating it on a BASIC
+    // organization is rejected with the plan-feature 403 and writes nothing;
+    // deactivating stays allowed so a stored flag can always be turned off.
+    if (dto.enabled) {
+      assertPlanFeatureAvailable(organization.plan, 'electronicInvoicing');
     }
 
     // A malformed blob must not stop activation: a non-object becomes an empty
@@ -739,9 +747,15 @@ export class AdminService {
 
     return {
       organizationId: organization.id,
-      // Read back through the same helper the sale path uses, so the response
-      // reports what a reader will actually see.
-      electronicInvoicing: { enabled: isElectronicInvoicingActive(settings) },
+      // Read back through the same plan-aware helper the sale path uses, so
+      // the response reports what a reader will actually see (spec S10: a
+      // BASIC organization reads off even with a stored flag).
+      electronicInvoicing: {
+        enabled: isElectronicInvoicingActiveForPlan(
+          settings,
+          organization.plan,
+        ),
+      },
     };
   }
 

@@ -16,6 +16,7 @@ import {
   type WhatsAppSessionStatus,
 } from './whatsapp-provider';
 import { deriveWebhookKey } from './waha-signature';
+import { assertPlanFeatureAvailable } from '../settings/plan-features';
 
 /**
  * Which persisted channel an administrative call addresses. A caller names a
@@ -56,6 +57,7 @@ export class WhatsAppSessionService {
   async connect(
     scope: WhatsAppChannelScope,
   ): Promise<{ status: WhatsAppSessionStatus }> {
+    await this.assertCommercialAvailable(scope);
     const channel = await this.resolve(scope);
     await this.provider.ensureStarted(channel.sessionName, channel.webhookKey);
     return this.mirror(channel);
@@ -68,6 +70,7 @@ export class WhatsAppSessionService {
   }
 
   async qr(scope: WhatsAppChannelScope): Promise<{ data: string }> {
+    await this.assertCommercialAvailable(scope);
     const { sessionName } = await this.resolve(scope);
     return this.provider.qr(sessionName);
   }
@@ -129,6 +132,23 @@ export class WhatsAppSessionService {
     await this.provider.logout(channel.sessionName);
     await this.provider.ensureStarted(channel.sessionName, channel.webhookKey);
     return this.mirror(channel);
+  }
+
+  /**
+   * Spec S10: the commercial channel is PRO-only, and linking it (connect /
+   * QR) is its activation. The gate runs before `resolve`, so a BASIC
+   * organization creates no connection row and never reaches the provider.
+   * Status, stop and restart stay ungated: reading or stopping a session is
+   * always safe. The central INTELLIGENCE channel has no organization and
+   * is platform-owned, so it is never gated here.
+   */
+  private async assertCommercialAvailable(
+    scope: WhatsAppChannelScope,
+  ): Promise<void> {
+    if (scope.channel !== 'COMMERCIAL') return;
+    const organizationId = requireOrganization(scope.organizationId);
+    const plan = await this.connections.organizationPlan(organizationId);
+    assertPlanFeatureAvailable(plan, 'whatsapp');
   }
 
   private async resolve(scope: WhatsAppChannelScope): Promise<ResolvedChannel> {

@@ -1865,6 +1865,7 @@ describe('AdminService', () => {
     it('records activation without disturbing any other settings key', async () => {
       prismaMock.organization.findUnique.mockResolvedValue({
         id: 'org-1',
+        plan: PlanType.PRO,
         settingsVersion: 4,
         settings: {
           printHeader: 'Mi Negocio',
@@ -1903,6 +1904,7 @@ describe('AdminService', () => {
     it('never creates or updates a fiscal document and records no issuance facts', async () => {
       prismaMock.organization.findUnique.mockResolvedValue({
         id: 'org-1',
+        plan: PlanType.PRO,
         settingsVersion: 0,
         settings: {},
       });
@@ -1951,6 +1953,7 @@ describe('AdminService', () => {
     it('answers 409 when the settings changed concurrently', async () => {
       prismaMock.organization.findUnique.mockResolvedValue({
         id: 'org-1',
+        plan: PlanType.PRO,
         settingsVersion: 7,
         settings: {},
       });
@@ -1964,6 +1967,7 @@ describe('AdminService', () => {
     it('starts from an empty blob when the persisted settings are unusable', async () => {
       prismaMock.organization.findUnique.mockResolvedValue({
         id: 'org-1',
+        plan: PlanType.PRO,
         settingsVersion: 0,
         settings: 'not-an-object',
       });
@@ -1974,6 +1978,48 @@ describe('AdminService', () => {
       expect(writtenSettings()).toEqual({
         electronicInvoicing: { enabled: true },
       });
+    });
+
+    it('rejects activation on a BASIC organization with the plan-feature 403 and writes nothing (S10)', async () => {
+      prismaMock.organization.findUnique.mockResolvedValue({
+        id: 'org-1',
+        plan: PlanType.BASIC,
+        settingsVersion: 3,
+        settings: { printHeader: 'Mi Negocio' },
+      });
+
+      let error: unknown;
+      try {
+        await service.updateElectronicInvoicing('org-1', { enabled: true });
+      } catch (caught) {
+        error = caught;
+      }
+
+      expect(error).toBeInstanceOf(ForbiddenException);
+      expect((error as ForbiddenException).getResponse()).toMatchObject({
+        feature: 'electronicInvoicing',
+        plan: 'BASIC',
+        exceeded: true,
+      });
+      // Rejected input leaves the stored setting unchanged.
+      expect(prismaMock.organization.updateMany).not.toHaveBeenCalled();
+    });
+
+    it('still deactivates on a BASIC organization (S10)', async () => {
+      prismaMock.organization.findUnique.mockResolvedValue({
+        id: 'org-1',
+        plan: PlanType.BASIC,
+        settingsVersion: 1,
+        settings: { electronicInvoicing: { enabled: true } },
+      });
+      prismaMock.organization.updateMany.mockResolvedValue({ count: 1 });
+
+      const result = await service.updateElectronicInvoicing('org-1', {
+        enabled: false,
+      });
+
+      expect(result.electronicInvoicing.enabled).toBe(false);
+      expect(writtenSettings().electronicInvoicing).toEqual({ enabled: false });
     });
 
     it('refuses a non-boolean flag before touching the database', async () => {

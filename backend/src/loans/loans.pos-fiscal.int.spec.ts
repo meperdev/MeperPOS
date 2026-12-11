@@ -134,7 +134,9 @@ describe('LoansService — financed POS fiscal integration (real PostgreSQL)', (
       data: {
         name: `T4i ${label}`,
         slug: `${tag}-${label}`,
-        plan: PlanType.BASIC,
+        // Spec S10: electronic invoicing is PRO-only, so the fiscal fixtures
+        // ride on PRO; the BASIC runtime case is pinned in the unit specs.
+        plan: PlanType.PRO,
         active: true,
         taxId: label === 'active' ? '900123456' : null,
         settings,

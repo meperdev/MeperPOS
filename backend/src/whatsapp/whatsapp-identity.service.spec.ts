@@ -1,4 +1,4 @@
-import { Logger, NotFoundException } from '@nestjs/common';
+import { ForbiddenException, Logger, NotFoundException } from '@nestjs/common';
 import { createHash } from 'crypto';
 import type { PrismaService } from '../prisma/prisma.service';
 import {
@@ -79,7 +79,7 @@ function matches(
  * throws. Rows are copied with a spread rather than `structuredClone`, which
  * rebuilds `Date` in the host realm and would defeat `instanceof Date`.
  */
-function fakePrisma() {
+function fakePrisma(options: { plans?: Record<string, string> } = {}) {
   const store: Store = { challenges: [], identities: [] };
   let sequence = 0;
   const nextId = (prefix: string) => `${prefix}-${(sequence += 1)}`;
@@ -225,6 +225,12 @@ function fakePrisma() {
   const client = {
     whatsAppLinkChallenge: challenge,
     whatsAppIdentity: identity,
+    // Spec S10: every organization is PRO unless the test says otherwise.
+    organization: {
+      findUnique: jest.fn(({ where }: { where: { id: string } }) =>
+        Promise.resolve({ plan: options.plans?.[where.id] ?? 'PRO' }),
+      ),
+    },
   };
 
   const prisma = {
@@ -290,6 +296,27 @@ describe('WhatsAppIdentityService', () => {
       } finally {
         mathRandom.mockRestore();
       }
+    });
+
+    // Spec S10: WhatsApp linking is PRO-only. A BASIC organization cannot
+    // issue a challenge, and the rejection writes nothing.
+    it('rejects a challenge for a BASIC organization and stores nothing (S10)', async () => {
+      const { service, store } = fakePrisma({ plans: { 'org-a': 'BASIC' } });
+
+      let error: unknown;
+      try {
+        await service.issueChallenge('user-1', 'org-a');
+      } catch (caught) {
+        error = caught;
+      }
+
+      expect(error).toBeInstanceOf(ForbiddenException);
+      expect((error as ForbiddenException).getResponse()).toMatchObject({
+        feature: 'whatsapp',
+        plan: 'BASIC',
+        exceeded: true,
+      });
+      expect(store.challenges).toHaveLength(0);
     });
 
     it('stores only the hash of the code', async () => {
