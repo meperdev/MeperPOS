@@ -175,6 +175,38 @@ describe('SalesService — cash register of the sale site (S13, integration)', (
     await expect(saleCount(tenant.organizationId)).resolves.toBe(1);
   });
 
+  it('replays the first sale when a retry of the same requestKey names another register', async () => {
+    const tenant = await openTenant('retry-register');
+    const fallbackRegister = await prisma.cashRegister.create({
+      data: {
+        name: 'Caja 2',
+        organizationId: tenant.organizationId,
+        locationId: tenant.defaultSiteId,
+      },
+    });
+    const requestKey = `retry-register-${Date.now()}`;
+    const attempt = (cashRegisterId: string) =>
+      salesService.create(
+        saleDto(tenant, {
+          locationId: tenant.defaultSiteId,
+          cashRegisterId,
+          requestKey,
+        }),
+        tenant.actor.userId,
+        tenant.organizationId,
+        tenant.actor,
+      );
+    const stockBefore = await productStock(tenant.productId);
+
+    const first = await attempt(tenant.registerId);
+    const retry = await attempt(fallbackRegister.id);
+
+    expect(retry.id).toBe(first.id);
+    expect(retry.cashRegisterId).toBe(tenant.registerId);
+    await expect(saleCount(tenant.organizationId)).resolves.toBe(1);
+    await expect(productStock(tenant.productId)).resolves.toBe(stockBefore - 1);
+  });
+
   it('keeps legacy sales without a register working, with a null register', async () => {
     const tenant = await openTenant('legacy');
     const sale = await salesService.create(

@@ -105,9 +105,9 @@ function saleRequestKeyHash(dto: CreateSaleDto, userId: string): string | null {
     userId,
     requestKey: dto.requestKey,
     customerId: dto.customerId ?? null,
-    // S13: the register is part of what the cashier confirmed; a retry
-    // naming another register is a different request.
-    cashRegisterId: dto.cashRegisterId ?? null,
+    // The register stays out of the identity, like the site: the POS derives
+    // it from live context, so a retry after a lost response may name another
+    // register and must still replay the first sale instead of selling twice.
     discountAmount: money(dto.discountAmount ?? 0),
     items: items.map((item) => ({
       productId: item.productId,
