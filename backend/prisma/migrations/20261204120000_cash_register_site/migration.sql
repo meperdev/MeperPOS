@@ -36,6 +36,28 @@ CREATE UNIQUE INDEX "CashRegister_organizationId_locationId_name_key"
     ON "CashRegister"("organizationId", "locationId", "name");
 CREATE INDEX "CashRegister_locationId_organizationId_idx"
     ON "CashRegister"("locationId", "organizationId");
+
+-- S14: legacy data may hold several default registers on one site. Keep
+-- the earliest (createdAt, then id) as the site default and demote the
+-- rest, deleting none, so the partial unique index below can be created.
+UPDATE "CashRegister" AS "cr"
+SET "isDefault" = false
+WHERE "cr"."isDefault"
+  AND EXISTS (
+      SELECT 1
+      FROM "CashRegister" AS "earlier"
+      WHERE "earlier"."organizationId" = "cr"."organizationId"
+        AND "earlier"."locationId" = "cr"."locationId"
+        AND "earlier"."isDefault"
+        AND (
+            "earlier"."createdAt" < "cr"."createdAt"
+            OR (
+                "earlier"."createdAt" = "cr"."createdAt"
+                AND "earlier"."id" < "cr"."id"
+            )
+        )
+  );
+
 CREATE UNIQUE INDEX "CashRegister_one_default_per_site_idx"
     ON "CashRegister"("organizationId", "locationId") WHERE "isDefault";
 CREATE INDEX "Sale_organizationId_cashRegisterId_idx"

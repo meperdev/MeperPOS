@@ -12,6 +12,9 @@ jest.setTimeout(30_000);
  * organization's default site (else its earliest site); afterwards the
  * column is NOT NULL, names are unique per site, a site holds one default
  * register, and Sale.cashRegisterId is a nullable FK to CashRegister.
+ * An organization with two legacy default registers keeps the earliest
+ * one as default (the rest are demoted, never deleted) so creating the
+ * one-default-per-site index cannot abort the migration (S14).
  */
 const migrationSql = readFileSync(
   resolve(
@@ -25,11 +28,17 @@ describe('Cash register site migration (executed SQL, scratch schema)', () => {
   const schema = `s13_mig_${randomUUID().replace(/-/g, '')}`;
   const org1 = randomUUID();
   const org2 = randomUUID();
+  const org3 = randomUUID();
   const defaultSite = randomUUID();
   const olderSite = randomUUID();
   const onlySite = randomUUID();
+  const duplicateDefaultSite = randomUUID();
   const register1 = randomUUID();
   const register2 = randomUUID();
+  // Id order is the reverse of createdAt order on purpose: the survivor
+  // must be picked by createdAt first, with id only as the tie-break (S14).
+  const duplicateEarlyRegister = '00000000-0000-4000-8000-000000000002';
+  const duplicateLateRegister = '00000000-0000-4000-8000-000000000001';
   let prisma: PrismaClient;
 
   const q = `"${schema}"`;
@@ -85,7 +94,7 @@ describe('Cash register site migration (executed SQL, scratch schema)', () => {
         )
       `);
       await tx.$executeRawUnsafe(
-        `INSERT INTO "Organization" VALUES ('${org1}'), ('${org2}')`,
+        `INSERT INTO "Organization" VALUES ('${org1}'), ('${org2}'), ('${org3}')`,
       );
       // org1: an older non-default site and a newer default site; the
       // backfill must prefer the default, not the earliest.
@@ -106,6 +115,17 @@ describe('Cash register site migration (executed SQL, scratch schema)', () => {
         `INSERT INTO "CashRegister" ("id", "organizationId", "name", "isDefault")
          VALUES ('${register1}', '${org1}', 'Caja Principal', true),
                 ('${register2}', '${org2}', 'Caja Única', true)`,
+      );
+      // org3 (S14): two legacy default registers on its default site.
+      // The early one must survive as the single default.
+      await tx.$executeRawUnsafe(
+        `INSERT INTO "Location" ("id", "organizationId", "name", "isDefault", "createdAt")
+         VALUES ('${duplicateDefaultSite}', '${org3}', 'Principal', true, '2026-01-01T00:00:00Z')`,
+      );
+      await tx.$executeRawUnsafe(
+        `INSERT INTO "CashRegister" ("id", "organizationId", "name", "isDefault", "createdAt")
+         VALUES ('${duplicateEarlyRegister}', '${org3}', 'Caja Temprana', true, '2026-01-01T00:00:00Z'),
+                ('${duplicateLateRegister}', '${org3}', 'Caja Tardía', true, '2026-02-01T00:00:00Z')`,
       );
 
       for (const statement of statements) {
@@ -128,6 +148,24 @@ describe('Cash register site migration (executed SQL, scratch schema)', () => {
     const byId = new Map(rows.map((row) => [row.id, row.locationId]));
     expect(byId.get(register1)).toBe(defaultSite);
     expect(byId.get(register2)).toBe(onlySite);
+  });
+
+  it('keeps only the earliest duplicate default per site and deletes none (S14)', async () => {
+    const rows = await prisma.$queryRawUnsafe<
+      Array<{ id: string; locationId: string; isDefault: boolean }>
+    >(
+      `SELECT "id", "locationId", "isDefault" FROM ${q}."CashRegister" WHERE "organizationId" = '${org3}' ORDER BY "id"`,
+    );
+    expect(rows).toHaveLength(2);
+    expect(rows.every((row) => row.locationId === duplicateDefaultSite)).toBe(
+      true,
+    );
+    const defaults = rows.filter((row) => row.isDefault);
+    expect(defaults).toHaveLength(1);
+    expect(defaults[0]?.id).toBe(duplicateEarlyRegister);
+    expect(
+      rows.find((row) => row.id === duplicateLateRegister)?.isDefault,
+    ).toBe(false);
   });
 
   it('refuses a register without a site (NOT NULL)', async () => {
