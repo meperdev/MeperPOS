@@ -129,16 +129,18 @@ describe('LoansService — financed POS fiscal integration (real PostgreSQL)', (
   const makeFixture = async (
     label: string,
     settings: Prisma.InputJsonValue,
+    options: { plan?: PlanType; taxId?: string | null } = {},
   ): Promise<Fixture> => {
     const organization = await prisma.organization.create({
       data: {
         name: `T4i ${label}`,
         slug: `${tag}-${label}`,
         // Spec S10: electronic invoicing is PRO-only, so the fiscal fixtures
-        // ride on PRO; the BASIC runtime case is pinned in the unit specs.
-        plan: PlanType.PRO,
+        // ride on PRO unless a case opts into another plan explicitly (the
+        // BASIC stored-on completion below).
+        plan: options.plan ?? PlanType.PRO,
         active: true,
-        taxId: label === 'active' ? '900123456' : null,
+        taxId: options.taxId ?? (label === 'active' ? '900123456' : null),
         settings,
       },
     });
@@ -644,6 +646,69 @@ describe('LoansService — financed POS fiscal integration (real PostgreSQL)', (
         where: { saleId: sale.id, organizationId: inactive.organizationId },
       }),
     ).toBe(0);
+  });
+
+  it('completes a BASIC loan with electronic invoicing stored on and writes no fiscal document (S10)', async () => {
+    const fixture = await makeFixture(
+      'basic-stored-on',
+      { electronicInvoicing: { enabled: true } },
+      { plan: PlanType.BASIC, taxId: '900123457' },
+    );
+    // The stored setting really says "on"; only the plan gate turns it off.
+    const stored = await prisma.organization.findUniqueOrThrow({
+      where: { id: fixture.organizationId },
+      select: { plan: true, settings: true },
+    });
+    expect(stored.plan).toBe(PlanType.BASIC);
+    expect(stored.settings).toMatchObject({
+      electronicInvoicing: { enabled: true },
+    });
+
+    const result = await loans.initiateFromPos(
+      { ...initiationDto(fixture), discountAmount: 10 },
+      fixture.organizationId,
+      actorOf(fixture),
+    );
+    const loanId = String(result.loanId);
+    expect(result.agreedCustomerTotal).toBe('166.60');
+    await collectEverything(fixture, loanId, 166.6);
+
+    const completed = await completeWithRetry(loanId, nextTag(), fixture);
+
+    const sale = await prisma.sale.findFirstOrThrow({
+      where: {
+        id: String(completed.saleId),
+        organizationId: fixture.organizationId,
+      },
+      include: { items: true },
+    });
+    expect(sale.total.toFixed(2)).toBe('166.60');
+    expect(sale.discountAmount?.toFixed(2)).toBe('10.00');
+    expect(sale.items[0]).toMatchObject({ taxCode: null, taxAmount: null });
+    expect(
+      await prisma.fiscalDocument.count({
+        where: { organizationId: fixture.organizationId },
+      }),
+    ).toBe(0);
+    const loan = await prisma.moneyLoan.findFirstOrThrow({
+      where: { id: loanId },
+    });
+    expect(loan.status).toBe('CLOSED');
+    const product = await prisma.product.findFirstOrThrow({
+      where: { id: fixture.productId },
+      select: { stock: true, reservedStock: true },
+    });
+    expect(product).toEqual({ stock: 8, reservedStock: 0 });
+    // Completion did not clear the stored flag either: BASIC runtime ignores
+    // it rather than rewriting the organization's settings.
+    await expect(
+      prisma.organization.findUniqueOrThrow({
+        where: { id: fixture.organizationId },
+        select: { settings: true },
+      }),
+    ).resolves.toMatchObject({
+      settings: { electronicInvoicing: { enabled: true } },
+    });
   });
 
   it('rolls the entire completion back when the fiscal insert fails', async () => {

@@ -2,7 +2,7 @@ import { ForbiddenException } from '@nestjs/common';
 import { OrgRole, Prisma } from '@prisma/client';
 import type { RequestUser } from '../common/interfaces/request-user.interface';
 import type { PrismaService } from '../prisma/prisma.service';
-import { PlanLimitService } from '../plan-limits/plan-limits.service';
+import { createAlwaysAllowPlanLimitStub } from '../testing/plan-limit-stub';
 import { LocationsController } from './locations.controller';
 import { LocationsService } from './locations.service';
 
@@ -189,10 +189,7 @@ function fixture(
       organization,
       $transaction: transaction,
     } as unknown as PrismaService,
-    {
-      assertCanCreateWithinTx: jest.fn().mockResolvedValue(undefined),
-      invalidateCache: jest.fn(),
-    } as unknown as PlanLimitService,
+    createAlwaysAllowPlanLimitStub(),
   );
   return { controller: new LocationsController(service), transaction };
 }

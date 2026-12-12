@@ -268,6 +268,7 @@ describe('Location access (HTTP integration)', () => {
       controller.prototype.update,
       controller.prototype.assignments,
       controller.prototype.replace,
+      controller.prototype.chooseSitesToKeep,
     ]) {
       expect(Reflect.getMetadata(ROLES_KEY, handler)).toEqual([OrgRole.ADMIN]);
     }
@@ -309,6 +310,11 @@ describe('Location access (HTTP integration)', () => {
       .patch(`/api/locations/${id}`)
       .set('Authorization', auth)
       .send(body);
+  const chooseSitesToKeep = (auth: string, body: { locationIds?: unknown }) =>
+    request(app.getHttpServer())
+      .post('/api/locations/plan-choice')
+      .set('Authorization', auth)
+      .send(body);
   const assignmentsOf = (auth: string, id: string) =>
     request(app.getHttpServer())
       .get(`/api/users/${id}/locations`)
@@ -316,10 +322,13 @@ describe('Location access (HTTP integration)', () => {
 
   // The create route enforces the sites quota (S9): PRO allows 5 sites and
   // this fixture already seeds 2 (plus direct inserts). Cases that create
-  // sites through the API temporarily release quota slots and restore the
-  // second seeded site afterwards, so they keep proving the behaviour they
-  // were written for instead of tripping the quota.
-  let secondSiteRemoved = false;
+  // sites through the API temporarily make room under the quota, then put
+  // the second seeded site back, so they keep proving the behaviour they
+  // were written for instead of tripping the quota. Every helper derives
+  // what it needs from the database on each call — there is no shared
+  // "second site removed" flag, so a case that deletes the seeded site
+  // directly, or a helper called twice, cannot leave stale state behind
+  // for the next case: these helpers are safe in any order and idempotent.
   const deleteCreatedSites = async () => {
     if (createdLocationIds.length > 0) {
       await prisma.location.deleteMany({
@@ -328,8 +337,12 @@ describe('Location access (HTTP integration)', () => {
       createdLocationIds.length = 0;
     }
   };
-  const restoreSecondSite = async () => {
-    if (!secondSiteRemoved) return;
+  /** Recreates the second seeded site (`b`) only when it is actually gone. */
+  const recreateSecondSeededSiteIfMissing = async () => {
+    const existing = await prisma.location.count({
+      where: { id: b.id, organizationId: orgId },
+    });
+    if (existing > 0) return;
     await prisma.location.create({
       data: {
         id: b.id,
@@ -339,21 +352,17 @@ describe('Location access (HTTP integration)', () => {
         isDefault: false,
       },
     });
-    secondSiteRemoved = false;
   };
-  const freeSitesQuota = async () => {
+  /** Deletes API-created sites and the second seeded site, freeing quota room. */
+  const deleteCreatedSitesAndSecondSeededSite = async () => {
     await deleteCreatedSites();
-    const bExists = await prisma.location.count({
+    await prisma.location.deleteMany({
       where: { id: b.id, organizationId: orgId },
     });
-    if (bExists > 0) {
-      await prisma.location.delete({ where: { id: b.id } });
-      secondSiteRemoved = true;
-    }
   };
-  const restoreSites = async () => {
+  const deleteCreatedSitesAndRecreateSecondSeededSiteIfMissing = async () => {
     await deleteCreatedSites();
-    await restoreSecondSite();
+    await recreateSecondSeededSiteIfMissing();
   };
 
   type SiteBody = {
@@ -737,7 +746,7 @@ describe('Location access (HTTP integration)', () => {
       data: { role: OrgRole.CASHIER },
     });
     await assign(admin, cashierId, [a.id]).expect(200, { locationIds: [a.id] });
-    await freeSitesQuota();
+    await deleteCreatedSitesAndSecondSeededSite();
 
     const warehouse = siteBody(
       await createSite(admin, {
@@ -793,11 +802,11 @@ describe('Location access (HTTP integration)', () => {
       type: 'STORE',
     });
     await get(cashier, warehouse.id).expect(404);
-    await restoreSites();
+    await deleteCreatedSitesAndRecreateSecondSeededSiteIfMissing();
   });
 
   it('stores, trims and clears the contact details of a site', async () => {
-    await freeSitesQuota();
+    await deleteCreatedSitesAndSecondSeededSite();
     const created = siteBody(
       await createSite(admin, {
         name: 'Sucursal con contacto',
@@ -880,11 +889,11 @@ describe('Location access (HTTP integration)', () => {
         where: { name: 'Sucursal larga', organizationId: orgId },
       }),
     ).resolves.toBe(0);
-    await restoreSites();
+    await deleteCreatedSitesAndRecreateSecondSeededSiteIfMissing();
   });
 
   it('refuses a duplicate site name in the same organization, ignoring case and spacing', async () => {
-    await freeSitesQuota();
+    await deleteCreatedSitesAndSecondSeededSite();
     const created = siteBody(
       await createSite(admin, {
         name: '  Bodega réplica  ',
@@ -909,7 +918,7 @@ describe('Location access (HTTP integration)', () => {
     ).resolves.toBe(before);
 
     // The rename collision needs the second seeded site back.
-    await restoreSecondSite();
+    await recreateSecondSeededSiteIfMissing();
     const renameCollision = await patchSite(admin, b.id, {
       name: 'bodega réplica',
     }).expect(409);
@@ -930,7 +939,7 @@ describe('Location access (HTTP integration)', () => {
         .expect(201),
     );
     createdLocationIds.push(elsewhere.id);
-    await restoreSites();
+    await deleteCreatedSitesAndRecreateSecondSeededSiteIfMissing();
   });
 
   it('rejects a blank, oversized or unknown site definition', async () => {
@@ -1038,7 +1047,7 @@ describe('Location access (HTTP integration)', () => {
   });
 
   it('enforces the PRO sites quota on the create route, SuperAdmin included (S9)', async () => {
-    await restoreSites();
+    await deleteCreatedSitesAndRecreateSecondSeededSiteIfMissing();
     const created = [] as { id: string }[];
     for (const name of ['Sede tercera', 'Sede cuarta', 'Sede quinta']) {
       created.push(
@@ -1079,6 +1088,208 @@ describe('Location access (HTTP integration)', () => {
         where: { organizationId: orgId, name: 'Sede sexta' },
       }),
     ).resolves.toBe(0);
-    await restoreSites();
+    await deleteCreatedSitesAndRecreateSecondSeededSiteIfMissing();
+  });
+
+  // Route-level pin for the plan-choice endpoint (S12): the service cases
+  // in site-operational.int.spec.ts call `chooseSitesToKeep` directly, so
+  // this case is the one that proves POST /locations/plan-choice is bound,
+  // ADMIN-only, and DTO-validated (array, unique, UUID per element) over
+  // HTTP. It runs last and restores the shared fixture in `finally`: the
+  // organization returns to PRO with `a`/`b` exactly as seeded.
+  it('binds POST /locations/plan-choice to the ADMIN-only choice with DTO validation (S12)', async () => {
+    const thirdId = randomUUID();
+    createdLocationIds.push(thirdId);
+    const siteSnapshot = () =>
+      prisma.location.findMany({
+        where: { organizationId: orgId },
+        select: {
+          id: true,
+          name: true,
+          type: true,
+          isDefault: true,
+          active: true,
+          deactivatedByPlan: true,
+        },
+        orderBy: [{ isDefault: 'desc' }, { name: 'asc' }, { id: 'asc' }],
+      });
+    try {
+      // Start from exactly the seeded pair, on BASIC (2 sites) with a third
+      // active store seeded directly, so the org is over its limit.
+      await deleteCreatedSitesAndRecreateSecondSeededSiteIfMissing();
+      await prisma.location.deleteMany({
+        where: { organizationId: orgId, id: { notIn: [a.id, b.id] } },
+      });
+      await prisma.location.update({
+        where: { id: a.id },
+        data: {
+          name: a.name,
+          type: 'STORE',
+          isDefault: true,
+          active: true,
+          deactivatedByPlan: false,
+          address: null,
+          phone: null,
+        },
+      });
+      await prisma.location.update({
+        where: { id: b.id },
+        data: {
+          name: b.name,
+          type: 'STORE',
+          isDefault: false,
+          active: true,
+          deactivatedByPlan: false,
+          address: null,
+          phone: null,
+        },
+      });
+      await prisma.organization.update({
+        where: { id: orgId },
+        data: { plan: PlanType.BASIC },
+      });
+      await prisma.location.create({
+        data: {
+          id: thirdId,
+          organizationId: orgId,
+          name: 'C',
+          type: 'STORE',
+          isDefault: false,
+        },
+      });
+      const before = await siteSnapshot();
+      expect(before).toHaveLength(3);
+
+      // DTO validation runs before the service and writes nothing:
+      // duplicate ids, malformed UUIDs (alone or after a valid one), a
+      // non-array value and a missing field are all 400s.
+      for (const body of [
+        { locationIds: [a.id, a.id] },
+        { locationIds: ['not-a-uuid'] },
+        { locationIds: [a.id, 'also-not-a-uuid'] },
+        { locationIds: a.id },
+        {},
+      ]) {
+        await chooseSitesToKeep(admin, body).expect(400);
+      }
+      // An empty choice reaches the service and is refused there: at least
+      // one store must be kept.
+      const empty = await chooseSitesToKeep(admin, {
+        locationIds: [],
+      }).expect(400);
+      expect(empty.body).toMatchObject({
+        message: 'Se debe conservar al menos una sucursal',
+      });
+      // Well-formed ids that are unknown here, or belong to another tenant,
+      // are the service's 404 — never a silent success.
+      for (const locationIds of [[randomUUID()], [other.id]]) {
+        const refused = await chooseSitesToKeep(admin, {
+          locationIds,
+        }).expect(404);
+        expect(refused.body).toMatchObject({
+          message: 'Location not found',
+        });
+      }
+      await expect(siteSnapshot()).resolves.toEqual(before);
+
+      // Only an organization ADMIN may make the choice: every other role
+      // is refused by the route guard, and an anonymous call is refused
+      // too (403 from the guard chain, as the suite observes it).
+      for (const auth of [cashier, member, inventoryUser]) {
+        await chooseSitesToKeep(auth, { locationIds: [a.id] }).expect(403);
+      }
+      await request(app.getHttpServer())
+        .post('/api/locations/plan-choice')
+        .send({ locationIds: [a.id] })
+        .expect(403);
+      await expect(siteSnapshot()).resolves.toEqual(before);
+
+      // Keeping only `b` makes it the default and pauses the other two as
+      // deactivated by plan; the response carries the same site shape with
+      // the computed operational flag.
+      type ChoiceSiteBody = {
+        id: string;
+        isDefault: boolean;
+        active: boolean;
+        deactivatedByPlan: boolean;
+        operational: boolean;
+      };
+      const chosen = (
+        await chooseSitesToKeep(admin, { locationIds: [b.id] }).expect(201)
+      ).body as ChoiceSiteBody[];
+      expect(chosen).toHaveLength(3);
+      const byId = new Map(chosen.map((site) => [site.id, site]));
+      expect(byId.get(b.id)).toMatchObject({
+        isDefault: true,
+        active: true,
+        deactivatedByPlan: false,
+        operational: true,
+      });
+      expect(byId.get(a.id)).toMatchObject({
+        isDefault: false,
+        active: false,
+        deactivatedByPlan: true,
+        operational: false,
+      });
+      expect(byId.get(thirdId)).toMatchObject({
+        isDefault: false,
+        active: false,
+        deactivatedByPlan: true,
+        operational: false,
+      });
+      await expect(
+        prisma.location.findUniqueOrThrow({
+          where: { id: a.id },
+          select: { active: true, deactivatedByPlan: true, isDefault: true },
+        }),
+      ).resolves.toEqual({
+        active: false,
+        deactivatedByPlan: true,
+        isDefault: false,
+      });
+      await expect(
+        prisma.location.findUniqueOrThrow({
+          where: { id: b.id },
+          select: { active: true, deactivatedByPlan: true, isDefault: true },
+        }),
+      ).resolves.toEqual({
+        active: true,
+        deactivatedByPlan: false,
+        isDefault: true,
+      });
+
+      // The choice exists once per over-limit episode: a second call while
+      // within the limit is refused and changes nothing.
+      const secondChoice = await chooseSitesToKeep(admin, {
+        locationIds: [b.id],
+      }).expect(400);
+      expect(secondChoice.body).toMatchObject({
+        message: 'La organización no supera el límite de sedes del plan',
+      });
+      await expect(
+        prisma.location.findUniqueOrThrow({
+          where: { id: b.id },
+          select: { active: true, isDefault: true },
+        }),
+      ).resolves.toEqual({ active: true, isDefault: true });
+    } finally {
+      await prisma.location.deleteMany({ where: { id: thirdId } });
+      await prisma.location
+        .update({
+          where: { id: a.id },
+          data: { isDefault: true, active: true, deactivatedByPlan: false },
+        })
+        .catch(() => undefined);
+      await prisma.location
+        .update({
+          where: { id: b.id },
+          data: { isDefault: false, active: true, deactivatedByPlan: false },
+        })
+        .catch(() => undefined);
+      await prisma.organization.update({
+        where: { id: orgId },
+        data: { plan: PlanType.PRO },
+      });
+    }
   });
 });

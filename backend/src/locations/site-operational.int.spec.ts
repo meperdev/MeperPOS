@@ -545,6 +545,71 @@ describe('Operational sites (S11/S12 integration)', () => {
     expect(stored.status).toBe('IN_TRANSIT');
   });
 
+  it('cancelling a transfer whose origin became non-operational after dispatch restores its stock there (L11 undo leg)', async () => {
+    const tenant = await makeTenant(PlanType.PRO, 3);
+    const [, second, third] = tenant.siteIds;
+    const transfer = await transfers.dispatch(tenant.actor, {
+      fromLocationId: second,
+      toLocationId: third,
+      items: [{ productId: tenant.productId, quantity: 3 }],
+    } as never);
+    expect(transfer.status).toBe('IN_TRANSIT');
+    // The fixture seeds 10 units at every site; the dispatched 3 left the
+    // origin (and the aggregate) while in transit.
+    expect(await stockAt(tenant.productId, second)).toBe(7);
+    expect(await stockAt(tenant.productId, third)).toBe(10);
+
+    // The origin stops operating after the dispatch left it.
+    await prisma.location.update({
+      where: { id: second },
+      data: { active: false },
+    });
+    await expect(resolve(tenant, second)).rejects.toMatchObject({
+      status: 400,
+      message: NOT_OPERATIONAL,
+    });
+
+    // Cancelling is the undo leg: it is still allowed at the paused origin
+    // and lands the in-transit stock back there.
+    const cancelled = await transfers.cancel(tenant.actor, transfer.id, {
+      reason: 'Ya no se traslada',
+    } as never);
+    expect(cancelled).toMatchObject({
+      id: transfer.id,
+      status: 'CANCELLED',
+      cancelReason: 'Ya no se traslada',
+    });
+    expect(await stockAt(tenant.productId, second)).toBe(10);
+    expect(await stockAt(tenant.productId, third)).toBe(10);
+    const product = await prisma.product.findUniqueOrThrow({
+      where: { id: tenant.productId },
+      select: { stock: true },
+    });
+    // The aggregate is the sum of the three site rows again.
+    expect(product.stock).toBe(30);
+    await expect(
+      prisma.inventoryMovement.findFirstOrThrow({
+        where: {
+          organizationId: tenant.organizationId,
+          productId: tenant.productId,
+          type: 'TRANSFER_IN',
+          locationId: second,
+        },
+        select: { quantity: true },
+      }),
+    ).resolves.toEqual({ quantity: 3 });
+    await expect(
+      prisma.stockTransfer.findUniqueOrThrow({
+        where: { id: transfer.id },
+        select: { status: true, cancelledAt: true, cancelledById: true },
+      }),
+    ).resolves.toMatchObject({
+      status: 'CANCELLED',
+      cancelledById: tenant.actor.userId,
+    });
+    await expect(siteRow(second)).resolves.toMatchObject({ active: false });
+  });
+
   it('rejects a POS financing initiated at an inactive site with nothing written', async () => {
     const tenant = await makeTenant(PlanType.PRO, 2);
     const second = tenant.siteIds[1];
@@ -659,6 +724,106 @@ describe('Operational sites (S11/S12 integration)', () => {
     // its restrict FKs block the suite's organization/user cleanup, so
     // this tenant's rows stay in the test database, like the POS-loan
     // fiscal suite leaves its own.
+    orgIds.splice(orgIds.indexOf(tenant.organizationId), 1);
+    userIds.splice(userIds.indexOf(tenant.actor.userId), 1);
+  });
+
+  it('cancelling a POS financing at its now-non-operational origin releases the reserved stock there (L11 undo leg)', async () => {
+    const tenant = await makeTenant(PlanType.PRO, 2);
+    const second = tenant.siteIds[1];
+    const customer = await prisma.customer.create({
+      data: {
+        name: `${stamp}-customer-${randomUUID()}`,
+        documentType: 'CC',
+        documentNumber: randomUUID().replace(/-/g, '').slice(0, 12),
+        organizationId: tenant.organizationId,
+      },
+    });
+    const initiated = await loans.initiateFromPos(
+      {
+        customerId: customer.id,
+        requestKey: `loan-${randomUUID()}`,
+        issuedAt: '2026-11-01',
+        dueAt: '2026-12-01',
+        reason: 'Compra financiada',
+        items: [{ productId: tenant.productId, quantity: 2 }],
+        locationId: second,
+      } as never,
+      tenant.organizationId,
+      tenant.actor,
+    );
+    const loanId = initiated.loanId as string;
+    const held = await prisma.productStock.findUniqueOrThrow({
+      where: {
+        productId_locationId: {
+          productId: tenant.productId,
+          locationId: second,
+        },
+      },
+      select: { stock: true, reservedStock: true },
+    });
+    expect(held).toEqual({ stock: 10, reservedStock: 2 });
+
+    await prisma.location.update({
+      where: { id: second },
+      data: { active: false },
+    });
+    await expect(resolve(tenant, second)).rejects.toMatchObject({
+      status: 400,
+      message: NOT_OPERATIONAL,
+    });
+
+    // No collections exist, so cancelling undoes the initiation: the stored
+    // origin is released even though it no longer operates, and no sale is
+    // written.
+    const cancelled = await loans.mutate(
+      loanId,
+      'CANCELLED',
+      { requestKey: `cancel-${randomUUID()}`, reason: 'Cancelación' },
+      tenant.actor.userId,
+      tenant.organizationId,
+      tenant.actor,
+    );
+    expect(cancelled).toMatchObject({ status: 'CANCELLED' });
+    expect(
+      await prisma.productStock.findUniqueOrThrow({
+        where: {
+          productId_locationId: {
+            productId: tenant.productId,
+            locationId: second,
+          },
+        },
+        select: { stock: true, reservedStock: true },
+      }),
+    ).toEqual({ stock: 10, reservedStock: 0 });
+    const product = await prisma.product.findUniqueOrThrow({
+      where: { id: tenant.productId },
+      select: { stock: true, reservedStock: true },
+    });
+    // The aggregate counts both seeded sites (10 each); only the released
+    // reservation moves.
+    expect(product).toEqual({ stock: 20, reservedStock: 0 });
+    await expect(
+      prisma.posLoanSaleReservation.findFirstOrThrow({
+        where: {
+          intentId: initiated.intentId as string,
+          organizationId: tenant.organizationId,
+        },
+        select: { state: true, finalizedById: true },
+      }),
+    ).resolves.toMatchObject({
+      state: 'RELEASED',
+      finalizedById: tenant.actor.userId,
+    });
+    expect(
+      await prisma.sale.count({
+        where: { organizationId: tenant.organizationId },
+      }),
+    ).toBe(0);
+    await expect(siteRow(second)).resolves.toMatchObject({ active: false });
+
+    // Money-loan history is append-only and its restrict FKs block the
+    // suite's organization/user cleanup, as in the completion test above.
     orgIds.splice(orgIds.indexOf(tenant.organizationId), 1);
     userIds.splice(userIds.indexOf(tenant.actor.userId), 1);
   });
