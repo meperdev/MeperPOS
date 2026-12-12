@@ -118,16 +118,16 @@ S16. Every remaining review advisory (user, L22: chose "Todo, incluida legibilid
 | T17 | S15 (register name race) | writer B: map the register name unique violation to 409 | `b3f585ec` |
 | T18 | S15 (payment amount) | writer C: amount upper bound in payment validation | `b596be75` |
 | T19 | S15 (scheduler isolation) | writer D: per-step isolation and logging in the billing scheduler (Risk item 1) | `d9ce9271` |
-| T20 | S16 B1, imports test gap | writer: imports gate + import quota branch tests | |
-| T21 | S16 B2, B4, plan-limits payload test, plan-limits readability | writer: customers plate quota + plan-limits wait + limit-type lists | |
-| T22 | S16 B3, downgrade test assertion, admin unlimited guard | writer: admin add-member race + admin readability | |
-| T23 | S16 B6, site-choice tests, banner test, locations/POS gate readability | writer: frontend sites | |
-| T24 | S16 B7, cash-register/POS/sales-hook readability | writer: frontend registers + POS | |
-| T25 | S16 loans/transfers/plan-choice test gaps, locations spec readability | writer: backend tests | |
-| T26 | S16 B5, sales literal, migration spec comment | writer: scheduler timeout + small backend readability | |
-| T27 | S16 B1 (multi-sheet barcode) | writer: imports multi-sheet DB-barcode gate | |
-| T28 | S16 B8, B10 (add-member) | writer: admin cross-org add-member race | |
-| T29 | S16 B9, B10 (reactivations) | writer: customers document race + reactivation options | |
+| T20 | S16 B1, imports test gap | writer: imports gate + import quota branch tests | `8c99301c` |
+| T21 | S16 B2, B4, plan-limits payload test, plan-limits readability | writer: customers plate quota + plan-limits wait + limit-type lists | `f64231f9` |
+| T22 | S16 B3, downgrade test assertion, admin unlimited guard | writer: admin add-member race + admin readability | `277072d5` |
+| T23 | S16 B6, site-choice tests, banner test, locations/POS gate readability | writer: frontend sites | `39c5b7aa` |
+| T24 | S16 B7, cash-register/POS/sales-hook readability | writer: frontend registers + POS | `27cb3fe9` |
+| T25 | S16 loans/transfers/plan-choice test gaps, locations spec readability | writer: backend tests | `0863ce20`, `ad1e177d` |
+| T26 | S16 B5, sales literal, migration spec comment | writer: scheduler timeout + small backend readability | `72563bee` |
+| T27 | S16 B1 (multi-sheet barcode) | writer: imports multi-sheet DB-barcode gate | `0e770264` |
+| T28 | S16 B8, B10 (add-member) | writer: admin cross-org add-member race | `6f6d45d4` |
+| T29 | S16 B9, B10 (reactivations) | writer: customers document race + reactivation options | `abf8bc4d` |
 
 ## Log
 
@@ -154,3 +154,4 @@ L20. T14-T19 implemented by four parallel writers (RED observed per rule; T14 is
 L21. User: "80k el pro 60k el basic" and "Y no queda nada por fixear?". `PLAN_PRICES` set to BASIC 60000 and PRO 80000 COP (billing page shows them; payment amounts are still not validated against the price, as S3 documented); READMEs updated.
 L22. User chose "Todo, incluida legibilidad" for the remaining items (behavior bugs, test gaps and readability from all review rounds). Not included: behavior that is by design or pre-existing and accepted (SuperAdmin removal keeps the global account, S7; refresh-session vs account-delete deadlock aborts atomically; paid-after-row-locked forced re-login; org-cleanup vs cron deadlock window).
 L23. T20-T26 committed (`7a7e70ed`..`27cb3fe9`); full backend (2855) and frontend (2463) suites and both tsc builds green. Independent verification: B2-B7 MET; B1 UNMET for multi-sheet: "ProductHandler deliberately defers DB-barcode collisions to create ... a whole sheet falsely rejected whose real creates fit". Also reported as pre-existing advisories and added as B8-B10 under the user's "Todo" choice.
+L24. T27-T29 committed (`0e770264`, `6f6d45d4`, `abf8bc4d`) and re-verified: B1, B8, B9, B10 MET, no blockers, no lock-order cycle. Native review approved: `8c99301c` (review-62cd293f02055aaf), `f64231f9` (review-1c06ab8d6d027865), `277072d5` (review-5662c075dc0ff92b), `72563bee` (review-dcdee6fdbf9f4aab) and `6f6d45d4` (review-75eb91113f76c1c6); the last two each needed one relaunch after "The model failed to generate a response" (STATUS reoffered the same slots). Not due (medium): `39c5b7aa`, `27cb3fe9`, `0e770264`, `abf8bc4d`. Remaining advisories, not changed: emails differing only in case create separate accounts (lookup and the unique column are case-sensitive; pre-existing); role-change/removal transactions keep the default 5 s budget; the lost-response site choice still shows its error toast briefly before the refetch closes the dialog; some import gate branches (usuarios probe, products create timeout) only partly pinned.
