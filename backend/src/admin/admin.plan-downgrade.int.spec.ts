@@ -1,4 +1,4 @@
-import { ConflictException } from '@nestjs/common';
+import { ConflictException, ForbiddenException } from '@nestjs/common';
 import { OrgRole, PlanType, PrismaClient } from '@prisma/client';
 import { CashRegistersService } from '../cash-registers/cash-registers.service';
 import { PlanLimitService } from '../plan-limits/plan-limits.service';
@@ -193,7 +193,19 @@ describe('Plan downgrade and member quota (integration)', () => {
     // plan-limit lock and been rejected under BASIC.
     expect(downgrade.status).toBe('fulfilled');
     if (create.status === 'rejected') {
-      expect(create.reason).toBeTruthy();
+      // The only legitimate rejection is the BASIC plan-limit 403 the
+      // create meets after waiting out the downgrade's lock (S16 test
+      // gap): not any truthy failure.
+      expect(create.reason).toBeInstanceOf(ForbiddenException);
+      expect((create.reason as ForbiddenException).getResponse()).toMatchObject(
+        {
+          message: 'Plan limit exceeded for cashRegisters',
+          limit: 2,
+          current: 2,
+          exceeded: true,
+          type: 'cashRegisters',
+        },
+      );
     }
 
     const org = await prisma.organization.findUnique({
@@ -251,6 +263,47 @@ describe('Plan downgrade and member quota (integration)', () => {
     await expect(
       prisma.organizationUser.count({ where: { organizationId: orgId } }),
     ).resolves.toBe(5);
+  });
+
+  it('answers ConflictException (not a unique violation) when the same new email is added concurrently (B3)', async () => {
+    const orgId = await createOrg(PlanType.PRO, 'concurrent-same-email');
+    const email = `plan-downgrade-${stamp}-concurrent-same@example.test`;
+
+    const results = await Promise.allSettled([
+      adminService.addOrganizationMember(orgId, {
+        email,
+        role: OrgRole.CASHIER,
+      }),
+      adminService.addOrganizationMember(orgId, {
+        email,
+        role: OrgRole.CASHIER,
+      }),
+    ]);
+
+    // Clean up the global account whichever call won, even on failure.
+    const racedUser = await prisma.user.findUnique({
+      where: { email },
+      select: { id: true },
+    });
+    if (racedUser) {
+      userIds.push(racedUser.id);
+    }
+
+    expect(results.map((result) => result.status).sort()).toEqual([
+      'fulfilled',
+      'rejected',
+    ]);
+    const rejected = results.find(
+      (result): result is PromiseRejectedResult => result.status === 'rejected',
+    );
+    expect(rejected?.reason).toBeInstanceOf(ConflictException);
+    expect((rejected?.reason as Error).message).toBe(
+      'User is already a member of this organization',
+    );
+    await expect(prisma.user.count({ where: { email } })).resolves.toBe(1);
+    await expect(
+      prisma.organizationUser.count({ where: { organizationId: orgId } }),
+    ).resolves.toBe(1);
   });
 
   it('keeps registers of operational sites first on downgrade (S13)', async () => {

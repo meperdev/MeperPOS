@@ -23,7 +23,12 @@ import {
 } from '@prisma/client';
 import { PlanLimitService } from '../plan-limits/plan-limits.service';
 import { BusinessModulesService } from '../business-modules/business-modules.service';
-import { PLAN_LIMITS, LimitType } from '../plan-limits/plan-limits.constants';
+import {
+  LIMIT_TYPES,
+  PLAN_LIMITS,
+  PLAN_LIMIT_TRANSACTION_OPTIONS,
+  LimitType,
+} from '../plan-limits/plan-limits.constants';
 import { DEFAULT_EXPENSE_TAXONOMY } from '../expenses/default-expense-categories';
 import { applySystemKeys } from '../settings/settings.service';
 import {
@@ -84,19 +89,14 @@ function selectCashRegistersToDisable(
 }
 
 /**
- * Resource types a downgrade reads fresh counts for (S5), in the fixed
- * order their plan-limit locks are taken inside the downgrade transaction.
+ * `-1` is the unlimited sentinel in `PLAN_LIMITS`; every other value,
+ * including `0`, is a finite limit. This is the one guard for that
+ * meaning in this service (S16): callers must not re-derive it as
+ * `limit >= 0` or as a bare `!== -1` with a different intent.
  */
-const DOWNGRADE_LIMIT_TYPES: readonly LimitType[] = [
-  'users',
-  'products',
-  'customers',
-  'cashRegisters',
-  // L12: taking the `locations` lock too serializes the downgrade against
-  // a concurrent site choice or create, so the operational-site reading
-  // below cannot race the site topology it judges registers by.
-  'locations',
-];
+function isUnlimitedPlanLimit(limit: number): boolean {
+  return limit === -1;
+}
 
 /** `1 fiscal document` / `3 fiscal documents`, for the delete conflict. */
 function describeFiscalDocuments(count: number): string {
@@ -427,106 +427,110 @@ export class AdminService {
       // 30s rather than Prisma's 5s default because acquiring those locks
       // may legitimately wait out a concurrent create: expiring mid-wait
       // would abort a downgrade that was correctly waiting.
-      const updated = await this.prisma.$transaction(
-        async (tx) => {
-          let effectiveSettings = settings;
-          if (isDowngrade) {
-            for (const type of DOWNGRADE_LIMIT_TYPES) {
-              await this.planLimitService.lockWithinTx(tx, type, id);
-            }
-            const downgradeFlags = await this.calculateDowngradeFlags(tx, id);
-            cashRegistersDisabled = downgradeFlags.cashRegistersDisabled;
-            effectiveSettings = applySystemKeys(existingSettings, {
-              downgradeFlags,
-            }) as Prisma.InputJsonObject;
+      const updated = await this.prisma.$transaction(async (tx) => {
+        let effectiveSettings = settings;
+        if (isDowngrade) {
+          // `LIMIT_TYPES` order (users -> products -> customers ->
+          // cashRegisters -> locations) is the fixed lock order every
+          // transaction takes, so the downgrade cannot deadlock
+          // against a concurrent create; the `locations` lock also
+          // serializes against a concurrent site choice or create
+          // (L12), so the operational-site reading in
+          // calculateDowngradeFlags cannot race the site topology it
+          // judges registers by.
+          for (const type of LIMIT_TYPES) {
+            await this.planLimitService.lockWithinTx(tx, type, id);
           }
+          const downgradeFlags = await this.calculateDowngradeFlags(tx, id);
+          cashRegistersDisabled = downgradeFlags.cashRegistersDisabled;
+          effectiveSettings = applySystemKeys(existingSettings, {
+            downgradeFlags,
+          }) as Prisma.InputJsonObject;
+        }
 
-          const written = await tx.organization.update({
-            where: { id, settingsVersion: organization.settingsVersion },
-            data: {
-              plan: dto.plan,
-              ...(effectiveSettings === undefined
-                ? {}
-                : { settings: effectiveSettings }),
-              settingsVersion: { increment: 1 },
+        const written = await tx.organization.update({
+          where: { id, settingsVersion: organization.settingsVersion },
+          data: {
+            plan: dto.plan,
+            ...(effectiveSettings === undefined
+              ? {}
+              : { settings: effectiveSettings }),
+            settingsVersion: { increment: 1 },
+          },
+        });
+
+        if (cashRegistersDisabled.length > 0) {
+          await tx.cashRegister.updateMany({
+            where: {
+              id: { in: cashRegistersDisabled },
+              organizationId: id,
+              active: true,
             },
+            data: { active: false },
           });
+        }
 
-          if (cashRegistersDisabled.length > 0) {
-            await tx.cashRegister.updateMany({
-              where: {
-                id: { in: cashRegistersDisabled },
-                organizationId: id,
-                active: true,
-              },
-              data: { active: false },
-            });
-          }
+        if (cashRegistersToReactivate.length > 0) {
+          await tx.cashRegister.updateMany({
+            where: {
+              id: { in: cashRegistersToReactivate },
+              organizationId: id,
+              active: false,
+            },
+            data: { active: true },
+          });
+        }
 
-          if (cashRegistersToReactivate.length > 0) {
-            await tx.cashRegister.updateMany({
+        // S12: an upgrade reactivates exactly the sites the plan choice
+        // deactivated (`deactivatedByPlan`), oldest first (default
+        // first), up to the new plan's sites limit — in this same
+        // transaction and under the same settings-version CAS as the
+        // register reactivation above, so a lost CAS rolls it back too.
+        // The `locations` lock serializes against a concurrent choice or
+        // site create, and the capacity comes from a fresh active count.
+        if (isUpgrade) {
+          await this.planLimitService.lockWithinTx(tx, 'locations', id);
+          const newLimit = PLAN_LIMITS[dto.plan].maxLocations;
+          const activeCount = await tx.location.count({
+            where: { organizationId: id, active: true },
+          });
+          const capacity = isUnlimitedPlanLimit(newLimit)
+            ? Number.POSITIVE_INFINITY
+            : Math.max(0, newLimit - activeCount);
+          if (capacity > 0) {
+            const candidates = await tx.location.findMany({
               where: {
-                id: { in: cashRegistersToReactivate },
                 organizationId: id,
                 active: false,
+                deactivatedByPlan: true,
               },
-              data: { active: true },
+              select: { id: true },
+              orderBy: [
+                { isDefault: 'desc' },
+                { createdAt: 'asc' },
+                { id: 'asc' },
+              ],
+              ...(capacity === Number.POSITIVE_INFINITY
+                ? {}
+                : { take: capacity }),
             });
-          }
-
-          // S12: an upgrade reactivates exactly the sites the plan choice
-          // deactivated (`deactivatedByPlan`), oldest first (default
-          // first), up to the new plan's sites limit — in this same
-          // transaction and under the same settings-version CAS as the
-          // register reactivation above, so a lost CAS rolls it back too.
-          // The `locations` lock serializes against a concurrent choice or
-          // site create, and the capacity comes from a fresh active count.
-          if (isUpgrade) {
-            await this.planLimitService.lockWithinTx(tx, 'locations', id);
-            const newLimit = PLAN_LIMITS[dto.plan].maxLocations;
-            const activeCount = await tx.location.count({
-              where: { organizationId: id, active: true },
-            });
-            const capacity =
-              newLimit === -1
-                ? Number.POSITIVE_INFINITY
-                : Math.max(0, newLimit - activeCount);
-            if (capacity > 0) {
-              const candidates = await tx.location.findMany({
+            if (candidates.length > 0) {
+              const reactivated = await tx.location.updateMany({
                 where: {
+                  id: { in: candidates.map((site) => site.id) },
                   organizationId: id,
                   active: false,
                   deactivatedByPlan: true,
                 },
-                select: { id: true },
-                orderBy: [
-                  { isDefault: 'desc' },
-                  { createdAt: 'asc' },
-                  { id: 'asc' },
-                ],
-                ...(capacity === Number.POSITIVE_INFINITY
-                  ? {}
-                  : { take: capacity }),
+                data: { active: true, deactivatedByPlan: false },
               });
-              if (candidates.length > 0) {
-                const reactivated = await tx.location.updateMany({
-                  where: {
-                    id: { in: candidates.map((site) => site.id) },
-                    organizationId: id,
-                    active: false,
-                    deactivatedByPlan: true,
-                  },
-                  data: { active: true, deactivatedByPlan: false },
-                });
-                locationsReactivated = reactivated.count;
-              }
+              locationsReactivated = reactivated.count;
             }
           }
+        }
 
-          return written;
-        },
-        { timeout: 30_000, maxWait: 5_000 },
-      );
+        return written;
+      }, PLAN_LIMIT_TRANSACTION_OPTIONS);
 
       if (
         cashRegistersDisabled.length > 0 ||
@@ -565,7 +569,7 @@ export class AdminService {
     // the caller holds the plan-limit locks, so no create can commit
     // between these counts and the deactivation that follows them.
     const counts = {} as Record<LimitType, number>;
-    for (const type of DOWNGRADE_LIMIT_TYPES) {
+    for (const type of LIMIT_TYPES) {
       counts[type] = await this.planLimitService.countWithinTx(
         tx,
         type,
@@ -573,9 +577,9 @@ export class AdminService {
       );
     }
 
-    // -1 means unlimited: nothing can be over it.
+    // Nothing can be over an unlimited (-1) limit (isUnlimitedPlanLimit).
     const overLimit = (count: number, limit: number) =>
-      limit !== -1 && count > limit;
+      !isUnlimitedPlanLimit(limit) && count > limit;
 
     // S13: operational under the incoming (BASIC) plan — active sites
     // within the BASIC sites limit, plus the default site (S12). Computed
@@ -907,7 +911,27 @@ export class AdminService {
 
     const { user, organizationUser } = await this.prisma.$transaction(
       async (tx) => {
-        let member = existingUser;
+        // S16 B3 (L17/L18): decisions on the user row are re-read after
+        // the users advisory lock. The pre-transaction lookup above only
+        // sized the password hash; a concurrent addition of the same new
+        // email may have committed while this transaction waited for the
+        // lock, so that account — and the membership conflict below —
+        // must be judged on the row visible now, not on the stale `null`
+        // that would otherwise reach `tx.user.create` and surface as a
+        // unique-violation instead of the already-member conflict.
+        await this.planLimitService.lockWithinTx(tx, 'users', organizationId);
+
+        let member = await tx.user.findUnique({
+          where: { email: dto.email },
+        });
+
+        if (member) {
+          // This account was not created by this call (it pre-existed or a
+          // concurrent call created it), so no temp password of ours was
+          // ever set on it.
+          tempPassword = undefined;
+          hashedPassword = undefined;
+        }
 
         // B3: an existing member is a conflict regardless of quota, so the
         // membership check runs before the quota assert — at full quota the
