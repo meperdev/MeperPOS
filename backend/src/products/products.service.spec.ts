@@ -751,7 +751,9 @@ describe('ProductsService — Opt-in tax resolution', () => {
       prismaMock.product.findFirst.mockResolvedValue(
         buildProduct({ id: 'prod-1', active: false }),
       );
-      prismaMock.product.update.mockResolvedValue({});
+      prismaMock.product.update.mockResolvedValue(
+        buildProduct({ id: 'prod-1', active: true }),
+      );
 
       await service.reactivate('prod-1', ORG_ID);
 
@@ -760,6 +762,67 @@ describe('ProductsService — Opt-in tax resolution', () => {
           where: { id: 'prod-1', organizationId: ORG_ID },
         }),
       );
+      // Reactivation consumes a quota slot (S14): the in-transaction quota
+      // re-check runs before the update, in one transaction.
+      expect(prismaMock.$transaction).toHaveBeenCalledTimes(1);
+      expect(planLimitServiceMock.assertCanCreateWithinTx).toHaveBeenCalledWith(
+        expect.anything(),
+        'products',
+        ORG_ID,
+      );
+      expect(prismaMock.product.update).toHaveBeenCalledWith({
+        where: { id: 'prod-1' },
+        data: { active: true },
+        include: { category: true },
+      });
+      expect(planLimitServiceMock.invalidateCache).toHaveBeenCalledWith(
+        'products',
+        ORG_ID,
+      );
+    });
+
+    it('reactivate at the product limit returns the plan-limit 403 and updates nothing', async () => {
+      prismaMock.product.findFirst.mockResolvedValue(
+        buildProduct({ id: 'prod-1', active: false }),
+      );
+      planLimitServiceMock.assertCanCreateWithinTx.mockRejectedValueOnce(
+        new ForbiddenException({
+          message: 'Plan limit exceeded for products',
+          limit: 1000,
+          current: 1000,
+          exceeded: true,
+          type: 'products',
+        }),
+      );
+
+      await expect(service.reactivate('prod-1', ORG_ID)).rejects.toBeInstanceOf(
+        ForbiddenException,
+      );
+
+      expect(prismaMock.$transaction).toHaveBeenCalledTimes(1);
+      expect(planLimitServiceMock.assertCanCreateWithinTx).toHaveBeenCalledWith(
+        expect.anything(),
+        'products',
+        ORG_ID,
+      );
+      expect(prismaMock.product.update).not.toHaveBeenCalled();
+      expect(planLimitServiceMock.invalidateCache).not.toHaveBeenCalledWith(
+        'products',
+        ORG_ID,
+      );
+    });
+
+    it('reactivate of an already active product returns it without a quota check or transaction', async () => {
+      const active = buildProduct({ id: 'prod-1', active: true });
+      prismaMock.product.findFirst.mockResolvedValue(active);
+
+      await expect(service.reactivate('prod-1', ORG_ID)).resolves.toBe(active);
+
+      expect(prismaMock.$transaction).not.toHaveBeenCalled();
+      expect(
+        planLimitServiceMock.assertCanCreateWithinTx,
+      ).not.toHaveBeenCalled();
+      expect(prismaMock.product.update).not.toHaveBeenCalled();
     });
 
     it('remove validates organizationId and invalidates the cached product count', async () => {

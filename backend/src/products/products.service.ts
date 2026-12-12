@@ -1667,12 +1667,22 @@ export class ProductsService {
       return product;
     }
 
-    const updated = await this.prisma.product.update({
-      where: { id },
-      data: { active: true },
-      include: { category: true },
+    // Reactivating consumes a quota slot (S14): re-check the quota inside
+    // the write transaction, under the same advisory lock as creates, so
+    // reactivating at the limit (or racing a create) cannot exceed it. The
+    // cached count is refreshed only after the transaction commits.
+    const updated = await this.prisma.$transaction(async (tx) => {
+      await this.planLimitService.assertCanCreateWithinTx(
+        tx,
+        'products',
+        organizationId,
+      );
+      return tx.product.update({
+        where: { id },
+        data: { active: true },
+        include: { category: true },
+      });
     });
-    // Reactivating consumes a slot again; refresh the cached count.
     this.planLimitService.invalidateCache('products', organizationId);
     return updated;
   }
