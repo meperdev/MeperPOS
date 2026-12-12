@@ -16,14 +16,21 @@ import type { LocationSite } from "@/types";
  * one store). The rest are paused by the plan; the server accepts the choice
  * only while over the limit, so it happens once per over-limit episode.
  * The principal site starts selected because it is the only one operating
- * until the choice is made.
+ * until the choice is made. The page may mount this dialog from the
+ * plan-limit flag before the sites query resolves, so a principal that
+ * arrives late is preselected then — unless the admin already picked.
  */
 export function SitePlanChoiceDialog({
   sites,
   limit,
   onClose,
 }: {
-  /** Active sites only: the server rejects ids of inactive sites. */
+  /**
+   * Active sites only: the server rejects ids of inactive sites. These are
+   * deliberately NOT filtered by `operational` — over the limit, the
+   * non-default candidates are active but not operational, and choosing
+   * among them is the whole point of the dialog.
+   */
   sites: LocationSite[];
   limit: number;
   onClose: () => void;
@@ -31,24 +38,26 @@ export function SitePlanChoiceDialog({
   const toast = useToast();
   const choose = useChooseSitesToKeep();
 
-  const [selected, setSelected] = useState<string[]>(() => {
-    const principal = sites.find((site) => site.isDefault);
-    return principal ? [principal.id] : [];
-  });
-
   const principal = sites.find((site) => site.isDefault);
+
+  // B6: the dialog can mount before the sites query resolves. Until the
+  // admin picks anything (`picked` stays null), the selection is derived
+  // from the current sites — so a principal that arrives late is
+  // preselected then, while an explicit pick is never overwritten.
+  const [picked, setPicked] = useState<string[] | null>(null);
+  const selected = picked ?? (principal ? [principal.id] : []);
   const hasStore = sites.some(
     (site) => site.type === "STORE" && selected.includes(site.id),
   );
   const canConfirm = hasStore && selected.length >= 1 && selected.length <= limit;
 
   const toggle = (id: string) => {
-    setSelected((current) =>
-      current.includes(id)
-        ? current.filter((selectedId) => selectedId !== id)
-        : current.length < limit
-          ? [...current, id]
-          : current,
+    setPicked(
+      selected.includes(id)
+        ? selected.filter((selectedId) => selectedId !== id)
+        : selected.length < limit
+          ? [...selected, id]
+          : selected,
     );
   };
 
@@ -75,15 +84,26 @@ export function SitePlanChoiceDialog({
     }
   };
 
+  // B6: cancelling while the choice is in flight would abandon the dialog
+  // while the already-sent request still commits on the server.
+  const handleClose = () => {
+    if (!choose.isPending) onClose();
+  };
+
   return (
     <Modal
       isOpen
-      onClose={onClose}
+      onClose={handleClose}
       title="Elige las sedes a conservar"
       size="sm"
       footer={
         <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
-          <Button type="button" variant="secondary" onClick={onClose}>
+          <Button
+            type="button"
+            variant="secondary"
+            onClick={handleClose}
+            disabled={choose.isPending}
+          >
             Cancelar
           </Button>
           <Button

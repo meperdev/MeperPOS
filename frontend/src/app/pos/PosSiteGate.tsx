@@ -155,9 +155,7 @@ export function PosSiteGate({
     // S11/S12: the server lists no checkout store and reports that no
     // accessible site operates — the assigned sites are paused by the plan,
     // which is a different answer than having no assignment at all.
-    const hasOperationalSite = (
-      data as (PosSiteContext & { hasOperationalSite?: boolean }) | undefined
-    )?.hasOperationalSite;
+    const hasOperationalSite = data?.hasOperationalSite;
     if (hasOperationalSite === false) {
       return (
         <GateScreen>

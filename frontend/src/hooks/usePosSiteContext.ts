@@ -22,6 +22,14 @@ export interface PosSite {
 export interface PosSiteContext {
   locations: PosSite[];
   checkoutLocationId: string | null;
+  /**
+   * S11/S12: whether any site accessible to this user currently operates
+   * (active and within the sites limit, or the default). `false` with an
+   * empty `locations` list means the assigned sites are paused — a
+   * different answer than having no assignment at all. Absent on older
+   * payloads.
+   */
+  hasOperationalSite?: boolean;
 }
 
 const noOrganization = () => null;

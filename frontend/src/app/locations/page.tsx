@@ -22,6 +22,9 @@ import type { LocationSite } from "@/types";
 import { SiteFormDialog } from "./SiteFormDialog";
 import { SitePlanChoiceDialog } from "./SitePlanChoiceDialog";
 
+/** Plan-limit sentinel: -1 means unlimited — that limit type has no cap. */
+const UNLIMITED_LIMIT = -1;
+
 /**
  * Site management (S2): every store and warehouse of the organization, each one
  * labelled and editable. Creating a site grants nobody access to it (S3) — the
@@ -51,8 +54,12 @@ export default function LocationsPage() {
   const choiceOpen = mustChoose && !choiceDismissed;
   const atSitesLimit =
     locationsLimit != null &&
-    locationsLimit.limit >= 0 &&
+    locationsLimit.limit !== UNLIMITED_LIMIT &&
     locationsLimit.current >= locationsLimit.limit;
+  // Choice candidates are the ACTIVE sites, not the operational ones: over
+  // the limit the non-default sites are active but not operational, and
+  // the admin must choose among exactly those. (`operational` is also
+  // absent from the directory payload; see `LocationSite`.)
   const activeSites = rows.filter((site) => site.active !== false);
 
   const registersBySite = new Map<string, NonNullable<typeof cashRegisters.data>>();
@@ -66,7 +73,7 @@ export default function LocationsPage() {
   );
   const atRegisterLimit =
     registersLimit != null &&
-    registersLimit.limit >= 0 &&
+    registersLimit.limit !== UNLIMITED_LIMIT &&
     registersLimit.current >= registersLimit.limit;
 
   const openCreate = () => {
@@ -120,6 +127,14 @@ export default function LocationsPage() {
               Elegir sedes a conservar
             </Button>
           </Card>
+        )}
+
+        {planLimits.isError && !planLimits.data && (
+          <ErrorState
+            message="No se pudo verificar el límite de sedes de tu plan."
+            retryLabel="Reintentar"
+            onRetry={() => void planLimits.refetch()}
+          />
         )}
 
         {rows.length > 0 && (

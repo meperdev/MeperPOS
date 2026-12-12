@@ -115,6 +115,26 @@ describe("PlanLimitBanner — sites over the plan limit (S12)", () => {
     expect(screen.queryByRole("link", { name: /elegir sedes/i })).toBeNull();
   });
 
+  it("shows the suspended banner with its copy and danger styling", () => {
+    state.organization = { status: "SUSPENDED" };
+    const { container } = render(<PlanLimitBanner />);
+
+    expect(screen.getByText(/Tu organización está/)).toBeInTheDocument();
+    expect(screen.getByText(/suspendida/)).toBeInTheDocument();
+    expect(
+      screen.getByText(/Solo puedes consultar datos/i),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(/Contacta al administrador para reactivarla/i),
+    ).toBeInTheDocument();
+    const danger = container.querySelector('[class*="border-danger"]');
+    expect(danger).not.toBeNull();
+    expect(danger?.className).toContain("border-danger/30");
+    expect(danger?.className).toContain("bg-danger/10");
+    expect(danger?.className).toContain("text-danger-text");
+    expect(screen.queryByText(/vencida/i)).toBeNull();
+  });
+
   it("keeps the past-due subscription banner (preserve)", () => {
     state.organization = { status: "PAST_DUE" };
     render(<PlanLimitBanner />);

@@ -763,6 +763,7 @@ export interface SkippedDuplicateItem {
 export interface PlanLimit {
   type: "users" | "products" | "customers" | "cashRegisters" | "locations";
   current: number;
+  /** Cap for this limit type; -1 is the unlimited sentinel (no cap). */
   limit: number;
   exceeded: boolean;
   warningAt: number;
@@ -1163,11 +1164,26 @@ export interface LocationSite {
   name: string;
   type: LocationType;
   isDefault: boolean;
-  /** False when the plan paused this site (S11); absent on older payloads means active. */
+  /**
+   * Stored flag: false when the plan paused this site (S11); absent on
+   * older payloads means active. This is the directory's "paused" mark,
+   * not the effective gate — see `operational` for precedence.
+   */
   active?: boolean;
-  /** True when the plan paused this site, so an upgrade reactivates it (S12). */
+  /**
+   * True when the plan paused this site, so an upgrade reactivates it
+   * (S12). A reactivation marker only: it never gates operations.
+   */
   deactivatedByPlan?: boolean;
-  /** Server-computed (S11/S12): whether the site currently operates. */
+  /**
+   * Server-computed effective gate (S11/S12) and the flag operations must
+   * use when present: a site operates when it is active AND (within the
+   * plan's sites limit OR the default site; -1 is unlimited). Precedence:
+   * `operational` wins over `active`/`deactivatedByPlan` — an active
+   * over-limit non-default site is NOT operational until the admin
+   * chooses, and an inactive site never operates. Absent from the plain
+   * directory payload; the POS context and plan-choice responses carry it.
+   */
   operational?: boolean;
   /** Printed on the receipt; null until an administrator fills it in. */
   address?: string | null;

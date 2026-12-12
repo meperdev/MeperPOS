@@ -10,12 +10,15 @@ const {
   chooseMutateAsync,
   toastSuccess,
   toastError,
+  planLimitsRefetch,
   state,
   registerState,
 } = vi.hoisted(() => {
   const state = {
     sites: [] as LocationSite[],
     planLimits: undefined as PlanLimitsStatus | undefined,
+    planLimitsError: false,
+    choosePending: false,
     isLoading: false,
     isError: false,
   };
@@ -25,6 +28,7 @@ const {
     chooseMutateAsync: vi.fn(),
     toastSuccess: vi.fn(),
     toastError: vi.fn(),
+    planLimitsRefetch: vi.fn(),
     state,
     registerState: {
       registers: [] as CashRegister[],
@@ -51,15 +55,15 @@ vi.mock("@/hooks/useLocations", () => ({
   }),
   useCreateLocation: () => ({ mutateAsync: createMutateAsync, isPending: false }),
   useUpdateLocation: () => ({ mutateAsync: updateMutateAsync, isPending: false }),
-  useChooseSitesToKeep: () => ({ mutateAsync: chooseMutateAsync, isPending: false }),
+  useChooseSitesToKeep: () => ({ mutateAsync: chooseMutateAsync, isPending: state.choosePending }),
 }));
 
 vi.mock("@/hooks/usePlanLimits", () => ({
   usePlanLimits: () => ({
-    data: state.planLimits,
+    data: state.planLimitsError ? undefined : state.planLimits,
     isLoading: false,
-    isError: false,
-    refetch: vi.fn(),
+    isError: state.planLimitsError,
+    refetch: planLimitsRefetch,
   }),
 }));
 
@@ -93,6 +97,8 @@ const warehouse: LocationSite = {
 beforeEach(() => {
   state.sites = [];
   state.planLimits = undefined;
+  state.planLimitsError = false;
+  state.choosePending = false;
   state.isLoading = false;
   state.isError = false;
   registerState.registers = [];
@@ -498,6 +504,126 @@ describe("site management page", () => {
     );
     expect(screen.getByRole("dialog")).toBeInTheDocument();
     expect(chooseMutateAsync).not.toHaveBeenCalled();
+  });
+
+  it("preselects the principal site when the sites arrive after the dialog mounted (B6)", () => {
+    state.sites = [];
+    state.planLimits = {
+      organizationId: "org-1",
+      limits: [
+        {
+          type: "locations",
+          current: 3,
+          limit: 2,
+          exceeded: true,
+          warningAt: 2,
+          mustChoose: true,
+        },
+      ],
+    };
+    const { rerender } = render(<LocationsPage />);
+    const dialog = screen.getByRole("dialog");
+    expect(
+      within(dialog).getByRole("button", { name: "Confirmar elección" }),
+    ).toBeDisabled();
+
+    state.sites = [
+      { ...principal, active: true },
+      { ...warehouse, active: true },
+    ];
+    rerender(<LocationsPage />);
+
+    const arrived = screen.getByRole("dialog");
+    expect(
+      within(arrived).getByRole("checkbox", { name: /Sede centro/ }),
+    ).toBeChecked();
+    expect(
+      within(arrived).getByRole("button", { name: "Confirmar elección" }),
+    ).not.toBeDisabled();
+  });
+
+  it("keeps the choice dialog open with an error when the choice is rejected (B6)", async () => {
+    state.sites = [
+      { ...principal, active: true },
+      { ...warehouse, active: true },
+      {
+        id: "site-c",
+        name: "Sucursal norte",
+        type: "STORE",
+        isDefault: false,
+        active: true,
+      },
+    ];
+    state.planLimits = {
+      organizationId: "org-1",
+      limits: [
+        {
+          type: "locations",
+          current: 3,
+          limit: 2,
+          exceeded: true,
+          warningAt: 2,
+          mustChoose: true,
+        },
+      ],
+    };
+    chooseMutateAsync.mockRejectedValueOnce(new Error("Network Error"));
+    const user = userEvent.setup();
+    render(<LocationsPage />);
+
+    await user.click(
+      within(screen.getByRole("dialog")).getByRole("button", {
+        name: "Confirmar elección",
+      }),
+    );
+
+    await waitFor(() => expect(toastError).toHaveBeenCalled());
+    expect(toastError).toHaveBeenCalledWith(
+      "No se pudo guardar la elección",
+      expect.anything(),
+    );
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+  });
+
+  it("disables Cancelar while the choice request is in flight (B6)", () => {
+    state.sites = [
+      { ...principal, active: true },
+      { ...warehouse, active: true },
+    ];
+    state.planLimits = {
+      organizationId: "org-1",
+      limits: [
+        {
+          type: "locations",
+          current: 3,
+          limit: 2,
+          exceeded: true,
+          warningAt: 2,
+          mustChoose: true,
+        },
+      ],
+    };
+    state.choosePending = true;
+    render(<LocationsPage />);
+
+    expect(
+      within(screen.getByRole("dialog")).getByRole("button", {
+        name: "Cancelar",
+      }),
+    ).toBeDisabled();
+  });
+
+  it("offers a retry when the plan limits cannot be verified (B6)", async () => {
+    state.sites = [{ ...principal, active: true }];
+    state.planLimitsError = true;
+    const user = userEvent.setup();
+    render(<LocationsPage />);
+
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "No se pudo verificar el límite de sedes de tu plan.",
+    );
+    await user.click(screen.getByRole("button", { name: "Reintentar" }));
+    expect(planLimitsRefetch).toHaveBeenCalledOnce();
   });
 });
 

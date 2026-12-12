@@ -143,13 +143,21 @@ export function useReplaceLocationAssignments() {
 export function useChooseSitesToKeep() {
   const queryClient = useQueryClient();
 
+  const refreshSitesAndPlanLimits = () => {
+    void queryClient.invalidateQueries({ queryKey: LOCATIONS_QUERY_KEY });
+    void queryClient.invalidateQueries({ queryKey: POS_SITE_CONTEXT_QUERY_KEY });
+    void queryClient.invalidateQueries({ queryKey: ["plan-limits"] });
+  };
+
   return useMutation({
     mutationFn: (locationIds: string[]) =>
       chooseSitesToKeepRequest(locationIds).then((res) => res.data),
-    onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: LOCATIONS_QUERY_KEY });
-      void queryClient.invalidateQueries({ queryKey: POS_SITE_CONTEXT_QUERY_KEY });
-      void queryClient.invalidateQueries({ queryKey: ["plan-limits"] });
-    },
+    onSuccess: refreshSitesAndPlanLimits,
+    // B6: a lost response can hide a committed choice — the server then
+    // rejects a retry because the org is no longer over the limit.
+    // Re-reading plan-limits (and the sites) closes the dialog when the
+    // choice actually landed; a genuine rejection leaves `mustChoose`
+    // standing, so the dialog stays open with its error.
+    onError: refreshSitesAndPlanLimits,
   });
 }

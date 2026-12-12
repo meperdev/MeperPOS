@@ -5,6 +5,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { AxiosHeaders, type AxiosResponse } from "axios";
 import { api } from "@/lib/api";
 import {
+  useChooseSitesToKeep,
   useCreateLocation,
   useLocations,
   useReplaceLocationAssignments,
@@ -158,6 +159,61 @@ describe("location API hooks", () => {
     expect(
       client.getQueryState(["pos-site-context", "user", "org"])?.isInvalidated,
     ).toBe(true);
+  });
+
+  it("posts the kept site ids to plan-choice and refreshes the directory, the POS context and plan-limits", async () => {
+    client.setQueryData(["locations"], [{ id: "old" }]);
+    client.setQueryData(["pos-site-context", "user", "org"], {
+      locations: [],
+      checkoutLocationId: null,
+    });
+    client.setQueryData(["plan-limits"], {
+      organizationId: "org-1",
+      limits: [],
+    });
+    vi.mocked(api.post).mockResolvedValue(response([{ id: "site-a" }]));
+    const { result } = renderHook(() => useChooseSitesToKeep(), { wrapper });
+
+    let data: unknown;
+    await act(async () => {
+      data = await result.current.mutateAsync(["site-b", "site-a"]);
+    });
+
+    expect(api.post).toHaveBeenCalledWith("/locations/plan-choice", {
+      locationIds: ["site-b", "site-a"],
+    });
+    expect(data).toEqual([{ id: "site-a" }]);
+    expect(client.getQueryState(["locations"])?.isInvalidated).toBe(true);
+    expect(
+      client.getQueryState(["pos-site-context", "user", "org"])?.isInvalidated,
+    ).toBe(true);
+    expect(client.getQueryState(["plan-limits"])?.isInvalidated).toBe(true);
+  });
+
+  it("refreshes plan-limits and the sites when the choice request fails, so a committed choice is re-read (B6)", async () => {
+    client.setQueryData(["locations"], [{ id: "old" }]);
+    client.setQueryData(["pos-site-context", "user", "org"], {
+      locations: [],
+      checkoutLocationId: null,
+    });
+    client.setQueryData(["plan-limits"], {
+      organizationId: "org-1",
+      limits: [],
+    });
+    vi.mocked(api.post).mockRejectedValue(new Error("response lost"));
+    const { result } = renderHook(() => useChooseSitesToKeep(), { wrapper });
+
+    await act(async () => {
+      await expect(
+        result.current.mutateAsync(["site-a"]),
+      ).rejects.toThrow("response lost");
+    });
+
+    expect(client.getQueryState(["locations"])?.isInvalidated).toBe(true);
+    expect(
+      client.getQueryState(["pos-site-context", "user", "org"])?.isInvalidated,
+    ).toBe(true);
+    expect(client.getQueryState(["plan-limits"])?.isInvalidated).toBe(true);
   });
 
   it("does not refresh any cache when the server rejects the change", async () => {

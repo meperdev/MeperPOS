@@ -2,14 +2,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { PosSiteGate, type PosCheckoutSite } from "./PosSiteGate";
-import type { PosSite } from "@/hooks/usePosSiteContext";
+import type { PosSite, PosSiteContext } from "@/hooks/usePosSiteContext";
 
-type Context = {
-  locations: PosSite[];
-  checkoutLocationId: string | null;
-  /** Backend S11/S12: whether any site accessible to this user operates. */
-  hasOperationalSite?: boolean;
-};
+/** The shared context type (`hasOperationalSite` included, S11/S12). */
+type Context = PosSiteContext;
 
 /**
  * The gate reads the whole context from one hook. It is replaced here so the
