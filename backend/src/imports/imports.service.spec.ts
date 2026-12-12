@@ -132,6 +132,40 @@ describe('ImportsService', () => {
     ]);
   });
 
+  it('does not count DB SKU, DB barcode or in-file barcode duplicates in the gate', async () => {
+    planLimits.getLimitStatus.mockResolvedValue({
+      current: 99,
+      limit: 100,
+      exceeded: false,
+    });
+    prisma.product.findMany.mockResolvedValue([
+      { sku: 'EXISTING-1', barcode: 'BC-EXIST' },
+    ]);
+    const buffer = await buildXlsxBuffer([
+      ['Dup Sku', 'EXISTING-1', 5000, '', 10, '', 0, ''],
+      ['Dup Barcode', 'NEW-1', 5000, '', 10, '', 0, 'BC-EXIST'],
+      ['Real', 'NEW-2', 5000, '', 10, '', 0, 'BC-NEW'],
+      ['Dup In-File Barcode', 'NEW-3', 5000, '', 10, '', 0, 'BC-NEW'],
+    ]);
+
+    const started = await service.startProductsImport(
+      makeFile(buffer),
+      'user-1',
+      'org-1',
+    );
+    await flush();
+
+    expect(productsService.create).toHaveBeenCalledTimes(1);
+    const status = service.getImportStatus(started.jobId, 'user-1');
+    expect(status.status).toBe('COMPLETED');
+    expect(status.importedCount).toBe(1);
+    expect(status.errors.map((error) => error.code)).toEqual([
+      'DUPLICATE_SKU_DB',
+      'DUPLICATE_BARCODE_DB',
+      'DUPLICATE_BARCODE_FILE',
+    ]);
+  });
+
   it('rejects the whole file when a stale low cached count hides a full quota', async () => {
     let cachedCurrent = 0;
     planLimits.invalidateCache.mockImplementation(() => {

@@ -1,4 +1,5 @@
 import {
+  ConflictException,
   ForbiddenException,
   UnprocessableEntityException,
 } from '@nestjs/common';
@@ -339,6 +340,96 @@ describe('MultiSheetImportService', () => {
         'INVALID_PRICE',
       ]);
       expect(productsService.create).toHaveBeenCalledTimes(1);
+    });
+
+    it('does not count a DB-barcode duplicate row in the Productos gate (B1)', async () => {
+      prisma.product.findMany.mockResolvedValue([
+        { sku: 'EXISTING-1', barcode: 'BC-EXIST' },
+      ]);
+      planLimits.getLimitStatus.mockImplementation((type: string) =>
+        Promise.resolve(
+          type === 'products'
+            ? ({ current: 99, limit: 100, exceeded: false } as PlanLimitResult)
+            : ({ current: 0, limit: -1, exceeded: false } as PlanLimitResult),
+        ),
+      );
+      productsService.create.mockImplementation((data: { barcode?: string }) =>
+        data.barcode === 'BC-EXIST'
+          ? Promise.reject(new ConflictException('Barcode already exists'))
+          : Promise.resolve(undefined),
+      );
+      const buffer = await buildWorkbookBuffer([
+        {
+          name: 'Productos',
+          headers: [
+            'Nombre',
+            'SKU',
+            'Codigo de Barras',
+            'Precio Venta',
+            'Stock',
+          ],
+          rows: [
+            ['Dup Barcode Row', 'NEW-1', 'BC-EXIST', 5000, 10],
+            ['Real Row', 'NEW-2', '', 5000, 10],
+          ],
+        },
+      ]);
+      const started = await service.startFullImport(
+        makeFile(buffer),
+        'user-1',
+        'org-1',
+        OrgRole.ADMIN,
+      );
+      await flush();
+      const productos = service
+        .getImportStatus(started.jobId, 'user-1')
+        .sheets.find((s) => s.sheetId === 'productos');
+      expect(productos?.status).toBe('COMPLETED');
+      expect(productos?.planLimitRejected).not.toBe(true);
+      expect(productos?.imported).toBe(1);
+      expect(productos?.rowErrors.map((e) => e.code)).toEqual([
+        'DUPLICATE_BARCODE',
+      ]);
+    });
+
+    it('imports an Usuarios sheet whose in-file duplicate rows would not create but whose real creates fit', async () => {
+      planLimits.getLimitStatus.mockImplementation((type: string) =>
+        Promise.resolve(
+          type === 'users'
+            ? ({ current: 99, limit: 100, exceeded: false } as PlanLimitResult)
+            : ({ current: 0, limit: -1, exceeded: false } as PlanLimitResult),
+        ),
+      );
+
+      const buffer = await buildWorkbookBuffer([
+        {
+          name: 'Usuarios',
+          headers: ['Correo', 'Contraseña', 'Nombre'],
+          rows: [
+            ['new@example.com', 'correct-horse-battery-staple', 'Nuevo'],
+            ['new@example.com', 'correct-horse-battery-staple', 'Duplicado'],
+          ],
+        },
+      ]);
+
+      const started = await service.startFullImport(
+        makeFile(buffer),
+        'user-1',
+        'org-1',
+        OrgRole.ADMIN,
+      );
+      await flush();
+
+      const status = service.getImportStatus(started.jobId, 'user-1');
+      const usuarios = status.sheets.find((s) => s.sheetId === 'usuarios');
+      expect(usuarios?.status).toBe('COMPLETED');
+      expect(usuarios?.planLimitRejected).not.toBe(true);
+      expect(usuarios?.imported).toBe(1);
+      expect(usuarios?.errors).toBe(1);
+      expect(usuarios?.rowErrors.map((e) => e.code)).toEqual([
+        'DUPLICATE_EMAIL',
+      ]);
+      expect(usersService.create).toHaveBeenCalledTimes(1);
     });
 
     it('imports a Clientes sheet whose duplicate and invalid rows would not create but whose real creates fit', async () => {

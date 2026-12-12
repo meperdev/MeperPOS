@@ -537,7 +537,7 @@ export class MultiSheetImportService implements OnModuleDestroy {
       );
 
       if (limitStatus.limit !== -1) {
-        const wouldCreate = this.countRowsThatWouldCreate(
+        const wouldCreate = await this.countRowsThatWouldCreate(
           sheetId,
           parsed.rows,
           {
@@ -596,12 +596,25 @@ export class MultiSheetImportService implements OnModuleDestroy {
    * the duplicate trackers and keys the real processing relies on stay
    * untouched. Rows that would error or duplicate never consume a quota
    * slot, so the sheet gate must not count them.
+   *
+   * Productos needs one extra exclusion the probe cannot see on its own:
+   * `ProductHandler` deliberately defers database-barcode collisions to
+   * create (only the SKU is seeded from `loadExistingKeys`), and
+   * `ProductsService.create` rejects them, so a validateRow-ok row whose
+   * barcode already exists in the organization would never create either.
+   * The gate therefore looks up the barcodes of the probe-ok rows (one
+   * read, only for the gate) and leaves those rows out of the count. The
+   * real processing path is unchanged: at create time the row still gets
+   * its DUPLICATE_BARCODE error. Excluding after the probe — rather than
+   * seeding the probe's barcode tracker — keeps the probe's sku/barcode
+   * registration identical to the real run, so a later row sharing the
+   * SKU (or barcode) of a DB-barcode row is still counted out.
    */
-  private countRowsThatWouldCreate(
+  private async countRowsThatWouldCreate(
     sheetId: SheetId,
     rows: ParsedFileRow[],
     ctx: SheetRowContext,
-  ): number {
+  ): Promise<number> {
     const probeHandler = this.buildRegistry().get(sheetId);
     if (!probeHandler) {
       return rows.length;
@@ -611,13 +624,43 @@ export class MultiSheetImportService implements OnModuleDestroy {
       ...ctx,
       existingKeys: new Set(ctx.existingKeys),
     };
-    let count = 0;
+    const okBarcodes: string[] = [];
     for (const row of rows) {
-      if (probeHandler.validateRow(row, probeCtx).ok) {
-        count += 1;
+      const result = probeHandler.validateRow(row, probeCtx);
+      if (result.ok) {
+        okBarcodes.push(
+          sheetId === 'productos' && typeof result.data.barcode === 'string'
+            ? result.data.barcode.trim()
+            : '',
+        );
       }
     }
-    return count;
+
+    if (sheetId !== 'productos') {
+      return okBarcodes.length;
+    }
+
+    const sheetBarcodes = [...new Set(okBarcodes.filter(Boolean))];
+    if (sheetBarcodes.length === 0) {
+      return okBarcodes.length;
+    }
+
+    const existing = await this.prisma.product.findMany({
+      where: {
+        organizationId: ctx.organizationId,
+        barcode: { in: sheetBarcodes },
+      },
+      select: { barcode: true },
+    });
+    const existingBarcodes = new Set(
+      existing
+        .map((product) => normalizeLookupKey(product.barcode ?? ''))
+        .filter(Boolean),
+    );
+    return okBarcodes.filter(
+      (barcode) =>
+        !barcode || !existingBarcodes.has(normalizeLookupKey(barcode)),
+    ).length;
   }
 
   private async processRow(
