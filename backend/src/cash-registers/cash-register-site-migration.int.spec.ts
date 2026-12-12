@@ -57,6 +57,26 @@ describe('Cash register site migration (executed SQL, scratch schema)', () => {
 
     // Old-shape tables (pre-migration), then the migration file itself,
     // executed statement by statement on the scratch search_path.
+    //
+    // Reconstructing executable statements from the raw file rests on two
+    // assumptions (S16) — keep them true when editing the migration:
+    //
+    // Execution constraint: the statements run inside the `$transaction`
+    // below, which is already open, so the file's whole-line `BEGIN;` /
+    // `COMMIT;` are stripped. Executing them would clash with Prisma's
+    // transaction (and `COMMIT` would end the setup transaction early,
+    // losing the `SET LOCAL search_path` scope and the all-or-nothing
+    // scratch setup); the outer transaction supplies the atomicity the
+    // migration's own BEGIN/COMMIT would have in production.
+    //
+    // Parser assumptions: splitting on /;\s*\n/ treats a semicolon at
+    // end-of-line as a statement terminator. That holds only while every
+    // statement ends that way and no string literal, comment, or
+    // procedural block contains a ";" followed by a newline (or a
+    // whole-line BEGIN;/COMMIT;). The current migration satisfies this;
+    // a future body with such content needs a real SQL parser here, not a
+    // wider regex. Leading `--` comments stay attached to the statement
+    // they precede and are accepted by PostgreSQL as-is.
     const statements = migrationSql
       .split('\n')
       .filter((line) => !/^(BEGIN|COMMIT);?$/.test(line.trim()))

@@ -8,6 +8,19 @@ import { AuthService } from '../auth/auth.service';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
+/**
+ * Timeout for the per-candidate suspension transaction (B5). That
+ * transaction stays open across the conditional suspension and the whole
+ * session revocation — a membership `findMany` plus two bulk `updateMany`
+ * over the organization's users — so Prisma's 5s default can expire on a
+ * large organization, rolling the suspension back every night: the safety
+ * direction holds (the org stays PAST_DUE and the failure is logged), but
+ * it would never suspend. 30s matches the transaction budget the plan
+ * downgrade and plan-limit writes already use for similarly bulk,
+ * lock-holding work.
+ */
+const SUSPENSION_TRANSACTION_TIMEOUT_MS = 30_000;
+
 @Injectable()
 export class BillingScheduler {
   private readonly logger = new Logger(BillingScheduler.name);
@@ -111,20 +124,23 @@ export class BillingScheduler {
         let suspended = 0;
         for (const candidate of candidates) {
           try {
-            const transitioned = await this.prisma.$transaction(async (tx) => {
-              const result = await tx.organization.updateMany({
-                where: {
-                  id: candidate.id,
-                  status: OrgStatus.PAST_DUE,
-                  pastDueAt: { lt: graceCutoff },
-                },
-                data: { status: OrgStatus.SUSPENDED },
-              });
-              if (result.count === 1) {
-                await this.authService.revokeOrganizationTokens(candidate.id);
-              }
-              return result.count === 1;
-            });
+            const transitioned = await this.prisma.$transaction(
+              async (tx) => {
+                const result = await tx.organization.updateMany({
+                  where: {
+                    id: candidate.id,
+                    status: OrgStatus.PAST_DUE,
+                    pastDueAt: { lt: graceCutoff },
+                  },
+                  data: { status: OrgStatus.SUSPENDED },
+                });
+                if (result.count === 1) {
+                  await this.authService.revokeOrganizationTokens(candidate.id);
+                }
+                return result.count === 1;
+              },
+              { timeout: SUSPENSION_TRANSACTION_TIMEOUT_MS },
+            );
             if (transitioned) suspended += 1;
           } catch (suspendError) {
             this.logger.error(

@@ -157,6 +157,25 @@ describe('BillingScheduler', () => {
       );
     });
 
+    it('gives the per-candidate suspension transaction an explicit timeout (B5)', async () => {
+      prismaMock.organization.findMany.mockResolvedValue([
+        { id: 'org-pastdue-1' },
+      ]);
+
+      await scheduler.handleBillingTransitions(NOW);
+
+      // The transaction spans the conditional suspension plus session
+      // revocation (a membership read and two bulk updates in the auth
+      // service), so it must not ride Prisma's 5s default: a large
+      // organization could otherwise roll back every night and never
+      // suspend. The auth mock resolves immediately, but the options are
+      // asserted at the call boundary.
+      expect(prismaMock.$transaction).toHaveBeenCalledWith(
+        expect.any(Function),
+        { timeout: 30_000 },
+      );
+    });
+
     it('does not revoke sessions when the conditional suspension matched no row', async () => {
       prismaMock.organization.findMany.mockResolvedValue([
         { id: 'org-just-paid' },

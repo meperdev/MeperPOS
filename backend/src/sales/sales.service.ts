@@ -63,6 +63,16 @@ function withFinancedFlag<
   return { ...rest, financed: Boolean(posLoanSaleIntent) };
 }
 
+/**
+ * The one refusal for every named-register precondition in `create` (S13):
+ * the register is missing, inactive, or belongs to another site, or the
+ * origin-site row cannot be re-read. The causes stay distinct in the code
+ * below, but the message is deliberately unified — clients and tests depend
+ * on this exact text, so do not split it per cause.
+ */
+const SALE_REGISTER_NOT_ACTIVE_AT_SALE_SITE =
+  'La caja indicada no está activa en la sede de la venta';
+
 /** The stored origin selection shared by the sale list and detail reads. */
 const originSiteSelect = {
   originSite: {
@@ -530,6 +540,12 @@ export class SalesService {
           // transaction whether the request names it or the organization
           // default is implied. S3 applies the same grant to both: omitting the
           // field does not widen anyone's access.
+          //
+          // Operational check #1 — applies to every sale, named register or
+          // not: for an authenticated actor `resolveSaleLocation` goes through
+          // `resolveWritableSiteWithin`, which asserts the origin operates.
+          // Unnamed-register sales rely on this check alone; the legacy
+          // actor-less path skips it (see check #2).
           const origin = await this.resolveSaleLocation(
             tx,
             user,
@@ -537,33 +553,40 @@ export class SalesService {
             organizationId,
             locationId,
           );
-          // S13: a named register must be active, of this organization and
-          // of the sale's site, and that site must operate now. Any mismatch
-          // rejects the whole sale before anything is written.
+          // S13, named registers only: the register must exist in this
+          // organization, be active, and belong to the sale's site, and that
+          // site must operate now. Any mismatch rejects the whole sale
+          // before anything is written.
           if (cashRegisterId !== undefined) {
             const register = await tx.cashRegister.findFirst({
               where: { id: cashRegisterId, organizationId },
               select: { locationId: true, active: true },
             });
-            if (
-              !register ||
-              !register.active ||
-              register.locationId !== origin.locationId
-            ) {
+            // Precondition: a usable register at the origin site. Missing,
+            // inactive and wrong-site all refuse with the one shared message.
+            const registerAtOrigin =
+              register?.active === true &&
+              register.locationId === origin.locationId;
+            if (!registerAtOrigin) {
               throw new BadRequestException(
-                'La caja indicada no está activa en la sede de la venta',
+                SALE_REGISTER_NOT_ACTIVE_AT_SALE_SITE,
               );
             }
-            const registerSite = await tx.location.findFirst({
+            // Operational check #2: re-read the origin site and assert it
+            // operational. For an authenticated actor check #1 already did,
+            // but the actor-less legacy path skipped it, so a named-register
+            // sale still gets the assertion here; a vanished site row refuses
+            // with the same shared message.
+            const originSite = await tx.location.findFirst({
               where: { id: origin.locationId, organizationId },
               select: { active: true, isDefault: true },
             });
-            if (!registerSite) {
+            if (!originSite) {
               throw new BadRequestException(
-                'La caja indicada no está activa en la sede de la venta',
+                SALE_REGISTER_NOT_ACTIVE_AT_SALE_SITE,
               );
             }
-            await assertOperationalSiteWithin(tx, organizationId, registerSite);
+            await assertOperationalSiteWithin(tx, organizationId, originSite);
           }
           const { number: saleNumber } = await this.sequenceService.nextNumber(
             tx,

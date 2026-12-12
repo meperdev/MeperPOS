@@ -237,8 +237,8 @@ describe('SalesService — cash register of the sale site (S13, integration)', (
     });
     const stockBefore = await productStock(tenant.productId);
 
-    await expect(
-      salesService.create(
+    const rejection: unknown = await salesService
+      .create(
         saleDto(tenant, {
           locationId: tenant.defaultSiteId,
           cashRegisterId: foreignSiteRegister.id,
@@ -246,8 +246,14 @@ describe('SalesService — cash register of the sale site (S13, integration)', (
         tenant.actor.userId,
         tenant.organizationId,
         tenant.actor,
-      ),
-    ).rejects.toBeInstanceOf(BadRequestException);
+      )
+      .catch((error: unknown) => error);
+    expect(rejection).toBeInstanceOf(BadRequestException);
+    // Every named-register precondition refuses with this one shared text
+    // (S16 readability): pinning it here keeps the constant from drifting.
+    expect((rejection as Error).message).toBe(
+      'La caja indicada no está activa en la sede de la venta',
+    );
 
     await expect(saleCount(tenant.organizationId)).resolves.toBe(0);
     await expect(productStock(tenant.productId)).resolves.toBe(stockBefore);
