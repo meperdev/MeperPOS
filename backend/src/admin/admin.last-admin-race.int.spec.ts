@@ -145,6 +145,88 @@ describe('Last ADMIN race (integration)', () => {
     }
   });
 
+  it('deletes the global user when concurrent removals from two organizations remove its last memberships (S15)', async () => {
+    for (let round = 0; round < 20; round += 1) {
+      const orgA = await prisma.organization.create({
+        data: {
+          name: `orphan-race-a ${round}`,
+          slug: `orphan-race-a-${stamp}-${round}`,
+          plan: PlanType.PRO,
+          active: true,
+        },
+      });
+      const orgB = await prisma.organization.create({
+        data: {
+          name: `orphan-race-b ${round}`,
+          slug: `orphan-race-b-${stamp}-${round}`,
+          plan: PlanType.PRO,
+          active: true,
+        },
+      });
+      orgIds.push(orgA.id, orgB.id);
+
+      const sharedUser = await prisma.user.create({
+        data: {
+          name: `Orphan race ${round}`,
+          email: `orphan-race-${stamp}-${round}@example.test`,
+          password: 'not-a-login-credential',
+        },
+      });
+      userIds.push(sharedUser.id);
+      await prisma.organizationUser.createMany({
+        data: [
+          {
+            userId: sharedUser.id,
+            organizationId: orgA.id,
+            role: OrgRole.CASHIER,
+            isPrimaryOwner: false,
+          },
+          {
+            userId: sharedUser.id,
+            organizationId: orgB.id,
+            role: OrgRole.CASHIER,
+            isPrimaryOwner: false,
+          },
+        ],
+      });
+
+      const outcomes = await Promise.allSettled([
+        usersService.remove(
+          superAdminActor.userId,
+          sharedUser.id,
+          orgA.id,
+          superAdminActor,
+        ),
+        usersService.remove(
+          superAdminActor.userId,
+          sharedUser.id,
+          orgB.id,
+          superAdminActor,
+        ),
+      ]);
+
+      // At least one removal succeeds; the other may lose the race at its
+      // pre-transaction read once the global account is gone, but no other
+      // rejection is acceptable.
+      expect(
+        outcomes.filter((outcome) => outcome.status === 'fulfilled'),
+      ).not.toHaveLength(0);
+      for (const outcome of outcomes) {
+        if (outcome.status === 'rejected') {
+          expect((outcome.reason as Error).message).toContain('User not found');
+        }
+      }
+      await expect(
+        prisma.organizationUser.count({
+          where: { userId: sharedUser.id },
+        }),
+      ).resolves.toBe(0);
+      await expect(
+        prisma.user.findUnique({ where: { id: sharedUser.id } }),
+      ).resolves.toBeNull();
+    }
+  });
+
   it('lets exactly one of two concurrent removals of the last two ADMINs through', async () => {
     for (let round = 0; round < 5; round += 1) {
       const { organizationId, firstId, secondId } =

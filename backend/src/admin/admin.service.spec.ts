@@ -1781,6 +1781,80 @@ describe('AdminService', () => {
         expect.objectContaining({ where: { id: 'ou-2' } }),
       );
       expect(result.success).toBe(true);
+      // S15: the removal runs under the organization users lock.
+      expect(planLimitServiceMock.lockWithinTx).toHaveBeenCalledWith(
+        expect.anything(),
+        'users',
+        'org-1',
+      );
+    });
+
+    it('rejects removing the last ADMIN and leaves the membership unchanged (S15)', async () => {
+      prismaMock.organizationUser.findFirst.mockResolvedValue({
+        id: 'ou-2',
+        userId: 'user-2',
+        organizationId: 'org-1',
+        role: OrgRole.ADMIN,
+        isPrimaryOwner: false,
+      });
+      prismaMock.organizationUser.count.mockResolvedValue(1);
+
+      await expect(
+        service.removeOrganizationMember('org-1', 'user-2'),
+      ).rejects.toThrow('Cannot remove the last admin of an organization');
+
+      expect(planLimitServiceMock.lockWithinTx).toHaveBeenCalledWith(
+        expect.anything(),
+        'users',
+        'org-1',
+      );
+      expect(prismaMock.organizationUser.delete).not.toHaveBeenCalled();
+    });
+
+    it('allows removing an ADMIN when another ADMIN remains (S15)', async () => {
+      prismaMock.organizationUser.findFirst.mockResolvedValue({
+        id: 'ou-2',
+        userId: 'user-2',
+        organizationId: 'org-1',
+        role: OrgRole.ADMIN,
+        isPrimaryOwner: false,
+      });
+      prismaMock.organizationUser.count.mockResolvedValue(2);
+      prismaMock.organizationUser.delete.mockResolvedValue({
+        id: 'ou-2',
+      });
+
+      const result = await service.removeOrganizationMember('org-1', 'user-2');
+
+      expect(prismaMock.organizationUser.delete).toHaveBeenCalledWith(
+        expect.objectContaining({ where: { id: 'ou-2' } }),
+      );
+      expect(result.success).toBe(true);
+    });
+
+    it('rejects removing a member who became the last ADMIN after the unlocked read (S15)', async () => {
+      prismaMock.organizationUser.findFirst
+        .mockResolvedValueOnce({
+          id: 'ou-2',
+          userId: 'user-2',
+          organizationId: 'org-1',
+          role: OrgRole.CASHIER,
+          isPrimaryOwner: false,
+        })
+        .mockResolvedValueOnce({
+          id: 'ou-2',
+          userId: 'user-2',
+          organizationId: 'org-1',
+          role: OrgRole.ADMIN,
+          isPrimaryOwner: false,
+        });
+      prismaMock.organizationUser.count.mockResolvedValue(1);
+
+      await expect(
+        service.removeOrganizationMember('org-1', 'user-2'),
+      ).rejects.toThrow('Cannot remove the last admin of an organization');
+
+      expect(prismaMock.organizationUser.delete).not.toHaveBeenCalled();
     });
 
     it('throws BadRequestException when removing primary owner', async () => {

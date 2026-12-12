@@ -371,11 +371,21 @@ export class UsersService {
       // inside one transaction, under the per-organization users advisory
       // lock the plan-limit creates already take, so concurrent removals,
       // demotions or a promotion racing this removal can never leave the
-      // organization without an ADMIN. Organization-scoped: only this
-      // membership is deleted; the remaining-membership count rides in the
-      // same transaction so the global-account decision below matches it.
+      // organization without an ADMIN.
+      // S15: after the organization lock, a user-scoped advisory lock
+      // serializes removals of the same user from DIFFERENT organizations
+      // (each org lock alone cannot): without it both transactions could
+      // count the other's still-uncommitted membership, both skip the
+      // global deletion and orphan the account. Lock ordering is always
+      // organization 'users' first, then 'user-memberships:<userId>'; no
+      // other path takes this key (the refresh-session lock in
+      // auth.service.ts uses a different key), so contending removals
+      // wait on the user lock and re-count only after the first commits.
+      // The global account is deleted inside this same transaction when
+      // the count after this membership goes reaches zero.
       deletedGlobalUser = await this.prisma.$transaction(async (tx) => {
         await this.planLimitService.lockWithinTx(tx, 'users', organizationId);
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${'user-memberships:' + userId}))`;
 
         const lockedOrgUser = await tx.organizationUser.findFirst({
           where: { userId, organizationId },
@@ -431,11 +441,16 @@ export class UsersService {
           where: { userId },
         });
 
-        return remainingMemberships === 0;
+        if (remainingMemberships === 0) {
+          await tx.user.delete({ where: { id: userId } });
+          return true;
+        }
+
+        return false;
       });
     }
 
-    if (deletedGlobalUser || !organizationId) {
+    if (!organizationId) {
       await this.prisma.user.delete({
         where: { id: userId },
       });

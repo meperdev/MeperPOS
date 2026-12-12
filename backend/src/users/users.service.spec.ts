@@ -11,6 +11,7 @@ describe('UsersService', () => {
 
   const prismaMock = {
     $transaction: jest.fn(),
+    $executeRaw: jest.fn().mockResolvedValue(1),
     user: {
       findFirst: jest.fn(),
       findMany: jest.fn(),
@@ -614,6 +615,40 @@ describe('UsersService', () => {
       where: { id: 'user-2' },
     });
     expect(result).toEqual({ message: 'User deleted successfully' });
+  });
+
+  it('takes the user-memberships advisory lock after the organization lock when removing a membership (S15)', async () => {
+    prismaMock.user.findUnique.mockResolvedValue({
+      id: 'user-2',
+      email: 'solo@example.com',
+      name: 'Solo User',
+      active: true,
+    });
+    prismaMock.organizationUser.findFirst.mockResolvedValue({
+      id: 'ou-1',
+      userId: 'user-2',
+      organizationId: 'org-1',
+      role: 'CASHIER',
+      isPrimaryOwner: false,
+    });
+    prismaMock.organizationUser.delete.mockResolvedValue({ id: 'ou-1' });
+    prismaMock.organizationUser.count.mockResolvedValue(0);
+    prismaMock.user.delete.mockResolvedValue({ id: 'user-2' });
+
+    await service.remove('admin-1', 'user-2', 'org-1', undefined);
+
+    expect(prismaMock.$executeRaw).toHaveBeenCalledTimes(1);
+    const [strings, key] = prismaMock.$executeRaw.mock.calls[0] as unknown as [
+      string[],
+      string,
+    ];
+    expect(strings.join('')).toContain('pg_advisory_xact_lock(hashtext(');
+    expect(key).toBe('user-memberships:user-2');
+    // Lock ordering: the organization users lock is taken first, the
+    // user-memberships lock second, everywhere both are taken.
+    expect(
+      planLimitServiceMock.lockWithinTx.mock.invocationCallOrder[0],
+    ).toBeLessThan(prismaMock.$executeRaw.mock.invocationCallOrder[0]);
   });
 
   it('rejects removing a member who became the last ADMIN after the unlocked read (S14)', async () => {

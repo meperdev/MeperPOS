@@ -1061,8 +1061,51 @@ export class AdminService {
       );
     }
 
-    await this.prisma.organizationUser.delete({
-      where: { id: membership.id },
+    // S15: the same last-ADMIN invariant as updateMemberRole and
+    // UsersService.remove. The membership and (for an ADMIN) the ADMIN
+    // count are re-read inside one transaction under the per-organization
+    // users advisory lock, so concurrent demotions, promotions and
+    // removals — through either service — can never leave the
+    // organization without an ADMIN. This path removes only the
+    // membership, never the global user account, so it takes no
+    // user-memberships lock.
+    await this.prisma.$transaction(async (tx) => {
+      await this.planLimitService.lockWithinTx(tx, 'users', organizationId);
+
+      const lockedMembership = await tx.organizationUser.findFirst({
+        where: { organizationId, userId },
+      });
+
+      if (!lockedMembership) {
+        throw new NotFoundException(
+          'User is not a member of this organization',
+        );
+      }
+
+      if (lockedMembership.isPrimaryOwner) {
+        throw new BadRequestException(
+          'Cannot remove the primary owner. Transfer ownership first.',
+        );
+      }
+
+      if (lockedMembership.role === OrgRole.ADMIN) {
+        const adminCount = await tx.organizationUser.count({
+          where: {
+            organizationId,
+            role: OrgRole.ADMIN,
+          },
+        });
+
+        if (adminCount <= 1) {
+          throw new BadRequestException(
+            'Cannot remove the last admin of an organization',
+          );
+        }
+      }
+
+      await tx.organizationUser.delete({
+        where: { id: lockedMembership.id },
+      });
     });
 
     this.planLimitService.invalidateCache('users', organizationId);
