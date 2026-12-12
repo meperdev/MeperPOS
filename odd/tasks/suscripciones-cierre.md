@@ -97,12 +97,12 @@ S15. Remaining review follow-ups (user, L19: "seguimos con advisors"). Each rule
 | T11 | S14 (register update, reactivation) | writer: transactional register update, name check on move, quota on reactivation (Risk item 4) | `9785efb9`, `a04adcd5` |
 | T12 | S14 (last ADMIN) | writer: serialize ADMIN demotion/removal under an org lock (Risk items 2, 4) | `1d37b108`, `ff766a06`, `a04adcd5`, `35ddaf54` |
 | T13 | S14 (product reactivation) | writer: in-transaction quota re-check on product reactivation (Risk item 4) | `3be7e59c`, `ff766a06` |
-| T14 | S15 (migration tie-break) | writer B: migration spec only | |
-| T15 | S15 (global user orphan) | writer A: user-level lock in member removal (Risk items 1, 4) | |
-| T16 | S15 (SuperAdmin member removal) | writer A: last-ADMIN guard in `removeOrganizationMember` (Risk item 2) | |
-| T17 | S15 (register name race) | writer B: map the register name unique violation to 409 | |
-| T18 | S15 (payment amount) | writer C: amount upper bound in payment validation | |
-| T19 | S15 (scheduler isolation) | writer D: per-step isolation and logging in the billing scheduler (Risk item 1) | |
+| T14 | S15 (migration tie-break) | writer B: migration spec only | `6624eac0` |
+| T15 | S15 (global user orphan) | writer A: user-level lock in member removal (Risk items 1, 4) | `d19764f8` |
+| T16 | S15 (SuperAdmin member removal) | writer A: last-ADMIN guard in `removeOrganizationMember` (Risk item 2) | `d19764f8` |
+| T17 | S15 (register name race) | writer B: map the register name unique violation to 409 | `b3f585ec` |
+| T18 | S15 (payment amount) | writer C: amount upper bound in payment validation | `b596be75` |
+| T19 | S15 (scheduler isolation) | writer D: per-step isolation and logging in the billing scheduler (Risk item 1) | `d9ce9271` |
 
 ## Log
 
@@ -125,3 +125,4 @@ L16. User: "Si, advisores primero" (fix the review advisories before publishing)
 L17. T10-T13 implemented by four parallel writers (RED observed per rule), committed separately and natively reviewed: `1b18e1b9` (review-1753ed61d1e07ec0), `9785efb9` (review-a8058cc2fcf348e2), `1d37b108` (review-68e085e45383db1b), `3be7e59c` (review-f169b657682263a5), all approved. Two of their advisories reopened the same S14 rules and were fixed in `ff766a06` (review-ddf83d70a3f2ff94, approved): "The unlocked early path trusts a pre-transaction non-ADMIN read, so a concurrent promotion can make a stale demotion write remove the last remaining ADMIN" (now only a promotion to ADMIN skips the lock) and "Two overlapping reactivations of the same inactive product can fail spuriously at the quota boundary" (the product is re-read under the lock). Remaining advisories, not changed: equal-createdAt tie-break untested in the migration spec; concurrent ADMIN removals of one user from two organizations can orphan the global user; `AdminService.removeOrganizationMember` has no last-ADMIN guard.
 L18. Independent verification of T10-T13 + `ff766a06`: migration, register update, register reactivation and product reactivation MET; last ADMIN UNMET: "UsersService.remove decides ADMIN-ness on the pre-transaction read ... 3/20 rounds ended with 0 ADMINs". Fixed in `a04adcd5` (every removal decided on the locked re-read, admin-removal permission re-checked when the member became ADMIN; same-register concurrent reactivation no longer gets a spurious 403), natively approved (review-4010581f442d484c) and re-verified MET (0/20 rounds with 0 ADMINs). Its residual advisory (a promotion committing between the locked re-read and the delete escaped the permission check) closed in `35ddaf54`: promotions also run under the users lock; approved (review-17db670d9ad3c1db).
 L19. User: "seguimos con advisors" (continue with the remaining review advisories). Scope: the six open advisories listed in the previous reply (S15). `PLAN_PRICES` stays null: it needs prices from the user, not an advisory.
+L20. T14-T19 implemented by four parallel writers (RED observed per rule; T14 is a test for existing behavior, shown to fail on a flipped tie-break), committed per unit and verified independently: all six S15 bullets MET, no blockers. Native review: `d19764f8` approved (review-be5d92e277b19c09), `d9ce9271` approved (review-e84b83ada69844d6); `b3f585ec` and `b596be75` not due (medium); `6624eac0` test only. Verifier advisories, pre-existing at baseline and not changed: "AdminService paused in-tx while UsersService removes other org -> account remains, 0 memberships, because AdminService takes no user lock by design" (S7: SuperAdmin removal keeps accounts) and a refresh-session rotation racing the global account delete can abort the removal with a deadlock error (now atomic, so the membership is restored).
