@@ -3,6 +3,7 @@ import {
   ConflictException,
   ForbiddenException,
 } from '@nestjs/common';
+import { Prisma } from '@prisma/client';
 import { CashRegistersService } from './cash-registers.service';
 
 describe('CashRegistersService — plan quota (S-01/S-05/S-06)', () => {
@@ -476,6 +477,86 @@ describe('CashRegistersService — plan quota (S-01/S-05/S-06)', () => {
       data: { isDefault: true },
     });
     expect(result.isDefault).toBe(true);
+  });
+
+  // S15: a name race lost after the pre-check passed surfaces from the
+  // database as P2002 on the per-site name unique index; both Prisma
+  // target shapes (field list and index name) must become the same 409 a
+  // pre-check conflict returns, while any other P2002 propagates as-is.
+  const knownP2002 = (target: string | string[]) =>
+    new Prisma.PrismaClientKnownRequestError('Unique constraint failed', {
+      code: 'P2002',
+      clientVersion: 'test',
+      meta: { target },
+    });
+
+  it('maps a create that loses the name race (P2002 on the name index) to the name conflict (S15)', async () => {
+    prismaMock.cashRegister.findFirst.mockResolvedValue(null);
+    const duplicate = knownP2002(['organizationId', 'locationId', 'name']);
+    prismaMock.cashRegister.create.mockRejectedValueOnce(duplicate);
+
+    const result = service.create(
+      { name: 'Caja 1', locationId: 'site-1' },
+      orgId,
+    );
+
+    await expect(result).rejects.toBeInstanceOf(ConflictException);
+    await expect(result).rejects.toThrow(
+      'Cash register with this name already exists',
+    );
+  });
+
+  it('maps an update that loses the name race (P2002 on the name index) to the name conflict (S15)', async () => {
+    prismaMock.cashRegister.findFirst
+      .mockResolvedValueOnce({
+        id: 'cr-1',
+        organizationId: orgId,
+        locationId: 'site-1',
+        name: 'Caja 1',
+        isDefault: false,
+        active: true,
+      })
+      .mockResolvedValueOnce(null);
+    const duplicate = knownP2002(
+      'CashRegister_organizationId_locationId_name_key',
+    );
+    prismaMock.cashRegister.update.mockRejectedValueOnce(duplicate);
+
+    const result = service.update('cr-1', { name: 'Caja 2' }, orgId);
+
+    await expect(result).rejects.toBeInstanceOf(ConflictException);
+    await expect(result).rejects.toThrow(
+      'Cash register with this name already exists',
+    );
+  });
+
+  it('does not remap a create P2002 on another unique index (S15)', async () => {
+    prismaMock.cashRegister.findFirst.mockResolvedValue(null);
+    const unrelated = knownP2002('CashRegister_one_default_per_site_idx');
+    prismaMock.cashRegister.create.mockRejectedValueOnce(unrelated);
+
+    await expect(
+      service.create({ name: 'Caja 1', locationId: 'site-1' }, orgId),
+    ).rejects.toBe(unrelated);
+  });
+
+  it('does not remap an update P2002 on another unique index (S15)', async () => {
+    prismaMock.cashRegister.findFirst
+      .mockResolvedValueOnce({
+        id: 'cr-1',
+        organizationId: orgId,
+        locationId: 'site-1',
+        name: 'Caja 1',
+        isDefault: false,
+        active: true,
+      })
+      .mockResolvedValueOnce(null);
+    const unrelated = knownP2002('CashRegister_one_default_per_site_idx');
+    prismaMock.cashRegister.update.mockRejectedValueOnce(unrelated);
+
+    await expect(
+      service.update('cr-1', { name: 'Caja 2' }, orgId),
+    ).rejects.toBe(unrelated);
   });
 
   it('rejects moving a register onto a paused site (A3)', async () => {

@@ -1,8 +1,10 @@
 import {
   BadRequestException,
+  ConflictException,
   ForbiddenException,
   NotFoundException,
 } from '@nestjs/common';
+import { PlanType } from '@prisma/client';
 import { PlanLimitService } from '../plan-limits/plan-limits.service';
 import { CashRegistersService } from './cash-registers.service';
 import {
@@ -366,6 +368,60 @@ describe('CashRegistersService — Integration (Two-Org Isolation)', () => {
     } finally {
       await fixture.prisma.cashRegister.deleteMany({
         where: { id: { in: [previousDefault.id, candidate.id] } },
+      });
+    }
+  });
+
+  it('lets one of two concurrent same-name creates win and answers the loser with the name conflict, never a 500 (S15)', async () => {
+    const raceOrg = await fixture.prisma.organization.create({
+      data: {
+        name: 'cash-registers-int race Org',
+        slug: `cash-registers-int-race-${Date.now()}`,
+        // PRO has no cash-register quota, so the in-transaction quota
+        // re-check cannot mask the name race with a 403.
+        plan: PlanType.PRO,
+        active: true,
+      },
+    });
+    const raceSite = await fixture.prisma.location.create({
+      data: {
+        organizationId: raceOrg.id,
+        name: 'Sede en carrera',
+        type: 'STORE',
+        isDefault: true,
+        active: true,
+      },
+      select: { id: true },
+    });
+    try {
+      for (const round of [1, 2, 3]) {
+        const name = `Caja en carrera ${round}`;
+        const results = await Promise.allSettled([
+          service.create({ name, locationId: raceSite.id }, raceOrg.id),
+          service.create({ name, locationId: raceSite.id }, raceOrg.id),
+        ]);
+        expect(
+          results.filter((result) => result.status === 'fulfilled'),
+        ).toHaveLength(1);
+        const loser = results.find((result) => result.status === 'rejected');
+        expect(loser?.status).toBe('rejected');
+        if (loser?.status === 'rejected') {
+          expect(loser.reason).toBeInstanceOf(ConflictException);
+          expect((loser.reason as Error).message).toContain(
+            'Cash register with this name already exists',
+          );
+        }
+        const stored = await fixture.prisma.cashRegister.findMany({
+          where: { organizationId: raceOrg.id, locationId: raceSite.id, name },
+        });
+        expect(stored).toHaveLength(1);
+        await fixture.prisma.cashRegister.deleteMany({
+          where: { organizationId: raceOrg.id, name },
+        });
+      }
+    } finally {
+      await fixture.prisma.organization.delete({
+        where: { id: raceOrg.id },
       });
     }
   });

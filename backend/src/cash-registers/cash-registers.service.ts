@@ -4,12 +4,44 @@ import {
   ConflictException,
   BadRequestException,
 } from '@nestjs/common';
-import { LocationType, type Prisma } from '@prisma/client';
+import { LocationType, Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { assertOperationalSiteWithin } from '../locations/authorized-site';
 import { PlanLimitService } from '../plan-limits/plan-limits.service';
 import { CreateCashRegisterDto } from './dto/create-cash-register.dto';
 import { UpdateCashRegisterDto } from './dto/update-cash-register.dto';
+
+/**
+ * S15: a create or update that passes its name pre-check can still lose
+ * the race to a concurrent write at the same site (the create path's
+ * pre-check runs before the quota lock, and a move takes no lock at
+ * all); the database then answers P2002 on the per-site name unique
+ * index `CashRegister_organizationId_locationId_name_key`. Only that
+ * index maps to the name conflict — a P2002 on any other index (e.g.
+ * the one-default-per-site partial index) keeps propagating unchanged.
+ * Prisma reports the target either as the index name or as the field
+ * list, so both shapes are recognized (as in the loans/payroll
+ * services).
+ */
+function isCashRegisterNameRace(error: unknown): boolean {
+  if (
+    !(error instanceof Prisma.PrismaClientKnownRequestError) ||
+    error.code !== 'P2002'
+  ) {
+    return false;
+  }
+  const target = error.meta?.target;
+  if (target === 'CashRegister_organizationId_locationId_name_key') {
+    return true;
+  }
+  return (
+    Array.isArray(target) &&
+    target.length === 3 &&
+    ['organizationId', 'locationId', 'name'].every((field) =>
+      target.includes(field),
+    )
+  );
+}
 
 @Injectable()
 export class CashRegistersService {
@@ -73,7 +105,7 @@ export class CashRegistersService {
     // S-05: re-check the quota inside the write transaction, under the
     // per-organization advisory lock, so concurrent creates cannot both
     // take the last slot.
-    const cashRegister = await this.prisma.$transaction(async (tx) => {
+    const transaction = this.prisma.$transaction(async (tx) => {
       await this.planLimitService.assertCanCreateWithinTx(
         tx,
         'cashRegisters',
@@ -100,6 +132,16 @@ export class CashRegistersService {
           organizationId,
         },
       });
+    });
+    const cashRegister = await transaction.catch((error: unknown) => {
+      // S15: the name pre-check above ran before the quota lock, so a
+      // concurrent create at this site can win the name first.
+      if (isCashRegisterNameRace(error)) {
+        throw new ConflictException(
+          'Cash register with this name already exists',
+        );
+      }
+      throw error;
     });
 
     this.planLimitService.invalidateCache('cashRegisters', organizationId);
@@ -154,7 +196,7 @@ export class CashRegistersService {
     // S14: the whole update is one transaction, so clearing the site's
     // defaults and promoting this register commit or roll back together;
     // all reads and writes go through `tx`.
-    const updated = await this.prisma.$transaction(async (tx) => {
+    const transaction = this.prisma.$transaction(async (tx) => {
       // A reactivation reads the register under the quota lock, so a
       // concurrent reactivation of the same register that already took
       // the slot is seen as active instead of failing with a 403.
@@ -258,6 +300,17 @@ export class CashRegistersService {
           ...(dto.active !== undefined ? { active: dto.active } : {}),
         },
       });
+    });
+    const updated = await transaction.catch((error: unknown) => {
+      // S15: the in-transaction name check can pass and a concurrent
+      // create (or move) at the target site still take the name first;
+      // a move takes no quota lock, so nothing serializes the two.
+      if (isCashRegisterNameRace(error)) {
+        throw new ConflictException(
+          'Cash register with this name already exists',
+        );
+      }
+      throw error;
     });
     if (dto.active !== undefined) {
       // An edit can flip `active`, which is what the cached count counts.
