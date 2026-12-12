@@ -1676,6 +1676,8 @@ export class ProductsService {
     // cached count is refreshed only after the transaction commits.
     // The product is re-read under the lock: a concurrent reactivation that
     // already activated it returns the product instead of a spurious 403.
+    // B10: the lock is held until commit, so a reactivation queued behind
+    // a downgrade needs the shared lock-wait budget, not Prisma's 5s default.
     const updated = await this.prisma.$transaction(async (tx) => {
       await this.planLimitService.lockWithinTx(tx, 'products', organizationId);
       const locked = await tx.product.findFirst({
@@ -1695,7 +1697,7 @@ export class ProductsService {
         data: { active: true },
         include: { category: true },
       });
-    });
+    }, PLAN_LIMIT_TRANSACTION_OPTIONS);
     this.planLimitService.invalidateCache('products', organizationId);
     return updated;
   }

@@ -766,6 +766,12 @@ describe('ProductsService — Opt-in tax resolution', () => {
       // Reactivation consumes a quota slot (S14): the in-transaction quota
       // re-check runs before the update, in one transaction.
       expect(prismaMock.$transaction).toHaveBeenCalledTimes(1);
+      // B10: the reactivation takes the quota lock, so its transaction
+      // carries the shared lock-wait budget, not Prisma's 5s default.
+      expect(prismaMock.$transaction).toHaveBeenCalledWith(
+        expect.any(Function),
+        { timeout: 30_000, maxWait: 5_000 },
+      );
       expect(planLimitServiceMock.assertCanCreateWithinTx).toHaveBeenCalledWith(
         expect.anything(),
         'products',

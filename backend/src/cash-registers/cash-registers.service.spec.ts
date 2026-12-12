@@ -437,6 +437,12 @@ describe('CashRegistersService — plan quota (S-01/S-05/S-06)', () => {
 
     const result = await service.update('cr-1', { active: true }, orgId);
 
+    // B10: the update/reactivation transaction takes the quota lock, so
+    // it carries the shared lock-wait budget, not Prisma's 5s default.
+    expect(prismaMock.$transaction).toHaveBeenCalledWith(expect.any(Function), {
+      timeout: 30_000,
+      maxWait: 5_000,
+    });
     expect(result.active).toBe(true);
     expect(planLimitServiceMock.assertCanCreateWithinTx).toHaveBeenCalledWith(
       expect.anything(),

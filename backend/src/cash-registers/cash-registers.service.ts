@@ -197,7 +197,9 @@ export class CashRegistersService {
     }
     // S14: the whole update is one transaction, so clearing the site's
     // defaults and promoting this register commit or roll back together;
-    // all reads and writes go through `tx`.
+    // all reads and writes go through `tx`. B10: a reactivation takes the
+    // quota lock (held until commit), so the transaction carries the
+    // shared lock-wait budget, not Prisma's 5s default.
     const transaction = this.prisma.$transaction(async (tx) => {
       // A reactivation reads the register under the quota lock, so a
       // concurrent reactivation of the same register that already took
@@ -302,7 +304,7 @@ export class CashRegistersService {
           ...(dto.active !== undefined ? { active: dto.active } : {}),
         },
       });
-    });
+    }, PLAN_LIMIT_TRANSACTION_OPTIONS);
     const updated = await transaction.catch((error: unknown) => {
       // S15: the in-transaction name check can pass and a concurrent
       // create (or move) at the target site still take the name first;

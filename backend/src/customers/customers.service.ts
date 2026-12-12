@@ -11,6 +11,36 @@ import { CreateCustomerDto, UpdateCustomerDto } from './dto/customer.dto';
 import { Prisma } from '@prisma/client';
 import { synchronizeLegacyCustomerPlate } from './legacy-customer-plate';
 
+/**
+ * B9: a create that passes its document pre-check can still lose the
+ * race to a concurrent create with the same document in the same
+ * organization; the database then answers P2002 on the unique index
+ * `Customer_organizationId_documentNumber_key`. Only that index maps
+ * to the duplicate-document conflict — a P2002 on any other index
+ * keeps propagating unchanged. Prisma reports the target either as
+ * the index name or as the field list, so both shapes are recognized
+ * (as in `isCashRegisterNameRace`).
+ */
+function isCustomerDocumentRace(error: unknown): boolean {
+  if (
+    !(error instanceof Prisma.PrismaClientKnownRequestError) ||
+    error.code !== 'P2002'
+  ) {
+    return false;
+  }
+  const target = error.meta?.target;
+  if (target === 'Customer_organizationId_documentNumber_key') {
+    return true;
+  }
+  return (
+    Array.isArray(target) &&
+    target.length === 2 &&
+    ['organizationId', 'documentNumber'].every((field) =>
+      target.includes(field),
+    )
+  );
+}
+
 @Injectable()
 export class CustomersService {
   constructor(
@@ -55,7 +85,7 @@ export class CustomersService {
     // where an existing customer/vehicle pair really can race.
     // B4: the shared options give the lock wait the downgrade's budget
     // instead of Prisma's 5s default.
-    const customer = await this.prisma.$transaction(async (tx) => {
+    const transaction = this.prisma.$transaction(async (tx) => {
       await this.planLimitService.assertCanCreateWithinTx(
         tx,
         'customers',
@@ -74,6 +104,16 @@ export class CustomersService {
       }
       return created;
     }, PLAN_LIMIT_TRANSACTION_OPTIONS);
+    const customer = await transaction.catch((error: unknown) => {
+      // B9: the document pre-check above ran before the quota lock, so
+      // a concurrent create with the same document can win it first.
+      if (isCustomerDocumentRace(error)) {
+        throw new ConflictException(
+          'Customer with this document number already exists',
+        );
+      }
+      throw error;
+    });
 
     this.planLimitService.invalidateCache('customers', organizationId);
 

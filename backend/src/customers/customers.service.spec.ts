@@ -1,4 +1,5 @@
-import { ForbiddenException } from '@nestjs/common';
+import { ConflictException, ForbiddenException } from '@nestjs/common';
+import { Prisma } from '@prisma/client';
 import { CustomersService } from './customers.service';
 
 describe('CustomersService', () => {
@@ -278,6 +279,66 @@ describe('CustomersService', () => {
         expect.any(Function),
         { timeout: 30_000, maxWait: 5_000 },
       );
+    });
+
+    // B9: a concurrent create that passes the pre-check above and loses
+    // the race surfaces from the database as P2002 on the
+    // `organizationId`+`documentNumber` unique index. Both Prisma target
+    // shapes (field list and index name) must become the same 409 the
+    // sequential duplicate check returns; any other P2002 propagates.
+    const knownP2002 = (target: string | string[]) =>
+      new Prisma.PrismaClientKnownRequestError('Unique constraint failed', {
+        code: 'P2002',
+        clientVersion: 'test',
+        meta: { target },
+      });
+
+    it('maps a create that loses the document race (P2002 field-list target) to the duplicate-document conflict (B9)', async () => {
+      prismaMock.customer.findFirst.mockResolvedValue(null);
+      prismaMock.customer.create.mockRejectedValueOnce(
+        knownP2002(['organizationId', 'documentNumber']),
+      );
+
+      const result = service.create(
+        { name: 'John', documentType: 'CC', documentNumber: '123' },
+        orgId,
+      );
+
+      await expect(result).rejects.toBeInstanceOf(ConflictException);
+      await expect(result).rejects.toThrow(
+        'Customer with this document number already exists',
+      );
+      expect(planLimitServiceMock.invalidateCache).not.toHaveBeenCalled();
+    });
+
+    it('maps a create that loses the document race (P2002 index-name target) to the duplicate-document conflict (B9)', async () => {
+      prismaMock.customer.findFirst.mockResolvedValue(null);
+      prismaMock.customer.create.mockRejectedValueOnce(
+        knownP2002('Customer_organizationId_documentNumber_key'),
+      );
+
+      const result = service.create(
+        { name: 'John', documentType: 'CC', documentNumber: '123' },
+        orgId,
+      );
+
+      await expect(result).rejects.toBeInstanceOf(ConflictException);
+      await expect(result).rejects.toThrow(
+        'Customer with this document number already exists',
+      );
+    });
+
+    it('does not remap a create P2002 on another unique target (B9)', async () => {
+      prismaMock.customer.findFirst.mockResolvedValue(null);
+      const unrelated = knownP2002('Customer_id_organizationId_key');
+      prismaMock.customer.create.mockRejectedValueOnce(unrelated);
+
+      await expect(
+        service.create(
+          { name: 'John', documentType: 'CC', documentNumber: '123' },
+          orgId,
+        ),
+      ).rejects.toBe(unrelated);
     });
 
     it('throws ConflictException when document exists in organization', async () => {
