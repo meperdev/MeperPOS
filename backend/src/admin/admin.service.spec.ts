@@ -1715,6 +1715,12 @@ describe('AdminService', () => {
       );
 
       expect(result.role).toBe(OrgRole.CASHIER);
+      // S14: the demotion re-checks under the organization users lock.
+      expect(planLimitServiceMock.lockWithinTx).toHaveBeenCalledWith(
+        expect.anything(),
+        'users',
+        'org-1',
+      );
       expect(prismaMock.organizationUser.update).toHaveBeenCalledWith(
         expect.objectContaining({
           where: { id: 'ou-2' },

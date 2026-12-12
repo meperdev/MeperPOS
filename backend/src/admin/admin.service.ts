@@ -992,30 +992,55 @@ export class AdminService {
     // primary owner is an ADMIN membership by definition, so demoting it
     // would break that contract, and demoting the last ADMIN would leave
     // the organization without anyone who can administer it.
-    if (membership.role === OrgRole.ADMIN && role !== OrgRole.ADMIN) {
-      if (membership.isPrimaryOwner) {
+    if (membership.role !== OrgRole.ADMIN || role === OrgRole.ADMIN) {
+      return this.prisma.organizationUser.update({
+        where: { id: membership.id },
+        data: { role },
+      });
+    }
+
+    // S14: a demotion re-reads the membership and the ADMIN count inside
+    // one transaction, under the per-organization users advisory lock the
+    // plan-limit creates already take, so two concurrent demotions of the
+    // last two ADMINs cannot both observe a count of 2 and both write.
+    return this.prisma.$transaction(async (tx) => {
+      await this.planLimitService.lockWithinTx(tx, 'users', organizationId);
+
+      const lockedMembership = await tx.organizationUser.findFirst({
+        where: { organizationId, userId },
+      });
+
+      if (!lockedMembership) {
+        throw new NotFoundException(
+          'User is not a member of this organization',
+        );
+      }
+
+      if (lockedMembership.isPrimaryOwner) {
         throw new BadRequestException(
           'Cannot demote the primary owner. Transfer ownership first.',
         );
       }
 
-      const adminCount = await this.prisma.organizationUser.count({
-        where: {
-          organizationId,
-          role: OrgRole.ADMIN,
-        },
-      });
+      if (lockedMembership.role === OrgRole.ADMIN) {
+        const adminCount = await tx.organizationUser.count({
+          where: {
+            organizationId,
+            role: OrgRole.ADMIN,
+          },
+        });
 
-      if (adminCount <= 1) {
-        throw new BadRequestException(
-          'Cannot demote the last admin of an organization',
-        );
+        if (adminCount <= 1) {
+          throw new BadRequestException(
+            'Cannot demote the last admin of an organization',
+          );
+        }
       }
-    }
 
-    return this.prisma.organizationUser.update({
-      where: { id: membership.id },
-      data: { role },
+      return tx.organizationUser.update({
+        where: { id: lockedMembership.id },
+        data: { role },
+      });
     });
   }
 

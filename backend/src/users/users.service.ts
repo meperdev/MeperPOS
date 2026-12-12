@@ -368,32 +368,71 @@ export class UsersService {
       });
 
       if (orgUser.role === OrgRole.ADMIN) {
-        const adminCount = await this.prisma.organizationUser.count({
-          where: {
-            organizationId,
-            role: OrgRole.ADMIN,
-          },
+        // S14: removing an ADMIN re-reads the membership and the ADMIN
+        // count inside one transaction, under the per-organization users
+        // advisory lock the plan-limit creates already take, so two
+        // concurrent removals of the last two ADMINs cannot both observe
+        // a count of 2 and both delete. The remaining-membership count
+        // rides in the same transaction so the global-account decision
+        // below matches the membership this transaction removed.
+        deletedGlobalUser = await this.prisma.$transaction(async (tx) => {
+          await this.planLimitService.lockWithinTx(tx, 'users', organizationId);
+
+          const lockedOrgUser = await tx.organizationUser.findFirst({
+            where: { userId, organizationId },
+          });
+
+          if (!lockedOrgUser) {
+            throw new ForbiddenException(
+              'User does not belong to this organization',
+            );
+          }
+
+          if (lockedOrgUser.isPrimaryOwner) {
+            throw new BadRequestException(
+              'Cannot remove the primary owner. Transfer ownership first.',
+            );
+          }
+
+          if (lockedOrgUser.role === OrgRole.ADMIN) {
+            const adminCount = await tx.organizationUser.count({
+              where: {
+                organizationId,
+                role: OrgRole.ADMIN,
+              },
+            });
+
+            if (adminCount <= 1) {
+              throw new BadRequestException(
+                'Cannot remove the last admin of an organization',
+              );
+            }
+          }
+
+          await tx.organizationUser.delete({
+            where: { id: lockedOrgUser.id },
+          });
+
+          const remainingMemberships = await tx.organizationUser.count({
+            where: { userId },
+          });
+
+          return remainingMemberships === 0;
+        });
+      } else {
+        // Organization-scoped removal: only the membership in the caller's
+        // organization is deleted so other organizations sharing this user
+        // keep their account intact.
+        await this.prisma.organizationUser.delete({
+          where: { id: orgUser.id },
         });
 
-        if (adminCount <= 1) {
-          throw new BadRequestException(
-            'Cannot remove the last admin of an organization',
-          );
-        }
+        const remainingMemberships = await this.prisma.organizationUser.count({
+          where: { userId },
+        });
+
+        deletedGlobalUser = remainingMemberships === 0;
       }
-
-      // Organization-scoped removal: only the membership in the caller's
-      // organization is deleted so other organizations sharing this user
-      // keep their account intact.
-      await this.prisma.organizationUser.delete({
-        where: { id: orgUser.id },
-      });
-
-      const remainingMemberships = await this.prisma.organizationUser.count({
-        where: { userId },
-      });
-
-      deletedGlobalUser = remainingMemberships === 0;
     }
 
     if (deletedGlobalUser || !organizationId) {

@@ -32,6 +32,7 @@ describe('UsersService', () => {
   const planLimitServiceMock = {
     invalidateCache: jest.fn(),
     assertCanCreateWithinTx: jest.fn().mockResolvedValue(undefined),
+    lockWithinTx: jest.fn().mockResolvedValue(undefined),
   };
 
   const authServiceMock = {
@@ -645,6 +646,12 @@ describe('UsersService', () => {
     );
 
     expect(result).toEqual({ message: 'User deleted successfully' });
+    // S14: the ADMIN removal re-checks under the organization users lock.
+    expect(planLimitServiceMock.lockWithinTx).toHaveBeenCalledWith(
+      expect.anything(),
+      'users',
+      'org-1',
+    );
     expect(prismaMock.user.delete).toHaveBeenCalledWith({
       where: { id: 'user-2' },
     });
