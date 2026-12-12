@@ -42,7 +42,7 @@ describe('BillingService', () => {
       status: 'ACTIVE',
       trialEndsAt: null,
       paidUntil: null,
-      planPrice: null,
+      planPrice: 80000,
       billingStatus: 'PAID',
       settings: { downgradeFlags: { usersOverLimit: true } },
     });
@@ -63,7 +63,7 @@ describe('BillingService', () => {
     expect(result?.settings).toEqual({});
   });
 
-  it('exposes the plan price (null while pending) and paidUntil', async () => {
+  it('exposes the plan price (BASIC 60.000 COP) and paidUntil', async () => {
     const paidUntil = new Date('2026-02-01');
     prismaMock.organization.findUnique.mockResolvedValue({
       id: 'org-1',
@@ -77,7 +77,7 @@ describe('BillingService', () => {
 
     const result = await service.getStatus('org-1');
 
-    expect(result?.planPrice).toBeNull();
+    expect(result?.planPrice).toBe(60000);
     expect(result?.paidUntil).toEqual(paidUntil);
     expect(prismaMock.organization.findUnique).toHaveBeenCalledWith(
       expect.objectContaining({
