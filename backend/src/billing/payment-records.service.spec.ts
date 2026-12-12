@@ -110,7 +110,24 @@ describe('PaymentRecordsService', () => {
     },
   );
 
-  it.each([0.01, 19.99])(
+  // S15: Decimal(10,2) tops out at 99999999.99; anything above would
+  // overflow the column as a server error, so it is rejected before any
+  // read or write.
+  it.each([100000000, 100000000.01])(
+    'rejects amount %s above the Decimal(10,2) maximum leaving everything unchanged (S15)',
+    async (amount) => {
+      await expect(service.create(validDto({ amount }))).rejects.toBeInstanceOf(
+        BadRequestException,
+      );
+
+      expect(prisma.paymentRecord.findFirst).not.toHaveBeenCalled();
+      expect(prisma.$transaction).not.toHaveBeenCalled();
+      expect(txPrisma.paymentRecord.create).not.toHaveBeenCalled();
+      expect(txPrisma.organization.update).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each([0.01, 19.99, 99999999.99])(
     'accepts valid 2-decimal amount %s (A1 boundary)',
     async (amount) => {
       const record = { id: 'payment-1', status: PaymentRecordStatus.PAID };

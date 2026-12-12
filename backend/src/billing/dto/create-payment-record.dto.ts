@@ -2,6 +2,7 @@ import {
   IsString,
   IsNumber,
   Min,
+  Max,
   IsDateString,
   IsEnum,
   IsOptional,
@@ -61,11 +62,13 @@ export class CreatePaymentRecordDto {
   @MaxLength(64)
   organizationId: string;
 
-  // S-02/A1: a payment amount is at least 0.01 (one centavo) with at most
-  // 2 decimals; zero, negative or sub-centavo amounts never reach the
+  // S-02/A1/S15: a payment amount is at least 0.01 (one centavo) with at
+  // most 2 decimals and at most 99999999.99, the Decimal(10,2) maximum;
+  // zero, negative, sub-centavo or overflowing amounts never reach the
   // service and can never reactivate an organization.
   @IsNumber()
   @Min(0.01)
+  @Max(99999999.99)
   @Validate(AmountAtMostTwoDecimalsConstraint)
   amount: number;
 

@@ -31,15 +31,17 @@ export class PaymentRecordsService {
     // DTO enforces the same rules at the boundary; the service repeats them
     // because it is also reachable without the HTTP layer. The column is
     // Decimal(10,2): below 0.01 or beyond 2 decimals it would store a
-    // rounded (possibly zero) amount for a PAID record.
+    // rounded (possibly zero) amount for a PAID record, and above
+    // 99999999.99 it would overflow as a server error (S15).
     const cents = dto.amount * 100;
     if (
       !Number.isFinite(dto.amount) ||
       dto.amount < 0.01 ||
+      dto.amount > 99999999.99 ||
       Math.abs(cents - Math.round(cents)) > 1e-4
     ) {
       throw new BadRequestException(
-        'amount must be at least 0.01 with at most 2 decimal places',
+        'amount must be between 0.01 and 99999999.99 with at most 2 decimal places',
       );
     }
     const periodStart = new Date(dto.periodStart);

@@ -35,12 +35,23 @@ describe('CreatePaymentRecordDto', () => {
     },
   );
 
-  it.each([0.01, 19.99, 150000.5])(
+  it.each([0.01, 19.99, 150000.5, 99999999.99])(
     'accepts valid 2-decimal amount %s (A1 boundary)',
     async (amount) => {
       await expect(validate(build({ ...validProps, amount }))).resolves.toEqual(
         [],
       );
+    },
+  );
+
+  // S15: Decimal(10,2) tops out at 99999999.99; anything above must stop
+  // at the boundary as a validation error, not overflow as a server error.
+  it.each([100000000, 100000000.01])(
+    'rejects amount %s above the Decimal(10,2) maximum (S15)',
+    async (amount) => {
+      const errors = await validate(build({ ...validProps, amount }));
+
+      expect(errors.map((error) => error.property)).toContain('amount');
     },
   );
 

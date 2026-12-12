@@ -1,3 +1,4 @@
+import { BadRequestException } from '@nestjs/common';
 import {
   BillingStatus,
   OrgStatus,
@@ -125,6 +126,20 @@ describe('PaymentRecordsService — Integration', () => {
       expect(await paymentCount(org.id)).toBe(0);
     },
   );
+
+  // S15: above the Decimal(10,2) maximum the insert would overflow as a
+  // server error; it must be a 400 with no row and no organization change.
+  it('rejects amount 100000000 above the Decimal(10,2) maximum unchanged (S15)', async () => {
+    const org = await createOrg();
+    const before = await orgSnapshot(org.id);
+
+    await expect(
+      service.create(dtoFor(org.id, { amount: 100000000 })),
+    ).rejects.toBeInstanceOf(BadRequestException);
+
+    expect(await orgSnapshot(org.id)).toEqual(before);
+    expect(await paymentCount(org.id)).toBe(0);
+  });
 
   it.each([
     ['2026-02-01', '2026-02-01'],
