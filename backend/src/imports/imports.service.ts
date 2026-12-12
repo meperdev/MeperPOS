@@ -187,6 +187,21 @@ export class ImportsService implements OnModuleDestroy {
       );
     }
 
+    const [products, categories] = await Promise.all([
+      this.prisma.product.findMany({
+        where: { organizationId },
+        select: { sku: true, barcode: true },
+      }),
+      this.prisma.category.findMany({ where: { organizationId } }),
+    ]);
+
+    const existingSkusLower = new Set(
+      products.map((p) => normalizeLookupKey(p.sku)).filter(Boolean),
+    );
+    const existingBarcodesLower = new Set(
+      products.map((p) => normalizeLookupKey(p.barcode ?? '')).filter(Boolean),
+    );
+
     // S-01: an import cannot exceed the product quota. This single-file
     // import has no per-sheet REJECTED state to report synchronously, so
     // the whole import is rejected (403, the guard's payload) before any
@@ -195,30 +210,35 @@ export class ImportsService implements OnModuleDestroy {
     // usuarios/clientes/productos sheet rather than importing the rows
     // that would still fit. The per-row quota re-check inside
     // ProductsService.create remains the race backstop.
+    //
+    // The gate counts only the rows that would actually create a product
+    // (after the same parse/skip/duplicate checks the import applies)
+    // against a fresh count: the cached count is evicted first so a stale
+    // high value cannot falsely reject an import that fits, and a stale
+    // low value cannot let the gate pass into partial per-row quota errors
+    // instead of this whole-file rejection.
+    this.planLimits.invalidateCache('products', organizationId);
     const limitStatus = await this.planLimits.getLimitStatus(
       'products',
       organizationId,
     );
-    if (
-      limitStatus.limit !== -1 &&
-      limitStatus.current + parsedFile.rows.length > limitStatus.limit
-    ) {
-      throw new ForbiddenException({
-        message: 'Plan limit exceeded for products',
-        limit: limitStatus.limit,
-        current: limitStatus.current,
-        exceeded: true,
-        type: 'products',
-      });
+    if (limitStatus.limit !== -1) {
+      const wouldCreate = this.countRowsThatWouldCreate(
+        parsedFile.rows,
+        detection.mapping,
+        existingSkusLower,
+        existingBarcodesLower,
+      );
+      if (limitStatus.current + wouldCreate > limitStatus.limit) {
+        throw new ForbiddenException({
+          message: 'Plan limit exceeded for products',
+          limit: limitStatus.limit,
+          current: limitStatus.current,
+          exceeded: true,
+          type: 'products',
+        });
+      }
     }
-
-    const [products, categories] = await Promise.all([
-      this.prisma.product.findMany({
-        where: { organizationId },
-        select: { sku: true, barcode: true },
-      }),
-      this.prisma.category.findMany({ where: { organizationId } }),
-    ]);
 
     const job: ImportJobInternal = {
       id: randomUUID(),
@@ -239,14 +259,8 @@ export class ImportsService implements OnModuleDestroy {
       recentEvents: [],
       createdCategories: [],
       startedAt: new Date(),
-      existingSkusLower: new Set(
-        products.map((p) => normalizeLookupKey(p.sku)).filter(Boolean),
-      ),
-      existingBarcodesLower: new Set(
-        products
-          .map((p) => normalizeLookupKey(p.barcode ?? ''))
-          .filter(Boolean),
-      ),
+      existingSkusLower,
+      existingBarcodesLower,
       seenSkusInFileLower: new Set<string>(),
       seenBarcodesInFileLower: new Set<string>(),
       categoriesByNormalizedName: new Map(
@@ -513,7 +527,7 @@ export class ImportsService implements OnModuleDestroy {
   }
 
   private async processRow(job: ImportJobInternal, row: ParsedFileRow) {
-    const parsed = this.parseRawRow(job, row);
+    const parsed = this.parseRawRow(job.columnMapping, row);
 
     if (parsed.kind === 'skip') {
       job.skippedCount += 1;
@@ -557,7 +571,11 @@ export class ImportsService implements OnModuleDestroy {
       job.seenBarcodesInFileLower.add(barcodeKey);
     }
 
-    const duplicateInDb = this.validateDuplicatesInMemory(job, parsed.data);
+    const duplicateInDb = this.validateDuplicatesInMemory(
+      job.existingSkusLower,
+      job.existingBarcodesLower,
+      parsed.data,
+    );
     if (duplicateInDb) {
       this.addError(job, row.rowIndex, row.rawData, duplicateInDb.code, {
         message: duplicateInDb.message,
@@ -635,8 +653,63 @@ export class ImportsService implements OnModuleDestroy {
     }
   }
 
+  /**
+   * Counts the rows that would actually create a product: the same
+   * parsing, empty-name skip and sku/barcode duplicate checks `processRow`
+   * applies, in the same order, against the organization's existing keys.
+   * Rows that would skip, error or duplicate never consume a quota slot,
+   * so the whole-file gate must not count them.
+   */
+  private countRowsThatWouldCreate(
+    rows: ParsedFileRow[],
+    columnMapping: ColumnMapping,
+    existingSkusLower: Set<string>,
+    existingBarcodesLower: Set<string>,
+  ): number {
+    const seenSkusInFileLower = new Set<string>();
+    const seenBarcodesInFileLower = new Set<string>();
+    let count = 0;
+
+    for (const row of rows) {
+      const parsed = this.parseRawRow(columnMapping, row);
+      if (parsed.kind !== 'ok') {
+        continue;
+      }
+
+      const skuKey = normalizeLookupKey(parsed.data.sku);
+      const barcodeKey = parsed.data.barcode
+        ? normalizeLookupKey(parsed.data.barcode)
+        : '';
+
+      if (seenSkusInFileLower.has(skuKey)) {
+        continue;
+      }
+      if (barcodeKey && seenBarcodesInFileLower.has(barcodeKey)) {
+        continue;
+      }
+
+      seenSkusInFileLower.add(skuKey);
+      if (barcodeKey) {
+        seenBarcodesInFileLower.add(barcodeKey);
+      }
+
+      const duplicateInDb = this.validateDuplicatesInMemory(
+        existingSkusLower,
+        existingBarcodesLower,
+        parsed.data,
+      );
+      if (duplicateInDb) {
+        continue;
+      }
+
+      count += 1;
+    }
+
+    return count;
+  }
+
   private parseRawRow(
-    job: ImportJobInternal,
+    columnMapping: ColumnMapping,
     row: ParsedFileRow,
   ):
     | { kind: 'skip' }
@@ -652,7 +725,7 @@ export class ImportsService implements OnModuleDestroy {
         data: ParsedImportRowData;
       } {
     const mapped: Record<string, unknown> = {};
-    for (const [field, header] of Object.entries(job.columnMapping)) {
+    for (const [field, header] of Object.entries(columnMapping)) {
       if (header) {
         mapped[field] = row.rawData[header];
       }
@@ -741,7 +814,11 @@ export class ImportsService implements OnModuleDestroy {
     job: ImportJobInternal,
     data: ParsedImportRowData,
   ) {
-    const inMemory = this.validateDuplicatesInMemory(job, data);
+    const inMemory = this.validateDuplicatesInMemory(
+      job.existingSkusLower,
+      job.existingBarcodesLower,
+      data,
+    );
     if (inMemory) {
       throw new ConflictException(inMemory.message);
     }
@@ -777,7 +854,8 @@ export class ImportsService implements OnModuleDestroy {
   }
 
   private validateDuplicatesInMemory(
-    job: ImportJobInternal,
+    existingSkusLower: Set<string>,
+    existingBarcodesLower: Set<string>,
     data: ParsedImportRowData,
   ):
     | {
@@ -787,7 +865,7 @@ export class ImportsService implements OnModuleDestroy {
       }
     | undefined {
     const skuKey = normalizeLookupKey(data.sku);
-    if (skuKey && job.existingSkusLower.has(skuKey)) {
+    if (skuKey && existingSkusLower.has(skuKey)) {
       return {
         code: 'DUPLICATE_SKU_DB',
         message: 'SKU ya existe en la base de datos',
@@ -796,7 +874,7 @@ export class ImportsService implements OnModuleDestroy {
     }
 
     const barcodeKey = data.barcode ? normalizeLookupKey(data.barcode) : '';
-    if (barcodeKey && job.existingBarcodesLower.has(barcodeKey)) {
+    if (barcodeKey && existingBarcodesLower.has(barcodeKey)) {
       return {
         code: 'DUPLICATE_BARCODE_DB',
         message: 'Codigo de barras ya existe en la base de datos',

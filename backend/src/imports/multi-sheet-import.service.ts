@@ -512,39 +512,60 @@ export class MultiSheetImportService implements OnModuleDestroy {
     }
     sheet.mapping = detection.mapping;
 
+    const existingKeys = await this.loadExistingKeys(
+      sheetId,
+      job.organizationId,
+    );
+
     // S-01: productos, clientes and usuarios sheets are rejected whole
     // (nothing written for that sheet, siblings keep processing) when
     // current + rows would exceed the plan quota — the behaviour usuarios
     // and clientes already had, extended to productos.
+    //
+    // The gate counts only the rows that would actually create a record
+    // (after the same validation/dedup the sheet applies) against a fresh
+    // count: the cached count is evicted first so a stale high value
+    // cannot falsely reject a sheet that fits, and a stale low value
+    // cannot let the gate pass into partial per-row quota errors instead
+    // of rejecting the whole sheet.
     const limitType = SHEET_LIMIT_TYPES[sheetId];
     if (limitType) {
+      this.planLimits.invalidateCache(limitType, job.organizationId);
       const limitStatus = await this.planLimits.getLimitStatus(
         limitType,
         job.organizationId,
       );
 
-      if (
-        limitStatus.limit !== -1 &&
-        limitStatus.current + parsed.rows.length > limitStatus.limit
-      ) {
-        sheet.status = 'REJECTED';
-        sheet.planLimitRejected = true;
-        sheet.planLimitMessage = `Supera el limite del plan (${limitStatus.current}/${limitStatus.limit})`;
-        this.addEvent(
-          job,
-          'WARNING',
-          `Hoja ${sheetId} rechazada por limite de plan`,
-          1,
+      if (limitStatus.limit !== -1) {
+        const wouldCreate = this.countRowsThatWouldCreate(
+          sheetId,
+          parsed.rows,
+          {
+            organizationId: job.organizationId,
+            userId: job.userId,
+            actorRole: job.callerRole,
+            prisma: this.prisma,
+            planLimits: this.planLimits,
+            existingKeys,
+          },
         );
-        return;
+
+        if (limitStatus.current + wouldCreate > limitStatus.limit) {
+          sheet.status = 'REJECTED';
+          sheet.planLimitRejected = true;
+          sheet.planLimitMessage = `Supera el limite del plan (${limitStatus.current}/${limitStatus.limit})`;
+          this.addEvent(
+            job,
+            'WARNING',
+            `Hoja ${sheetId} rechazada por limite de plan`,
+            1,
+          );
+          return;
+        }
       }
     }
 
     sheet.status = 'PROCESSING';
-    const existingKeys = await this.loadExistingKeys(
-      sheetId,
-      job.organizationId,
-    );
     const ctx: SheetRowContext = {
       organizationId: job.organizationId,
       userId: job.userId,
@@ -566,6 +587,37 @@ export class MultiSheetImportService implements OnModuleDestroy {
     if (limitType) {
       this.planLimits.invalidateCache(limitType, job.organizationId);
     }
+  }
+
+  /**
+   * Counts the rows that would actually create a record by dry-running the
+   * sheet handler's own validation/dedup over every row. The dry run uses
+   * a throwaway handler instance and a clone of the existing-keys set, so
+   * the duplicate trackers and keys the real processing relies on stay
+   * untouched. Rows that would error or duplicate never consume a quota
+   * slot, so the sheet gate must not count them.
+   */
+  private countRowsThatWouldCreate(
+    sheetId: SheetId,
+    rows: ParsedFileRow[],
+    ctx: SheetRowContext,
+  ): number {
+    const probeHandler = this.buildRegistry().get(sheetId);
+    if (!probeHandler) {
+      return rows.length;
+    }
+
+    const probeCtx: SheetRowContext = {
+      ...ctx,
+      existingKeys: new Set(ctx.existingKeys),
+    };
+    let count = 0;
+    for (const row of rows) {
+      if (probeHandler.validateRow(row, probeCtx).ok) {
+        count += 1;
+      }
+    }
+    return count;
   }
 
   private async processRow(
