@@ -29,6 +29,7 @@ describe('CashRegistersService — plan quota (S-01/S-05/S-06)', () => {
   const planLimitServiceMock = {
     invalidateCache: jest.fn(),
     assertCanCreateWithinTx: jest.fn().mockResolvedValue(undefined),
+    lockWithinTx: jest.fn().mockResolvedValue(undefined),
   };
   let service: CashRegistersService;
 

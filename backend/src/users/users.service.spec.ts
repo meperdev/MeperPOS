@@ -616,6 +616,47 @@ describe('UsersService', () => {
     expect(result).toEqual({ message: 'User deleted successfully' });
   });
 
+  it('rejects removing a member who became the last ADMIN after the unlocked read (S14)', async () => {
+    prismaMock.user.findUnique.mockResolvedValue({
+      id: 'user-2',
+      email: 'user2@example.com',
+      name: 'User Two',
+      active: true,
+    });
+    const cashierMembership = {
+      id: 'ou-1',
+      userId: 'user-2',
+      organizationId: 'org-1',
+      role: 'CASHIER',
+      isPrimaryOwner: false,
+    };
+    // Tenant lookup and the unlocked read see CASHIER; the locked re-read
+    // sees the concurrent promotion to ADMIN.
+    prismaMock.organizationUser.findFirst
+      .mockResolvedValueOnce(cashierMembership)
+      .mockResolvedValueOnce(cashierMembership)
+      .mockResolvedValueOnce({
+        id: 'ou-1',
+        userId: 'user-2',
+        organizationId: 'org-1',
+        role: 'ADMIN',
+        isPrimaryOwner: false,
+      });
+    prismaMock.organizationUser.count.mockResolvedValue(1);
+
+    await expect(
+      service.remove('admin-1', 'user-2', 'org-1', superAdminActor),
+    ).rejects.toThrow('Cannot remove the last admin of an organization');
+
+    expect(planLimitServiceMock.lockWithinTx).toHaveBeenCalledWith(
+      expect.anything(),
+      'users',
+      'org-1',
+    );
+    expect(prismaMock.organizationUser.delete).not.toHaveBeenCalled();
+    expect(prismaMock.user.delete).not.toHaveBeenCalled();
+  });
+
   it('allows removing an admin when there are other admins', async () => {
     prismaMock.user.findUnique.mockResolvedValue({
       id: 'user-2',

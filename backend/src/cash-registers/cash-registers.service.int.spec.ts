@@ -179,6 +179,43 @@ describe('CashRegistersService — Integration (Two-Org Isolation)', () => {
     }
   });
 
+  it('lets concurrent reactivations of the same register into the last slot all succeed (S14)', async () => {
+    const siteA = await fixture.prisma.location.findFirstOrThrow({
+      where: { organizationId: fixture.orgAId, isDefault: true },
+    });
+    const inactive = await fixture.prisma.cashRegister.create({
+      data: {
+        name: 'Caja A ultima',
+        organizationId: fixture.orgAId,
+        locationId: siteA.id,
+        active: false,
+      },
+    });
+    try {
+      // BASIC allows 2 active registers: registerAId fills one slot, so the
+      // same register reactivated three times at once takes the last one.
+      const results = await Promise.allSettled(
+        [1, 2, 3].map(() =>
+          service.update(inactive.id, { active: true }, fixture.orgAId),
+        ),
+      );
+      expect(results.map((r) => r.status)).toEqual([
+        'fulfilled',
+        'fulfilled',
+        'fulfilled',
+      ]);
+      await expect(
+        fixture.prisma.cashRegister.count({
+          where: { organizationId: fixture.orgAId, active: true },
+        }),
+      ).resolves.toBe(2);
+    } finally {
+      await fixture.prisma.cashRegister.deleteMany({
+        where: { id: inactive.id },
+      });
+    }
+  });
+
   it('rejects moving a register to a site where its name already exists and changes nothing (S14)', async () => {
     const siteA = await fixture.prisma.location.findFirstOrThrow({
       where: { organizationId: fixture.orgAId, isDefault: true },

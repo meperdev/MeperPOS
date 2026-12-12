@@ -155,6 +155,16 @@ export class CashRegistersService {
     // defaults and promoting this register commit or roll back together;
     // all reads and writes go through `tx`.
     const updated = await this.prisma.$transaction(async (tx) => {
+      // A reactivation reads the register under the quota lock, so a
+      // concurrent reactivation of the same register that already took
+      // the slot is seen as active instead of failing with a 403.
+      if (dto.active === true) {
+        await this.planLimitService.lockWithinTx(
+          tx,
+          'cashRegisters',
+          organizationId,
+        );
+      }
       const current = await tx.cashRegister.findFirst({
         where: { id, organizationId },
       });
