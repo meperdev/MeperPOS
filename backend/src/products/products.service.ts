@@ -40,6 +40,7 @@ import {
 } from '../common/utils/tax.util';
 import { computeSkipTake } from '../common/utils/pagination';
 import { PlanLimitService } from '../plan-limits/plan-limits.service';
+import { PLAN_LIMIT_TRANSACTION_OPTIONS } from '../plan-limits/plan-limits.constants';
 
 /**
  * Why a per-site adjustment is refused by the ledger itself (T22): the move
@@ -357,7 +358,9 @@ export class ProductsService {
 
     // The insert, the site balance its trigger opens and the movement that
     // explains that opening are one write: a failure after the insert must not
-    // leave stock the kárdex never recorded.
+    // leave stock the kárdex never recorded. B4: the quota lock can queue
+    // behind a holder, so the transaction carries the shared lock-wait
+    // budget instead of Prisma's 5s default.
     const product = await this.prisma.$transaction(async (tx) => {
       // S-05: re-check the quota inside the write transaction, under the
       // per-organization advisory lock, so two concurrent creates cannot
@@ -409,7 +412,7 @@ export class ProductsService {
       }
 
       return created;
-    });
+    }, PLAN_LIMIT_TRANSACTION_OPTIONS);
 
     // A rolled-back opening leaves no product, so the cached plan count is only
     // stale once the write committed.

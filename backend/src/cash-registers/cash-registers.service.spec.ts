@@ -79,6 +79,12 @@ describe('CashRegistersService — plan quota (S-01/S-05/S-06)', () => {
       'cashRegisters',
       orgId,
     );
+    // B4: a create queued behind the advisory-lock holder must not abort
+    // on Prisma's default 5s transaction timeout first.
+    expect(prismaMock.$transaction).toHaveBeenCalledWith(expect.any(Function), {
+      timeout: 30_000,
+      maxWait: 5_000,
+    });
   });
 
   it('rejects the create inside the transaction when the quota check fails, writing nothing', async () => {

@@ -1,7 +1,7 @@
 import { Controller, Get, UseGuards } from '@nestjs/common';
 import { ApiTags, ApiOperation, ApiBearerAuth } from '@nestjs/swagger';
 import { PlanLimitService } from './plan-limits.service';
-import { LimitType } from './plan-limits.constants';
+import { LIMIT_TYPES } from './plan-limits.constants';
 import { JwtAuthGuard } from '../auth/jwt.strategy';
 import { CurrentUser } from '../common/decorators/current-user.decorator';
 import type { RequestUser } from '../common/interfaces/request-user.interface';
@@ -28,16 +28,8 @@ export class PlanLimitsController {
       };
     }
 
-    const types: LimitType[] = [
-      'users',
-      'products',
-      'customers',
-      'cashRegisters',
-      'locations',
-    ];
-
     const limits = await Promise.all(
-      types.map((type) =>
+      LIMIT_TYPES.map((type) =>
         this.planLimitService.getLimitStatus(type, organizationId),
       ),
     );

@@ -177,6 +177,82 @@ describe('CustomersService', () => {
       expect(result.placaMoto).toBe('ABC-123');
     });
 
+    it('runs a plate create quota-checked under the advisory lock, never Serializable, with the lock-wait budget (B2/B4)', async () => {
+      prismaMock.customer.findFirst.mockResolvedValue(null);
+      prismaMock.customer.create.mockResolvedValue({
+        id: 'c1',
+        name: 'John',
+        documentNumber: '123',
+        placaMoto: 'ABC-123',
+        active: true,
+      });
+      prismaMock.customerVehicle.upsert.mockResolvedValue({ id: 'v1' });
+
+      const result = await service.create(
+        {
+          name: 'John',
+          documentType: 'CC',
+          documentNumber: '123',
+          placaMoto: 'ABC-123',
+        },
+        orgId,
+      );
+
+      expect(result.name).toBe('John');
+      // B2: a Serializable snapshot taken before the advisory-lock wait
+      // predates a competing create that commits during the wait, so the
+      // loser aborts at commit (P2034) instead of the deterministic 403.
+      // The create must run in the default isolation, where the count
+      // re-read after the lock sees the winner.
+      expect(prismaMock.$transaction).toHaveBeenCalledWith(
+        expect.any(Function),
+        { timeout: 30_000, maxWait: 5_000 },
+      );
+      const options = prismaMock.$transaction.mock.calls[0][1] as
+        | { isolationLevel?: string }
+        | undefined;
+      expect(options?.isolationLevel).toBeUndefined();
+      // The quota lock/check still runs inside the transaction, before
+      // the insert and the plate sync.
+      expect(planLimitServiceMock.assertCanCreateWithinTx).toHaveBeenCalledWith(
+        expect.anything(),
+        'customers',
+        orgId,
+      );
+      const quotaOrder =
+        planLimitServiceMock.assertCanCreateWithinTx.mock
+          .invocationCallOrder[0];
+      const createOrder =
+        prismaMock.customer.create.mock.invocationCallOrder[0];
+      expect(quotaOrder).toBeLessThan(createOrder);
+      expect(prismaMock.customerVehicle.upsert).toHaveBeenCalledTimes(1);
+    });
+
+    it('rejects a plate create at quota with the plan-limit 403 before any insert or plate sync (B2)', async () => {
+      prismaMock.customer.findFirst.mockResolvedValue(null);
+      planLimitServiceMock.assertCanCreateWithinTx.mockRejectedValueOnce(
+        new ForbiddenException('Plan limit exceeded for customers'),
+      );
+
+      await expect(
+        service.create(
+          {
+            name: 'John',
+            documentType: 'CC',
+            documentNumber: '123',
+            placaMoto: 'ABC-123',
+          },
+          orgId,
+        ),
+      ).rejects.toBeInstanceOf(ForbiddenException);
+      expect(prismaMock.customer.create).not.toHaveBeenCalled();
+      expect(prismaMock.customerVehicle.upsert).not.toHaveBeenCalled();
+      expect(prismaMock.$transaction).toHaveBeenCalledWith(
+        expect.any(Function),
+        { timeout: 30_000, maxWait: 5_000 },
+      );
+    });
+
     it('rejects the create inside the transaction when the quota check fails, writing nothing', async () => {
       prismaMock.customer.findFirst.mockResolvedValue(null);
       planLimitServiceMock.assertCanCreateWithinTx.mockRejectedValueOnce(
@@ -195,6 +271,13 @@ describe('CustomersService', () => {
         orgId,
       );
       expect(prismaMock.customer.create).not.toHaveBeenCalled();
+      // B4: the waiting create gets the same transaction budget as the
+      // downgrade, not Prisma's 5s default, so queueing behind the
+      // advisory-lock holder cannot abort it first.
+      expect(prismaMock.$transaction).toHaveBeenCalledWith(
+        expect.any(Function),
+        { timeout: 30_000, maxWait: 5_000 },
+      );
     });
 
     it('throws ConflictException when document exists in organization', async () => {

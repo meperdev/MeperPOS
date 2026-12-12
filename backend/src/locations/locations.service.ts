@@ -10,6 +10,7 @@ import type { RequestUser } from '../common/interfaces/request-user.interface';
 import { PrismaService } from '../prisma/prisma.service';
 import { hasEffectiveRole } from '../common/guards/role-hierarchy';
 import { PlanLimitService } from '../plan-limits/plan-limits.service';
+import { PLAN_LIMIT_TRANSACTION_OPTIONS } from '../plan-limits/plan-limits.constants';
 import { isOperationalSite, siteLimitForPlan } from './authorized-site';
 
 /**
@@ -243,7 +244,9 @@ export class LocationsService {
       // S9/S-05: re-check the sites quota inside the write transaction,
       // under the per-organization advisory lock, so concurrent creates
       // cannot both take the last slot. The route guard already checked,
-      // but two racing creates can both pass it at quota-1.
+      // but two racing creates can both pass it at quota-1. B4: the
+      // transaction carries the shared lock-wait budget, not Prisma's
+      // 5s default.
       created = await this.prisma.$transaction(async (tx) => {
         await this.planLimitService.assertCanCreateWithinTx(
           tx,
@@ -263,7 +266,7 @@ export class LocationsService {
           },
           select: siteFields,
         });
-      });
+      }, PLAN_LIMIT_TRANSACTION_OPTIONS);
     } catch (error) {
       if (isDuplicateSiteName(error)) {
         throw new ConflictException(DUPLICATE_NAME);

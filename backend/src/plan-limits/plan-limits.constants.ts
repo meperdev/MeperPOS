@@ -34,12 +34,36 @@ export const PLAN_LIMITS: Record<PlanType, PlanLimits> = {
 };
 
 export type { PlanType };
-export type LimitType =
-  | 'users'
-  | 'products'
-  | 'customers'
-  | 'cashRegisters'
-  | 'locations';
+
+/**
+ * The one list of quota resource types. Every surface that walks all
+ * limits — the status payload, the alert feed, a downgrade's lock order —
+ * derives its list from here, so adding a type (as `locations` was) never
+ * means hunting down parallel hand-maintained copies. `LimitType` is
+ * derived from it, which keeps the type and the runtime list one fact.
+ */
+export const LIMIT_TYPES = [
+  'users',
+  'products',
+  'customers',
+  'cashRegisters',
+  'locations',
+] as const;
+
+export type LimitType = (typeof LIMIT_TYPES)[number];
+
+/**
+ * Transaction options for a write that takes a plan-limit advisory lock
+ * (B4). The lock is held until the transaction commits, so a concurrent
+ * create queues behind the holder; Prisma's default 5s timeout could
+ * abort that waiter mid-queue instead of completing once the holder
+ * commits. This is the same budget the plan downgrade uses while it
+ * takes the same locks, so neither side times out ahead of the other.
+ */
+export const PLAN_LIMIT_TRANSACTION_OPTIONS: {
+  timeout: number;
+  maxWait: number;
+} = { timeout: 30_000, maxWait: 5_000 };
 
 export interface PlanLimitResult {
   type: LimitType;

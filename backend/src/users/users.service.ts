@@ -13,6 +13,7 @@ import { CreateUserDto } from './dto/create-user.dto';
 import { UpdateUserDto } from './dto/update-user.dto';
 import { ResetUserPasswordDto } from './dto/reset-user-password.dto';
 import { PlanLimitService } from '../plan-limits/plan-limits.service';
+import { PLAN_LIMIT_TRANSACTION_OPTIONS } from '../plan-limits/plan-limits.constants';
 import { AuthService } from '../auth/auth.service';
 import { hasEffectiveRole } from '../common/guards/role-hierarchy';
 
@@ -102,7 +103,9 @@ export class UsersService {
     // S-05: when the user joins an organization, re-check the user quota
     // inside the write transaction, under the per-organization advisory
     // lock, so concurrent creates cannot both take the last slot. A
-    // creation with no organization has no quota to check.
+    // creation with no organization has no quota to check. B4: the
+    // transaction carries the shared lock-wait budget, not Prisma's 5s
+    // default, so queueing behind the lock holder cannot abort first.
     const createdUser = organizationId
       ? await this.prisma.$transaction(async (tx) => {
           await this.planLimitService.assertCanCreateWithinTx(
@@ -114,7 +117,7 @@ export class UsersService {
             data: userCreateData,
             select: userAdminSelect,
           });
-        })
+        }, PLAN_LIMIT_TRANSACTION_OPTIONS)
       : await this.prisma.user.create({
           data: userCreateData,
           select: userAdminSelect,

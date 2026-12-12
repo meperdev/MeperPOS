@@ -6,6 +6,7 @@ import {
 } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { PlanLimitService } from '../plan-limits/plan-limits.service';
+import { PLAN_LIMIT_TRANSACTION_OPTIONS } from '../plan-limits/plan-limits.constants';
 import { CreateCustomerDto, UpdateCustomerDto } from './dto/customer.dto';
 import { Prisma } from '@prisma/client';
 import { synchronizeLegacyCustomerPlate } from './legacy-customer-plate';
@@ -38,33 +39,41 @@ export class CustomersService {
       );
     }
 
-    // S-05: the quota is re-checked inside the write transaction, under the
-    // per-organization advisory lock, so concurrent creates cannot both
-    // take the last slot. The placa sync keeps its Serializable isolation.
-    const customer = await this.prisma.$transaction(
-      async (tx) => {
-        await this.planLimitService.assertCanCreateWithinTx(
+    // S-05/B2: the quota is re-checked inside the write transaction,
+    // under the per-organization advisory lock, so concurrent creates
+    // cannot both take the last slot. This runs in the default
+    // (ReadCommitted) isolation, NOT Serializable: the lock is taken
+    // before the plan/count reads, and ReadCommitted re-snapshots per
+    // statement, so a competing create that commits while this one
+    // waits for the lock is seen by the count and rejected here with
+    // the deterministic plan-limit 403. A Serializable snapshot taken
+    // before the wait would predate that competitor and abort at
+    // commit instead (P2034), after the wasted insert/plate work. The
+    // plate sync needs no Serializable on this path: the vehicle row is
+    // created for this brand-new customer (unique `legacyCustomerId`),
+    // so no existing row is contested — `update` keeps Serializable,
+    // where an existing customer/vehicle pair really can race.
+    // B4: the shared options give the lock wait the downgrade's budget
+    // instead of Prisma's 5s default.
+    const customer = await this.prisma.$transaction(async (tx) => {
+      await this.planLimitService.assertCanCreateWithinTx(
+        tx,
+        'customers',
+        organizationId,
+      );
+      const created = await tx.customer.create({
+        data: { ...createCustomerDto, organizationId },
+      });
+      if (createCustomerDto.placaMoto?.trim()) {
+        await synchronizeLegacyCustomerPlate(
           tx,
-          'customers',
           organizationId,
+          created.id,
+          createCustomerDto.placaMoto,
         );
-        const created = await tx.customer.create({
-          data: { ...createCustomerDto, organizationId },
-        });
-        if (createCustomerDto.placaMoto?.trim()) {
-          await synchronizeLegacyCustomerPlate(
-            tx,
-            organizationId,
-            created.id,
-            createCustomerDto.placaMoto,
-          );
-        }
-        return created;
-      },
-      createCustomerDto.placaMoto?.trim()
-        ? { isolationLevel: Prisma.TransactionIsolationLevel.Serializable }
-        : undefined,
-    );
+      }
+      return created;
+    }, PLAN_LIMIT_TRANSACTION_OPTIONS);
 
     this.planLimitService.invalidateCache('customers', organizationId);
 

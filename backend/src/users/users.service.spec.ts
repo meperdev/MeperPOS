@@ -85,6 +85,12 @@ describe('UsersService', () => {
       'org-1',
     );
     expect(prismaMock.user.create).not.toHaveBeenCalled();
+    // B4: a create queued behind the advisory-lock holder must not abort
+    // on Prisma's default 5s transaction timeout first.
+    expect(prismaMock.$transaction).toHaveBeenCalledWith(expect.any(Function), {
+      timeout: 30_000,
+      maxWait: 5_000,
+    });
   });
 
   it('creates users without returning password fields', async () => {

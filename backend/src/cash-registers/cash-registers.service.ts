@@ -8,6 +8,7 @@ import { LocationType, Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { assertOperationalSiteWithin } from '../locations/authorized-site';
 import { PlanLimitService } from '../plan-limits/plan-limits.service';
+import { PLAN_LIMIT_TRANSACTION_OPTIONS } from '../plan-limits/plan-limits.constants';
 import { CreateCashRegisterDto } from './dto/create-cash-register.dto';
 import { UpdateCashRegisterDto } from './dto/update-cash-register.dto';
 
@@ -104,7 +105,8 @@ export class CashRegistersService {
 
     // S-05: re-check the quota inside the write transaction, under the
     // per-organization advisory lock, so concurrent creates cannot both
-    // take the last slot.
+    // take the last slot. B4: the transaction carries the shared
+    // lock-wait budget, not Prisma's 5s default.
     const transaction = this.prisma.$transaction(async (tx) => {
       await this.planLimitService.assertCanCreateWithinTx(
         tx,
@@ -132,7 +134,7 @@ export class CashRegistersService {
           organizationId,
         },
       });
-    });
+    }, PLAN_LIMIT_TRANSACTION_OPTIONS);
     const cashRegister = await transaction.catch((error: unknown) => {
       // S15: the name pre-check above ran before the quota lock, so a
       // concurrent create at this site can win the name first.

@@ -118,7 +118,9 @@ export class PlanLimitService {
         });
         break;
       case 'locations':
-        // S11: only active sites count against the sites quota.
+        // Settled semantics (S11/S12): only active sites count against
+        // the sites quota. Paused sites free their slot, and the
+        // over-limit admin choice is judged on this same active count.
         value = await this.prisma.location.count({
           where: { organizationId, active: true },
         });
@@ -244,7 +246,8 @@ export class PlanLimitService {
           where: { organizationId, active: true },
         });
       case 'locations':
-        // See `count`: only active sites count (S11).
+        // Settled semantics (S11/S12), same as `count`: only active
+        // sites count against the sites quota.
         return tx.location.count({
           where: { organizationId, active: true },
         });
