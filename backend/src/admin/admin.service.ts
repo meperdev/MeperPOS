@@ -992,20 +992,12 @@ export class AdminService {
     // primary owner is an ADMIN membership by definition, so demoting it
     // would break that contract, and demoting the last ADMIN would leave
     // the organization without anyone who can administer it.
-    // Only a promotion to ADMIN skips the lock; any other target role is
-    // decided on the membership re-read under the lock, because a
-    // concurrent promotion may have made this member the last ADMIN.
-    if (role === OrgRole.ADMIN) {
-      return this.prisma.organizationUser.update({
-        where: { id: membership.id },
-        data: { role },
-      });
-    }
-
-    // S14: a demotion re-reads the membership and the ADMIN count inside
-    // one transaction, under the per-organization users advisory lock the
-    // plan-limit creates already take, so two concurrent demotions of the
-    // last two ADMINs cannot both observe a count of 2 and both write.
+    // S14: every role change re-reads the membership (and, for a
+    // demotion, the ADMIN count) inside one transaction, under the
+    // per-organization users advisory lock the plan-limit creates and
+    // member removals take, so concurrent demotions, promotions and
+    // removals are serialized and can never leave the organization without
+    // an ADMIN or let a removal miss a fresh promotion.
     return this.prisma.$transaction(async (tx) => {
       await this.planLimitService.lockWithinTx(tx, 'users', organizationId);
 
@@ -1017,6 +1009,13 @@ export class AdminService {
         throw new NotFoundException(
           'User is not a member of this organization',
         );
+      }
+
+      if (role === OrgRole.ADMIN) {
+        return tx.organizationUser.update({
+          where: { id: lockedMembership.id },
+          data: { role },
+        });
       }
 
       if (lockedMembership.isPrimaryOwner) {

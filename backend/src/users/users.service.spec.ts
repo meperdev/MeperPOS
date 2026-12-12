@@ -657,6 +657,54 @@ describe('UsersService', () => {
     expect(prismaMock.user.delete).not.toHaveBeenCalled();
   });
 
+  it('rejects a non-owner ADMIN removing a member promoted to ADMIN after the unlocked read (S14)', async () => {
+    const adminActor = {
+      userId: 'admin-1',
+      role: 'ADMIN' as const,
+      isSuperAdmin: false,
+    };
+    prismaMock.user.findUnique.mockResolvedValue({
+      id: 'user-2',
+      email: 'user2@example.com',
+      name: 'User Two',
+      active: true,
+    });
+    // The target reads as CASHIER until the users lock is taken, and as a
+    // concurrently promoted ADMIN afterwards; the actor is a plain ADMIN.
+    let locked = false;
+    planLimitServiceMock.lockWithinTx.mockImplementation(async () => {
+      locked = true;
+    });
+    prismaMock.organizationUser.findFirst.mockImplementation(
+      async ({ where }: { where: { userId: string } }) =>
+        where.userId === 'admin-1'
+          ? {
+              id: 'ou-admin',
+              userId: 'admin-1',
+              organizationId: 'org-1',
+              role: 'ADMIN',
+              isPrimaryOwner: false,
+            }
+          : {
+              id: 'ou-1',
+              userId: 'user-2',
+              organizationId: 'org-1',
+              role: locked ? 'ADMIN' : 'CASHIER',
+              isPrimaryOwner: false,
+            },
+    );
+    prismaMock.organizationUser.count.mockResolvedValue(2);
+
+    await expect(
+      service.remove('admin-1', 'user-2', 'org-1', adminActor),
+    ).rejects.toThrow(
+      'Only the primary owner of the organization or a SUPER_ADMIN can remove an ADMIN',
+    );
+
+    expect(prismaMock.organizationUser.delete).not.toHaveBeenCalled();
+    expect(prismaMock.user.delete).not.toHaveBeenCalled();
+  });
+
   it('allows removing an admin when there are other admins', async () => {
     prismaMock.user.findUnique.mockResolvedValue({
       id: 'user-2',
