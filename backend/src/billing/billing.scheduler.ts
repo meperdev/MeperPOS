@@ -31,100 +31,116 @@ export class BillingScheduler {
   // paidUntil never satisfy `lt`, so legacy rows stay untouched until an
   // operator backfills them. `now` is injectable so tests can pin the
   // grace boundary exactly; the cron passes nothing.
+  //
+  // Each lifecycle step runs through `runStep`, so a step that throws is
+  // logged (step name + stack) and the following steps still run this run
+  // instead of waiting for tomorrow.
   @Cron('0 0 * * *', { timeZone: TIMEZONE })
   async handleBillingTransitions(now: Date = new Date()) {
     try {
-      const expiredTrials = await this.prisma.organization.updateMany({
-        where: {
-          status: OrgStatus.TRIAL,
-          trialEndsAt: { lt: now },
-        },
-        data: {
-          status: OrgStatus.PAST_DUE,
-          pastDueAt: now,
-          billingStatus: BillingStatus.OVERDUE,
-        },
+      await this.runStep('expired trials to PAST_DUE', async () => {
+        const expiredTrials = await this.prisma.organization.updateMany({
+          where: {
+            status: OrgStatus.TRIAL,
+            trialEndsAt: { lt: now },
+          },
+          data: {
+            status: OrgStatus.PAST_DUE,
+            pastDueAt: now,
+            billingStatus: BillingStatus.OVERDUE,
+          },
+        });
+        this.logger.log(
+          `Billing transitions: ${expiredTrials.count} expired trial(s) moved to PAST_DUE`,
+        );
       });
-      this.logger.log(
-        `Billing transitions: ${expiredTrials.count} expired trial(s) moved to PAST_DUE`,
-      );
 
-      const expiredPaidPeriods = await this.prisma.organization.updateMany({
-        where: {
-          status: OrgStatus.ACTIVE,
-          paidUntil: { lt: now },
-        },
-        data: {
-          status: OrgStatus.PAST_DUE,
-          pastDueAt: now,
-          billingStatus: BillingStatus.OVERDUE,
-        },
+      await this.runStep('expired paid periods to PAST_DUE', async () => {
+        const expiredPaidPeriods = await this.prisma.organization.updateMany({
+          where: {
+            status: OrgStatus.ACTIVE,
+            paidUntil: { lt: now },
+          },
+          data: {
+            status: OrgStatus.PAST_DUE,
+            pastDueAt: now,
+            billingStatus: BillingStatus.OVERDUE,
+          },
+        });
+        this.logger.log(
+          `Billing transitions: ${expiredPaidPeriods.count} ACTIVE organization(s) with paidUntil in the past moved to PAST_DUE`,
+        );
       });
-      this.logger.log(
-        `Billing transitions: ${expiredPaidPeriods.count} ACTIVE organization(s) with paidUntil in the past moved to PAST_DUE`,
-      );
 
       // A PAST_DUE org without pastDueAt starts its grace today — never an
       // immediate suspension.
-      const unstampedPastDue = await this.prisma.organization.updateMany({
-        where: { status: OrgStatus.PAST_DUE, pastDueAt: null },
-        data: { pastDueAt: now },
-      });
-      this.logger.log(
-        `Billing transitions: ${unstampedPastDue.count} PAST_DUE organization(s) without pastDueAt stamped with pastDueAt=now`,
+      await this.runStep(
+        'stamp pastDueAt on PAST_DUE organizations without one',
+        async () => {
+          const unstampedPastDue = await this.prisma.organization.updateMany({
+            where: { status: OrgStatus.PAST_DUE, pastDueAt: null },
+            data: { pastDueAt: now },
+          });
+          this.logger.log(
+            `Billing transitions: ${unstampedPastDue.count} PAST_DUE organization(s) without pastDueAt stamped with pastDueAt=now`,
+          );
+        },
       );
 
       // Strictly older than the grace: pastDueAt exactly at the cutoff is
       // not yet suspended. Candidates are re-checked per id inside the
       // conditional update, and sessions are revoked only for rows that
       // actually transitioned.
-      const graceCutoff = new Date(
-        now.getTime() - PAST_DUE_GRACE_DAYS * DAY_MS,
-      );
-      const candidates = await this.prisma.organization.findMany({
-        where: {
-          status: OrgStatus.PAST_DUE,
-          pastDueAt: { lt: graceCutoff },
-        },
-        select: { id: true },
-      });
+      await this.runStep('suspension sweep', async () => {
+        const graceCutoff = new Date(
+          now.getTime() - PAST_DUE_GRACE_DAYS * DAY_MS,
+        );
+        const candidates = await this.prisma.organization.findMany({
+          where: {
+            status: OrgStatus.PAST_DUE,
+            pastDueAt: { lt: graceCutoff },
+          },
+          select: { id: true },
+        });
 
-      // The suspension commits only after its sessions were revoked: a
-      // revocation failure (or a crash before commit) rolls the suspension
-      // back, the org stays PAST_DUE beyond the grace, and the next run
-      // retries both. A revocation whose commit then fails is simply
-      // repeated next run.
-      let suspended = 0;
-      for (const candidate of candidates) {
-        try {
-          const transitioned = await this.prisma.$transaction(async (tx) => {
-            const result = await tx.organization.updateMany({
-              where: {
-                id: candidate.id,
-                status: OrgStatus.PAST_DUE,
-                pastDueAt: { lt: graceCutoff },
-              },
-              data: { status: OrgStatus.SUSPENDED },
+        // The suspension commits only after its sessions were revoked: a
+        // revocation failure (or a crash before commit) rolls the suspension
+        // back, the org stays PAST_DUE beyond the grace, and the next run
+        // retries both. A revocation whose commit then fails is simply
+        // repeated next run.
+        let suspended = 0;
+        for (const candidate of candidates) {
+          try {
+            const transitioned = await this.prisma.$transaction(async (tx) => {
+              const result = await tx.organization.updateMany({
+                where: {
+                  id: candidate.id,
+                  status: OrgStatus.PAST_DUE,
+                  pastDueAt: { lt: graceCutoff },
+                },
+                data: { status: OrgStatus.SUSPENDED },
+              });
+              if (result.count === 1) {
+                await this.authService.revokeOrganizationTokens(candidate.id);
+              }
+              return result.count === 1;
             });
-            if (result.count === 1) {
-              await this.authService.revokeOrganizationTokens(candidate.id);
-            }
-            return result.count === 1;
-          });
-          if (transitioned) suspended += 1;
-        } catch (suspendError) {
-          this.logger.error(
-            `Billing transitions: failed to suspend organization ${candidate.id}; it stays PAST_DUE and is retried next run: ${
-              suspendError instanceof Error
-                ? suspendError.message
-                : String(suspendError)
-            }`,
-          );
+            if (transitioned) suspended += 1;
+          } catch (suspendError) {
+            this.logger.error(
+              `Billing transitions: failed to suspend organization ${candidate.id}; it stays PAST_DUE and is retried next run: ${
+                suspendError instanceof Error
+                  ? suspendError.message
+                  : String(suspendError)
+              }`,
+              suspendError instanceof Error ? suspendError.stack : undefined,
+            );
+          }
         }
-      }
-      this.logger.log(
-        `Billing transitions: ${suspended} PAST_DUE organization(s) beyond the ${PAST_DUE_GRACE_DAYS}-day grace moved to SUSPENDED`,
-      );
+        this.logger.log(
+          `Billing transitions: ${suspended} PAST_DUE organization(s) beyond the ${PAST_DUE_GRACE_DAYS}-day grace moved to SUSPENDED`,
+        );
+      });
     } catch (error) {
       // A scheduler that throws is a scheduler the host disables; the job
       // is idempotent and reruns tomorrow, so log and swallow.
@@ -132,6 +148,25 @@ export class BillingScheduler {
         `Billing transitions failed: ${
           error instanceof Error ? error.message : String(error)
         }`,
+        error instanceof Error ? error.stack : undefined,
+      );
+    }
+  }
+
+  // Runs one named lifecycle step in isolation: a failure is logged with
+  // the step name and the stack, and the caller proceeds to the next step.
+  private async runStep(
+    stepName: string,
+    step: () => Promise<void>,
+  ): Promise<void> {
+    try {
+      await step();
+    } catch (error) {
+      this.logger.error(
+        `Billing transitions: step "${stepName}" failed: ${
+          error instanceof Error ? error.message : String(error)
+        }`,
+        error instanceof Error ? error.stack : undefined,
       );
     }
   }

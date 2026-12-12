@@ -170,6 +170,104 @@ describe('BillingScheduler', () => {
       expect(authMock.revokeOrganizationTokens).not.toHaveBeenCalled();
     });
 
+    it('still runs the later steps when the expired-trial update fails, and logs the step with its stack', async () => {
+      const errorSpy = jest
+        .spyOn(Logger.prototype, 'error')
+        .mockImplementation(() => undefined);
+      const failure = new Error('expired trials unavailable');
+      prismaMock.organization.findMany.mockResolvedValue([
+        { id: 'org-pastdue-1' },
+      ]);
+      prismaMock.organization.updateMany.mockImplementation(
+        (args: {
+          where?: { status?: OrgStatus };
+          data?: { status?: OrgStatus };
+        }) => {
+          if (args?.where?.status === OrgStatus.TRIAL) {
+            return Promise.reject(failure);
+          }
+          return Promise.resolve(
+            args?.data?.status === OrgStatus.SUSPENDED
+              ? { count: 1 }
+              : { count: 2 },
+          );
+        },
+      );
+
+      await expect(
+        scheduler.handleBillingTransitions(NOW),
+      ).resolves.toBeUndefined();
+
+      // The paid-period, stamping and suspension steps still ran.
+      expect(prismaMock.organization.updateMany).toHaveBeenCalledWith({
+        where: { status: OrgStatus.ACTIVE, paidUntil: { lt: NOW } },
+        data: {
+          status: OrgStatus.PAST_DUE,
+          pastDueAt: NOW,
+          billingStatus: BillingStatus.OVERDUE,
+        },
+      });
+      expect(prismaMock.organization.updateMany).toHaveBeenCalledWith({
+        where: { status: OrgStatus.PAST_DUE, pastDueAt: null },
+        data: { pastDueAt: NOW },
+      });
+      expect(prismaMock.organization.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: {
+            status: OrgStatus.PAST_DUE,
+            pastDueAt: { lt: GRACE_CUTOFF },
+          },
+        }),
+      );
+      expect(authMock.revokeOrganizationTokens).toHaveBeenCalledWith(
+        'org-pastdue-1',
+      );
+      // The failure log names the failing step and carries the stack.
+      expect(errorSpy).toHaveBeenCalledWith(
+        expect.stringContaining('expired trials'),
+        failure.stack,
+      );
+    });
+
+    it('keeps the earlier steps when the suspension candidate query fails, and logs the suspension step with its stack', async () => {
+      const errorSpy = jest
+        .spyOn(Logger.prototype, 'error')
+        .mockImplementation(() => undefined);
+      const failure = new Error('candidate query unavailable');
+      prismaMock.organization.findMany.mockRejectedValue(failure);
+
+      await expect(
+        scheduler.handleBillingTransitions(NOW),
+      ).resolves.toBeUndefined();
+
+      // The steps before the suspension sweep already ran (and stand).
+      expect(prismaMock.organization.updateMany).toHaveBeenCalledWith({
+        where: { status: OrgStatus.TRIAL, trialEndsAt: { lt: NOW } },
+        data: {
+          status: OrgStatus.PAST_DUE,
+          pastDueAt: NOW,
+          billingStatus: BillingStatus.OVERDUE,
+        },
+      });
+      expect(prismaMock.organization.updateMany).toHaveBeenCalledWith({
+        where: { status: OrgStatus.ACTIVE, paidUntil: { lt: NOW } },
+        data: {
+          status: OrgStatus.PAST_DUE,
+          pastDueAt: NOW,
+          billingStatus: BillingStatus.OVERDUE,
+        },
+      });
+      expect(prismaMock.organization.updateMany).toHaveBeenCalledWith({
+        where: { status: OrgStatus.PAST_DUE, pastDueAt: null },
+        data: { pastDueAt: NOW },
+      });
+      expect(authMock.revokeOrganizationTokens).not.toHaveBeenCalled();
+      expect(errorSpy).toHaveBeenCalledWith(
+        expect.stringContaining('suspension'),
+        failure.stack,
+      );
+    });
+
     it('does not crash the process when a transition fails', async () => {
       const errorSpy = jest
         .spyOn(Logger.prototype, 'error')
