@@ -72,6 +72,14 @@ S14. Review follow-ups (user, L16: "Si, advisores primero"). Each rule quotes th
 - Last ADMIN: "Concurrent demotions of the last two non-primary ADMIN members can both pass the new guard". Demoting or removing an ADMIN re-checks the ADMIN count inside one transaction under an organization lock, so concurrent requests can never leave the organization without an ADMIN.
 - Product reactivation: "Product reactivation sets active to true and consumes a quota slot but performs no in-transaction quota recheck". Reactivating a product at the product limit returns the plan-limit 403 and leaves it inactive.
 
+S15. Remaining review follow-ups (user, L19: "seguimos con advisors"). Each rule quotes the claim it resolves.
+- Migration tie-break: "The specified secondary ordering by id for equal createdAt values is implemented in the new UPDATE but no test inserts an equal-createdAt duplicate pair". The migration test pins that, with equal `createdAt`, the smallest `id` stays default.
+- Global user orphan: "Concurrent ADMIN removals of the same user from two organizations can both count the other organization's still-uncommitted membership, both skip global-user deletion, and orphan the global user account". Concurrent removals of one user from different organizations delete the global account exactly when its last membership goes.
+- SuperAdmin member removal: "`AdminService.removeOrganizationMember` has no last-ADMIN guard at all". Removing the last ADMIN through it is rejected with "Cannot remove the last admin of an organization" and nothing changes, under the same organization lock as the other role changes.
+- Register name race: "Cash move-vs-concurrent-create name race could surface P2002/500 instead of 409". A register create or update that loses a name race returns the same 409 "Cash register with this name already exists".
+- Payment amount: "Amounts greater than 99999999.99 pass the finite, minimum, and two-decimal checks and then overflow the precision 10 scale 2 amount column, producing a server error instead of a validation error". Amounts above 99999999.99 are rejected with a 400 validation error and nothing is stored.
+- Scheduler isolation: "All sequential bulk transitions and the per-candidate suspension loop share one whole-job catch. A thrown bulk update or per-candidate transition aborts independent later work for that run" and "Scheduler failure logging retains only the error message, dropping the stack and the identity of the failing sequential step". Each lifecycle step runs and fails independently, and a failure log names the step and keeps the stack.
+
 ## Tasks
 
 | ID | Spec | Route | Commit |
@@ -89,6 +97,12 @@ S14. Review follow-ups (user, L16: "Si, advisores primero"). Each rule quotes th
 | T11 | S14 (register update, reactivation) | writer: transactional register update, name check on move, quota on reactivation (Risk item 4) | `9785efb9`, `a04adcd5` |
 | T12 | S14 (last ADMIN) | writer: serialize ADMIN demotion/removal under an org lock (Risk items 2, 4) | `1d37b108`, `ff766a06`, `a04adcd5`, `35ddaf54` |
 | T13 | S14 (product reactivation) | writer: in-transaction quota re-check on product reactivation (Risk item 4) | `3be7e59c`, `ff766a06` |
+| T14 | S15 (migration tie-break) | writer B: migration spec only | |
+| T15 | S15 (global user orphan) | writer A: user-level lock in member removal (Risk items 1, 4) | |
+| T16 | S15 (SuperAdmin member removal) | writer A: last-ADMIN guard in `removeOrganizationMember` (Risk item 2) | |
+| T17 | S15 (register name race) | writer B: map the register name unique violation to 409 | |
+| T18 | S15 (payment amount) | writer C: amount upper bound in payment validation | |
+| T19 | S15 (scheduler isolation) | writer D: per-step isolation and logging in the billing scheduler (Risk item 1) | |
 
 ## Log
 
@@ -110,3 +124,4 @@ L15. User: "SI" (continue with the native reviews of the remaining commits). Eac
 L16. User: "Si, advisores primero" (fix the review advisories before publishing). Scope: the five advisories named in the reply (duplicate default registers in the migration, non-atomic register default swap, register reactivation quota bypass, last-two-ADMIN demotion race, product reactivation quota). Exploration also found `UsersService.remove` with the same count-then-delete race (same rule, included in T12) and `AdminService.removeOrganizationMember` without a last-ADMIN guard (not requested; reported, not changed).
 L17. T10-T13 implemented by four parallel writers (RED observed per rule), committed separately and natively reviewed: `1b18e1b9` (review-1753ed61d1e07ec0), `9785efb9` (review-a8058cc2fcf348e2), `1d37b108` (review-68e085e45383db1b), `3be7e59c` (review-f169b657682263a5), all approved. Two of their advisories reopened the same S14 rules and were fixed in `ff766a06` (review-ddf83d70a3f2ff94, approved): "The unlocked early path trusts a pre-transaction non-ADMIN read, so a concurrent promotion can make a stale demotion write remove the last remaining ADMIN" (now only a promotion to ADMIN skips the lock) and "Two overlapping reactivations of the same inactive product can fail spuriously at the quota boundary" (the product is re-read under the lock). Remaining advisories, not changed: equal-createdAt tie-break untested in the migration spec; concurrent ADMIN removals of one user from two organizations can orphan the global user; `AdminService.removeOrganizationMember` has no last-ADMIN guard.
 L18. Independent verification of T10-T13 + `ff766a06`: migration, register update, register reactivation and product reactivation MET; last ADMIN UNMET: "UsersService.remove decides ADMIN-ness on the pre-transaction read ... 3/20 rounds ended with 0 ADMINs". Fixed in `a04adcd5` (every removal decided on the locked re-read, admin-removal permission re-checked when the member became ADMIN; same-register concurrent reactivation no longer gets a spurious 403), natively approved (review-4010581f442d484c) and re-verified MET (0/20 rounds with 0 ADMINs). Its residual advisory (a promotion committing between the locked re-read and the delete escaped the permission check) closed in `35ddaf54`: promotions also run under the users lock; approved (review-17db670d9ad3c1db).
+L19. User: "seguimos con advisors" (continue with the remaining review advisories). Scope: the six open advisories listed in the previous reply (S15). `PLAN_PRICES` stays null: it needs prices from the user, not an advisory.
