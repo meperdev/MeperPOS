@@ -1,6 +1,11 @@
 "use client";
 
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  useMutation,
+  useQuery,
+  useQueryClient,
+  type QueryClient,
+} from "@tanstack/react-query";
 import { api } from "@/lib/api";
 import type { CashRegister } from "@/types";
 
@@ -26,6 +31,12 @@ export interface UpdateCashRegisterPayload {
   };
 }
 
+/** A register mutation moves the register lists and the billing usage counts. */
+function invalidateCashRegisterQueries(queryClient: QueryClient) {
+  void queryClient.invalidateQueries({ queryKey: CASH_REGISTERS_QUERY_KEY });
+  void queryClient.invalidateQueries({ queryKey: PLAN_LIMITS_QUERY_KEY });
+}
+
 /** The registers of the organization, or only those of one site. */
 export function useCashRegisters(locationId?: string) {
   return useQuery({
@@ -43,10 +54,7 @@ export function useCreateCashRegister() {
   return useMutation({
     mutationFn: (payload: CreateCashRegisterPayload) =>
       api.post<CashRegister>("/cash-registers", payload).then((res) => res.data),
-    onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: CASH_REGISTERS_QUERY_KEY });
-      void queryClient.invalidateQueries({ queryKey: PLAN_LIMITS_QUERY_KEY });
-    },
+    onSuccess: () => invalidateCashRegisterQueries(queryClient),
   });
 }
 
@@ -58,9 +66,6 @@ export function useUpdateCashRegister() {
       api
         .put<CashRegister>(`/cash-registers/${encodeURIComponent(id)}`, data)
         .then((res) => res.data),
-    onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: CASH_REGISTERS_QUERY_KEY });
-      void queryClient.invalidateQueries({ queryKey: PLAN_LIMITS_QUERY_KEY });
-    },
+    onSuccess: () => invalidateCashRegisterQueries(queryClient),
   });
 }

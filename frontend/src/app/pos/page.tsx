@@ -421,12 +421,30 @@ function POSWorkspace({
   // nothing to choose, and with several the site's default register is the
   // starting pick.
   const cashRegisterStorageKey = `pos_cash_register:${scopeUserId ?? ""}:${activeSiteId}`;
-  const [rememberedCashRegisterId, setRememberedCashRegisterId] = useState<
-    string | undefined
-  >(() => {
-    if (typeof window === "undefined" || !scopeUserId) return undefined;
-    return safeGetItem(cashRegisterStorageKey) ?? undefined;
-  });
+  const readRememberedCashRegisterId = (key: string) =>
+    typeof window === "undefined" || !scopeUserId
+      ? undefined
+      : safeGetItem(key) ?? undefined;
+  const [rememberedRegister, setRememberedRegister] = useState<{
+    key: string;
+    id: string | undefined;
+  }>(() => ({
+    key: cashRegisterStorageKey,
+    id: readRememberedCashRegisterId(cashRegisterStorageKey),
+  }));
+  // The remembered pick belongs to the key it was read for, so it is derived
+  // from the current key: a user/site change must never charge at the
+  // previous scope's register (S16).
+  if (rememberedRegister.key !== cashRegisterStorageKey) {
+    setRememberedRegister({
+      key: cashRegisterStorageKey,
+      id: readRememberedCashRegisterId(cashRegisterStorageKey),
+    });
+  }
+  const rememberedCashRegisterId =
+    rememberedRegister.key === cashRegisterStorageKey
+      ? rememberedRegister.id
+      : readRememberedCashRegisterId(cashRegisterStorageKey);
   const siteCashRegisters = site.cashRegisters;
   const selectedCashRegisterId =
     siteCashRegisters.find((register) => register.id === rememberedCashRegisterId)
@@ -434,10 +452,13 @@ function POSWorkspace({
     siteCashRegisters.find((register) => register.isDefault)?.id ??
     siteCashRegisters[0]?.id;
   const selectCashRegister = (id: string) => {
-    setRememberedCashRegisterId(id);
+    setRememberedRegister({ key: cashRegisterStorageKey, id });
     safeSetItem(cashRegisterStorageKey, id);
   };
-  const createSale = useCreateSale(posScope, activeSiteId, selectedCashRegisterId);
+  const createSale = useCreateSale(posScope, {
+    checkoutLocationId: activeSiteId,
+    checkoutCashRegisterId: selectedCashRegisterId,
+  });
   // Once dispatched, this body (including the key) owns the cart until the
   // outcome is known. Promotions and their derived amounts cannot change it.
   const checkoutAttemptRef = useRef<Parameters<typeof createSale.mutateAsync>[0] | null>(null);

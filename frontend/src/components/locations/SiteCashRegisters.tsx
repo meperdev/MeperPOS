@@ -40,18 +40,23 @@ export function SiteCashRegisters({
   // being renamed.
   const [dialog, setDialog] = useState<CashRegister | "create" | null>(null);
 
+  // The one update path: the card actions and the rename dialog both save
+  // through here, so a failure reads the same whichever control sent it.
   const applyUpdate = async (
     register: CashRegister,
-    data: { isDefault?: boolean; active?: boolean },
+    data: { name?: string; isDefault?: boolean; active?: boolean },
     successTitle: string,
-  ) => {
+    successDescription: string = register.name,
+  ): Promise<boolean> => {
     try {
       await updateRegister.mutateAsync({ id: register.id, data });
-      toast.success(successTitle, { description: register.name });
+      toast.success(successTitle, { description: successDescription });
+      return true;
     } catch (error) {
       toast.error("No se pudo guardar la caja", {
         description: getApiErrorMessage(error, "Inténtalo de nuevo."),
       });
+      return false;
     }
   };
 
@@ -162,6 +167,8 @@ export function SiteCashRegisters({
           site={site}
           register={dialog === "create" ? null : dialog}
           onClose={() => setDialog(null)}
+          onUpdateRegister={applyUpdate}
+          isUpdating={updateRegister.isPending}
         />
       )}
     </section>
@@ -176,38 +183,53 @@ function CashRegisterDialog({
   site,
   register,
   onClose,
+  onUpdateRegister,
+  isUpdating,
 }: {
   site: LocationSite;
   /** The register being renamed, or null to create a new one. */
   register: CashRegister | null;
   onClose: () => void;
+  /** The shared update path the card actions use; resolves false on failure. */
+  onUpdateRegister: (
+    register: CashRegister,
+    data: { name?: string; isDefault?: boolean; active?: boolean },
+    successTitle: string,
+    successDescription?: string,
+  ) => Promise<boolean>;
+  isUpdating: boolean;
 }) {
   const toast = useToast();
   const createRegister = useCreateCashRegister();
-  const updateRegister = useUpdateCashRegister();
   const [name, setName] = useState(register?.name ?? "");
+  const [nameError, setNameError] = useState(false);
   const [isDefault, setIsDefault] = useState(false);
-  const isSaving = createRegister.isPending || updateRegister.isPending;
+  const isSaving = createRegister.isPending || isUpdating;
 
   const handleSubmit = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     const trimmed = name.trim();
-    if (!trimmed) return;
+    if (!trimmed) {
+      setNameError(true);
+      return;
+    }
+    if (register) {
+      const saved = await onUpdateRegister(
+        register,
+        { name: trimmed },
+        "Caja actualizada",
+        trimmed,
+      );
+      if (saved) onClose();
+      return;
+    }
     try {
-      if (register) {
-        await updateRegister.mutateAsync({
-          id: register.id,
-          data: { name: trimmed },
-        });
-        toast.success("Caja actualizada", { description: trimmed });
-      } else {
-        await createRegister.mutateAsync({
-          name: trimmed,
-          locationId: site.id,
-          ...(isDefault ? { isDefault: true } : {}),
-        });
-        toast.success("Caja creada", { description: trimmed });
-      }
+      await createRegister.mutateAsync({
+        name: trimmed,
+        locationId: site.id,
+        ...(isDefault ? { isDefault: true } : {}),
+      });
+      toast.success("Caja creada", { description: trimmed });
       onClose();
     } catch (error) {
       toast.error("No se pudo guardar la caja", {
@@ -237,14 +259,30 @@ function CashRegisterDialog({
       }
     >
       <form id="cash-register-form" onSubmit={handleSubmit} className="space-y-4">
-        <Input
-          label="Nombre"
-          placeholder="Ej: Caja principal"
-          value={name}
-          maxLength={100}
-          required
-          onChange={(event) => setName(event.target.value)}
-        />
+        <div>
+          <Input
+            label="Nombre"
+            placeholder="Ej: Caja principal"
+            value={name}
+            maxLength={100}
+            required
+            aria-invalid={nameError || undefined}
+            aria-describedby={nameError ? "cash-register-name-error" : undefined}
+            onChange={(event) => {
+              setName(event.target.value);
+              if (event.target.value.trim()) setNameError(false);
+            }}
+          />
+          {nameError && (
+            <p
+              id="cash-register-name-error"
+              role="alert"
+              className="mt-1.5 text-[13px] text-danger-text"
+            >
+              Ingresa un nombre válido
+            </p>
+          )}
+        </div>
         {!register && (
           <label className="flex cursor-pointer items-center gap-2.5 rounded-lg border border-border/70 px-3 py-2">
             <input

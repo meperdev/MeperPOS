@@ -93,7 +93,7 @@ describe("useCreateSale", () => {
     post.mockResolvedValue({ data: { id: "sale-1" } } as never);
     const scope = { userId: "user-1", organizationId: "org-1" };
     const { result } = renderHook(
-      () => useCreateSale(scope, "site-b"),
+      () => useCreateSale(scope, { checkoutLocationId: "site-b" }),
       { wrapper: wrapper() },
     );
 
@@ -117,7 +117,11 @@ describe("useCreateSale", () => {
     post.mockResolvedValue({ data: { id: "sale-1" } } as never);
     const scope = { userId: "user-1", organizationId: "org-1" };
     const { result } = renderHook(
-      () => useCreateSale(scope, "site-b", "register-9"),
+      () =>
+        useCreateSale(scope, {
+          checkoutLocationId: "site-b",
+          checkoutCashRegisterId: "register-9",
+        }),
       { wrapper: wrapper() },
     );
 
@@ -140,7 +144,7 @@ describe("useCreateSale", () => {
 
   it("keeps the plain sale for a caller without an active site", async () => {
     post.mockResolvedValue({ data: { id: "sale-1" } } as never);
-    const { result } = renderHook(() => useCreateSale(undefined, undefined), {
+    const { result } = renderHook(() => useCreateSale(undefined, {}), {
       wrapper: wrapper(),
     });
 

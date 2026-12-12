@@ -35,6 +35,13 @@ const quickSearchHookMock = vi.fn();
 const quickSearchMutateMock = vi.fn();
 const createSaleMutateMock = vi.fn();
 const createSaleHookCalls: unknown[][] = [];
+/** The register named in the checkout options of the latest hook call. */
+const lastCheckoutCashRegisterId = () =>
+  (
+    createSaleHookCalls.at(-1)?.[1] as
+      | { checkoutCashRegisterId?: string }
+      | undefined
+  )?.checkoutCashRegisterId;
 const createPosLoanMutateMock = vi.fn();
 const resumeSaleMock = vi.fn();
 const pauseSaleMock = vi.fn();
@@ -779,8 +786,7 @@ describe("POS site scope", () => {
     expect(screen.getByText("Caja única")).toBeTruthy();
     expect(createSaleHookCalls.at(-1)).toEqual([
       { userId: "user-a", organizationId: "org-a" },
-      "site-a",
-      "cr-1",
+      { checkoutLocationId: "site-a", checkoutCashRegisterId: "cr-1" },
     ]);
   });
 
@@ -804,16 +810,14 @@ describe("POS site scope", () => {
     render(<POSPage />);
 
     // The site's default register is the starting pick.
-    expect(createSaleHookCalls.at(-1)?.[2]).toBe("cr-1");
+    expect(lastCheckoutCashRegisterId()).toBe("cr-1");
 
     await userEvent.click(screen.getByRole("button", { name: "Caja uno" }));
     await userEvent.click(
       await screen.findByRole("option", { name: "Caja dos" }),
     );
 
-    await waitFor(() =>
-      expect(createSaleHookCalls.at(-1)?.[2]).toBe("cr-2"),
-    );
+    await waitFor(() => expect(lastCheckoutCashRegisterId()).toBe("cr-2"));
     expect(localStorage.getItem("pos_cash_register:user-a:site-a")).toBe(
       "cr-2",
     );
@@ -839,8 +843,54 @@ describe("POS site scope", () => {
     };
     render(<POSPage />);
 
-    expect(createSaleHookCalls.at(-1)?.[2]).toBe("cr-2");
+    expect(lastCheckoutCashRegisterId()).toBe("cr-2");
     localStorage.removeItem("pos_cash_register:user-a:site-a");
+  });
+
+  it("reads the remembered register of the current key when the site or user changes (S16)", () => {
+    createSaleHookCalls.length = 0;
+    localStorage.setItem("pos_cash_register:user-a:site-a", "cr-a2");
+    localStorage.setItem("pos_cash_register:user-a:site-b", "cr-b2");
+    localStorage.setItem("pos_cash_register:user-b:site-b", "cr-b1");
+    siteState.data = {
+      locations: [
+        {
+          id: "site-a",
+          name: "Sede principal",
+          isDefault: true,
+          cashRegisters: [
+            { id: "cr-a1", name: "Caja A uno", isDefault: true },
+            { id: "cr-a2", name: "Caja A dos", isDefault: false },
+          ],
+        },
+        {
+          id: "site-b",
+          name: "Sede B",
+          isDefault: false,
+          cashRegisters: [
+            { id: "cr-b1", name: "Caja B uno", isDefault: true },
+            { id: "cr-b2", name: "Caja B dos", isDefault: false },
+          ],
+        },
+      ],
+      checkoutLocationId: "site-a",
+    };
+    try {
+      const { rerender } = render(<POSPage />);
+      expect(lastCheckoutCashRegisterId()).toBe("cr-a2");
+
+      siteState.data = { ...siteState.data, checkoutLocationId: "site-b" };
+      rerender(<POSPage />);
+      expect(lastCheckoutCashRegisterId()).toBe("cr-b2");
+
+      authState.id = "user-b";
+      rerender(<POSPage />);
+      expect(lastCheckoutCashRegisterId()).toBe("cr-b1");
+    } finally {
+      localStorage.removeItem("pos_cash_register:user-a:site-a");
+      localStorage.removeItem("pos_cash_register:user-a:site-b");
+      localStorage.removeItem("pos_cash_register:user-b:site-b");
+    }
   });
 
   it("does not charge after a cashier's site is revoked before confirmation", async () => {
