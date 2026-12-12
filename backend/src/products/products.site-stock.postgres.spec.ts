@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { PrismaClient } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { ProductsService } from './products.service';
+import { createAlwaysAllowPlanLimitStub } from '../testing/plan-limit-stub';
 
 /**
  * T3e — product lifecycle at the default site (real PostgreSQL).
@@ -56,10 +57,7 @@ interface Fixture {
       products = new ProductsService(
         prisma as unknown as PrismaService,
         { uploadImage: jest.fn() } as never,
-        {
-          invalidateCache: jest.fn(),
-          assertCanCreateWithinTx: jest.fn().mockResolvedValue(undefined),
-        } as never,
+        createAlwaysAllowPlanLimitStub(),
       );
     });
 
@@ -342,7 +340,7 @@ interface Fixture {
       const racing = new ProductsService(
         racingPrisma as unknown as PrismaService,
         { uploadImage: jest.fn() } as never,
-        { invalidateCache: jest.fn() } as never,
+        createAlwaysAllowPlanLimitStub(),
       );
 
       await expect(

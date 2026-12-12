@@ -3,6 +3,7 @@ import { PrismaClient } from '@prisma/client';
 import { BusinessModulesService } from '../business-modules/business-modules.service';
 import { CustomerVehiclesService } from './customer-vehicles.service';
 import { CustomersService } from './customers.service';
+import { createAlwaysAllowPlanLimitStub } from '../testing/plan-limit-stub';
 
 describe('Customer vehicles tenant isolation (integration)', () => {
   const prisma = new PrismaClient();
@@ -10,10 +11,7 @@ describe('Customer vehicles tenant isolation (integration)', () => {
   const vehicles = new CustomerVehiclesService(prisma as never, modules);
   const customers = new CustomersService(
     prisma as never,
-    {
-      assertCanCreateWithinTx: jest.fn().mockResolvedValue(undefined),
-      invalidateCache: () => undefined,
-    } as never,
+    createAlwaysAllowPlanLimitStub(),
   );
   let orgA: string;
   let orgB: string;

@@ -6,6 +6,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { ProductsController } from './products.controller';
 import { ProductsService } from './products.service';
 import { StockAdjustmentDto } from './dto/stock-adjustment.dto';
+import { createAlwaysAllowPlanLimitStub } from '../testing/plan-limit-stub';
 
 /**
  * T22 — per-site inventory read and per-site stock adjustment (real PostgreSQL).
@@ -89,12 +90,12 @@ const MESSAGES = {
       products = new ProductsService(
         prismaService,
         { uploadImage: jest.fn() } as never,
-        { invalidateCache: jest.fn() } as never,
+        createAlwaysAllowPlanLimitStub(),
       );
-      const locations = new LocationsService(prismaService, {
-        assertCanCreateWithinTx: jest.fn().mockResolvedValue(undefined),
-        invalidateCache: jest.fn(),
-      } as never);
+      const locations = new LocationsService(
+        prismaService,
+        createAlwaysAllowPlanLimitStub(),
+      );
       controller = new ProductsController(products, locations);
 
       const unique = `${label}-${randomUUID()}`;

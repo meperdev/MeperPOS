@@ -15,6 +15,7 @@ import { ReceiptsService } from './receipts/receipts.service';
 import { LoansService } from './loans/loans.service';
 import { UsersService } from './users/users.service';
 import { PurchaseOrdersService } from './purchase-orders/purchase-orders.service';
+import { createAlwaysAllowPlanLimitStub } from './testing/plan-limit-stub';
 
 const url = process.env.MULTI_VERIFY_URL;
 (url ? describe : describe.skip)('Independent multisedes release', () => {
@@ -22,10 +23,7 @@ const url = process.env.MULTI_VERIFY_URL;
   const seq = new SequenceService();
   const sites = new LocationsService(
     db as never,
-    {
-      assertCanCreateWithinTx: jest.fn().mockResolvedValue(undefined),
-      invalidateCache: jest.fn(),
-    } as never,
+    createAlwaysAllowPlanLimitStub(),
   );
   const sales = new SalesService(
     db as never,
@@ -45,19 +43,13 @@ const url = process.env.MULTI_VERIFY_URL;
   const products = new ProductsService(
     db as never,
     {} as never,
-    {
-      assertCanCreateWithinTx: jest.fn().mockResolvedValue(undefined),
-      invalidateCache: jest.fn(),
-    } as never,
+    createAlwaysAllowPlanLimitStub(),
   );
   const loans = new LoansService(db as never, seq);
   const po = new PurchaseOrdersService(db as never, seq);
   const users = new UsersService(
     db as never,
-    {
-      assertCanCreateWithinTx: jest.fn().mockResolvedValue(undefined),
-      invalidateCache: () => {},
-    } as never,
+    createAlwaysAllowPlanLimitStub(),
     {} as never,
   );
   afterAll(() => db.$disconnect());
