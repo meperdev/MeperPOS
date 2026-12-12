@@ -4,7 +4,7 @@ import {
   ConflictException,
   BadRequestException,
 } from '@nestjs/common';
-import { LocationType } from '@prisma/client';
+import { LocationType, type Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { assertOperationalSiteWithin } from '../locations/authorized-site';
 import { PlanLimitService } from '../plan-limits/plan-limits.service';
@@ -26,8 +26,9 @@ export class CashRegistersService {
   private async assertSiteInOrganization(
     locationId: string,
     organizationId: string,
+    client: Prisma.TransactionClient,
   ): Promise<void> {
-    const site = await this.prisma.location.findFirst({
+    const site = await client.location.findFirst({
       where: { id: locationId, organizationId },
       select: { id: true, type: true, active: true, isDefault: true },
     });
@@ -39,7 +40,7 @@ export class CashRegistersService {
     if (site.type !== LocationType.STORE) {
       throw new BadRequestException('Cash register site must be a store');
     }
-    await assertOperationalSiteWithin(this.prisma, organizationId, site);
+    await assertOperationalSiteWithin(client, organizationId, site);
   }
 
   async create(dto: CreateCashRegisterDto, organizationId: string | undefined) {
@@ -48,7 +49,11 @@ export class CashRegistersService {
         'Organization ID is required for this operation',
       );
     }
-    await this.assertSiteInOrganization(dto.locationId, organizationId);
+    await this.assertSiteInOrganization(
+      dto.locationId,
+      organizationId,
+      this.prisma,
+    );
 
     // S13: register names are unique per site, not per organization.
     const existing = await this.prisma.cashRegister.findFirst({
@@ -146,80 +151,107 @@ export class CashRegistersService {
         'Organization ID is required for this operation',
       );
     }
-    const current = await this.findOne(id, organizationId);
-
-    // S13: an update may move the register to another site of the
-    // organization; the name conflict and the default clearing are judged
-    // against the target site.
-    const targetLocationId = dto.locationId ?? current.locationId;
-    if (dto.locationId !== undefined) {
-      await this.assertSiteInOrganization(dto.locationId, organizationId);
-    }
-
-    if (dto.name) {
-      const existing = await this.prisma.cashRegister.findFirst({
-        where: {
-          organizationId,
-          locationId: targetLocationId,
-          name: dto.name,
-          NOT: { id },
-        },
+    // S14: the whole update is one transaction, so clearing the site's
+    // defaults and promoting this register commit or roll back together;
+    // all reads and writes go through `tx`.
+    const updated = await this.prisma.$transaction(async (tx) => {
+      const current = await tx.cashRegister.findFirst({
+        where: { id, organizationId },
       });
+      if (!current) {
+        throw new NotFoundException('Cash register not found');
+      }
 
-      if (existing) {
-        throw new ConflictException(
-          'Cash register with this name already exists',
+      // S13: an update may move the register to another site of the
+      // organization; the name conflict and the default clearing are judged
+      // against the target site.
+      const targetLocationId = dto.locationId ?? current.locationId;
+      if (dto.locationId !== undefined) {
+        await this.assertSiteInOrganization(dto.locationId, organizationId, tx);
+      }
+
+      // S14: whenever the site or the name changes, the effective name
+      // (the new one, or the current one when moving without a rename)
+      // must not collide at the target site.
+      if (dto.locationId !== undefined || dto.name !== undefined) {
+        const existing = await tx.cashRegister.findFirst({
+          where: {
+            organizationId,
+            locationId: targetLocationId,
+            name: dto.name ?? current.name,
+            NOT: { id },
+          },
+        });
+
+        if (existing) {
+          throw new ConflictException(
+            'Cash register with this name already exists',
+          );
+        }
+      }
+
+      // A1: moving the site's default register carries its default flag with
+      // it; when the target site already has a default, moving would break
+      // the one-default-per-site index, so refuse it here — like the name
+      // conflict above — and leave the register where it is. An explicit
+      // `isDefault: true` on the update keeps the clearing behaviour below.
+      if (
+        dto.isDefault === undefined &&
+        current.isDefault &&
+        targetLocationId !== current.locationId
+      ) {
+        const existingDefault = await tx.cashRegister.findFirst({
+          where: {
+            organizationId,
+            locationId: targetLocationId,
+            isDefault: true,
+            NOT: { id },
+          },
+        });
+        if (existingDefault) {
+          throw new ConflictException(
+            'A default cash register already exists at this site',
+          );
+        }
+      }
+
+      // S14: reactivating an inactive register consumes a quota slot, so
+      // re-check the plan limit inside this transaction (same lock and
+      // 403 as the create path) before flipping `active`.
+      if (dto.active === true && !current.active) {
+        await this.planLimitService.assertCanCreateWithinTx(
+          tx,
+          'cashRegisters',
+          organizationId,
         );
       }
-    }
 
-    // A1: moving the site's default register carries its default flag with
-    // it; when the target site already has a default, moving would break
-    // the one-default-per-site index, so refuse it here — like the name
-    // conflict above — and leave the register where it is. An explicit
-    // `isDefault: true` on the update keeps the clearing behaviour below.
-    if (
-      dto.isDefault === undefined &&
-      current.isDefault &&
-      targetLocationId !== current.locationId
-    ) {
-      const existingDefault = await this.prisma.cashRegister.findFirst({
-        where: {
-          organizationId,
-          locationId: targetLocationId,
-          isDefault: true,
-          NOT: { id },
-        },
-      });
-      if (existingDefault) {
-        throw new ConflictException(
-          'A default cash register already exists at this site',
-        );
+      if (dto.isDefault) {
+        await tx.cashRegister.updateMany({
+          where: {
+            organizationId,
+            locationId: targetLocationId,
+            isDefault: true,
+          },
+          data: { isDefault: false },
+        });
       }
-    }
 
-    if (dto.isDefault) {
-      await this.prisma.cashRegister.updateMany({
-        where: {
-          organizationId,
-          locationId: targetLocationId,
-          isDefault: true,
+      return tx.cashRegister.update({
+        where: { id },
+        data: {
+          ...(dto.name !== undefined ? { name: dto.name } : {}),
+          ...(dto.locationId !== undefined
+            ? { locationId: dto.locationId }
+            : {}),
+          ...(dto.isDefault !== undefined ? { isDefault: dto.isDefault } : {}),
+          ...(dto.active !== undefined ? { active: dto.active } : {}),
         },
-        data: { isDefault: false },
       });
-    }
-
-    const updated = await this.prisma.cashRegister.update({
-      where: { id },
-      data: {
-        ...(dto.name !== undefined ? { name: dto.name } : {}),
-        ...(dto.locationId !== undefined ? { locationId: dto.locationId } : {}),
-        ...(dto.isDefault !== undefined ? { isDefault: dto.isDefault } : {}),
-        ...(dto.active !== undefined ? { active: dto.active } : {}),
-      },
     });
     if (dto.active !== undefined) {
       // An edit can flip `active`, which is what the cached count counts.
+      // Invalidated after the transaction commits, as before.
       this.planLimitService.invalidateCache('cashRegisters', organizationId);
     }
     return updated;

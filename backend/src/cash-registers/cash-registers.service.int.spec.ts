@@ -1,23 +1,28 @@
-import { BadRequestException, NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException,
+  ForbiddenException,
+  NotFoundException,
+} from '@nestjs/common';
+import { PlanLimitService } from '../plan-limits/plan-limits.service';
 import { CashRegistersService } from './cash-registers.service';
 import {
   setupTwoOrgFixture,
   type TwoOrgFixture,
 } from '../testing/two-org-fixture';
 
-const planLimitServiceMock = {};
-
 describe('CashRegistersService — Integration (Two-Org Isolation)', () => {
   let fixture: TwoOrgFixture;
   let service: CashRegistersService;
+  let planLimits: PlanLimitService;
   let registerAId: string;
   let registerBId: string;
 
   beforeAll(async () => {
     fixture = await setupTwoOrgFixture('cash-registers-int');
+    planLimits = new PlanLimitService(fixture.prisma as never);
     service = new CashRegistersService(
       fixture.prisma as never,
-      planLimitServiceMock as never,
+      planLimits as never,
     );
 
     // S13: registers belong to a site; each fixture org needs its default
@@ -135,6 +140,195 @@ describe('CashRegistersService — Integration (Two-Org Isolation)', () => {
       });
       await fixture.prisma.location.delete({
         where: { id: otherSite.id },
+      });
+    }
+  });
+
+  it('rejects reactivating a register at the BASIC cash-register limit and leaves it inactive (S14)', async () => {
+    const siteA = await fixture.prisma.location.findFirstOrThrow({
+      where: { organizationId: fixture.orgAId, isDefault: true },
+    });
+    const secondActive = await fixture.prisma.cashRegister.create({
+      data: {
+        name: 'Caja A segunda',
+        organizationId: fixture.orgAId,
+        locationId: siteA.id,
+      },
+    });
+    const inactive = await fixture.prisma.cashRegister.create({
+      data: {
+        name: 'Caja A inactiva',
+        organizationId: fixture.orgAId,
+        locationId: siteA.id,
+        active: false,
+      },
+    });
+    try {
+      // BASIC allows 2 active registers: registerAId + secondActive fill it.
+      await expect(
+        service.update(inactive.id, { active: true }, fixture.orgAId),
+      ).rejects.toBeInstanceOf(ForbiddenException);
+      const after = await fixture.prisma.cashRegister.findUniqueOrThrow({
+        where: { id: inactive.id },
+      });
+      expect(after.active).toBe(false);
+    } finally {
+      await fixture.prisma.cashRegister.deleteMany({
+        where: { id: { in: [secondActive.id, inactive.id] } },
+      });
+    }
+  });
+
+  it('rejects moving a register to a site where its name already exists and changes nothing (S14)', async () => {
+    const siteA = await fixture.prisma.location.findFirstOrThrow({
+      where: { organizationId: fixture.orgAId, isDefault: true },
+    });
+    const targetSite = await fixture.prisma.location.create({
+      data: {
+        name: 'Sede destino',
+        organizationId: fixture.orgAId,
+        type: 'STORE',
+        active: true,
+      },
+      select: { id: true },
+    });
+    // registerAId is named 'Caja A' at siteA; the same name at the target
+    // site collides, and the target already has a default register.
+    const colliding = await fixture.prisma.cashRegister.create({
+      data: {
+        name: 'Caja A',
+        organizationId: fixture.orgAId,
+        locationId: targetSite.id,
+      },
+    });
+    const previousDefault = await fixture.prisma.cashRegister.create({
+      data: {
+        name: 'Caja destino principal',
+        organizationId: fixture.orgAId,
+        locationId: targetSite.id,
+        isDefault: true,
+      },
+    });
+    try {
+      await expect(
+        service.update(
+          registerAId,
+          { locationId: targetSite.id, isDefault: true },
+          fixture.orgAId,
+        ),
+      ).rejects.toThrow('Cash register with this name already exists');
+      const unchanged = await fixture.prisma.cashRegister.findUniqueOrThrow({
+        where: { id: registerAId },
+      });
+      expect(unchanged.locationId).toBe(siteA.id);
+      expect(unchanged.name).toBe('Caja A');
+      const defaultAfter = await fixture.prisma.cashRegister.findUniqueOrThrow({
+        where: { id: previousDefault.id },
+      });
+      expect(defaultAfter.isDefault).toBe(true);
+    } finally {
+      await fixture.prisma.cashRegister.deleteMany({
+        where: { id: { in: [colliding.id, previousDefault.id] } },
+      });
+      await fixture.prisma.location.delete({
+        where: { id: targetSite.id },
+      });
+    }
+  });
+
+  it('rolls back the default clearing when the promotion update fails (S14)', async () => {
+    const siteA = await fixture.prisma.location.findFirstOrThrow({
+      where: { organizationId: fixture.orgAId, isDefault: true },
+    });
+    const previousDefault = await fixture.prisma.cashRegister.create({
+      data: {
+        name: 'Caja principal previa',
+        organizationId: fixture.orgAId,
+        locationId: siteA.id,
+        isDefault: true,
+      },
+    });
+    const candidate = await fixture.prisma.cashRegister.create({
+      data: {
+        name: 'Caja candidata',
+        organizationId: fixture.orgAId,
+        locationId: siteA.id,
+        isDefault: false,
+      },
+    });
+    // Simulate the promotion statement failing after the clearing
+    // statement ran, inside the real transaction: the clearing must roll
+    // back with it, leaving the previous default in place.
+    const failPromotionUpdate = (tx: unknown): unknown => {
+      const transaction = tx as Record<string, unknown>;
+      return new Proxy(transaction, {
+        get(target, property) {
+          if (property === 'cashRegister') {
+            const delegate = target.cashRegister as Record<string, unknown>;
+            return new Proxy(delegate, {
+              get(delegateTarget, delegateProperty) {
+                if (delegateProperty === 'update') {
+                  return () =>
+                    Promise.reject(new Error('Simulated promotion failure'));
+                }
+                const value: unknown = Reflect.get(
+                  delegateTarget,
+                  delegateProperty,
+                  delegateTarget,
+                );
+                return typeof value === 'function'
+                  ? (value as (...args: unknown[]) => unknown).bind(
+                      delegateTarget,
+                    )
+                  : value;
+              },
+            });
+          }
+          const value: unknown = Reflect.get(target, property, target);
+          return typeof value === 'function'
+            ? (value as (...args: unknown[]) => unknown).bind(target)
+            : value;
+        },
+      });
+    };
+    const failingPrisma = new Proxy(fixture.prisma, {
+      get(target, property) {
+        if (property === '$transaction') {
+          return (callback: (tx: unknown) => Promise<unknown>) =>
+            target.$transaction((tx) => callback(failPromotionUpdate(tx)));
+        }
+        const value: unknown = Reflect.get(target, property, target);
+        return typeof value === 'function'
+          ? (value as (...args: unknown[]) => unknown).bind(target)
+          : value;
+      },
+    });
+    const failingService = new CashRegistersService(
+      failingPrisma as never,
+      planLimits as never,
+    );
+    try {
+      await expect(
+        failingService.update(
+          candidate.id,
+          { isDefault: true },
+          fixture.orgAId,
+        ),
+      ).rejects.toThrow('Simulated promotion failure');
+      const previousAfter = await fixture.prisma.cashRegister.findUniqueOrThrow(
+        {
+          where: { id: previousDefault.id },
+        },
+      );
+      expect(previousAfter.isDefault).toBe(true);
+      const candidateAfter =
+        await fixture.prisma.cashRegister.findUniqueOrThrow({
+          where: { id: candidate.id },
+        });
+      expect(candidateAfter.isDefault).toBe(false);
+    } finally {
+      await fixture.prisma.cashRegister.deleteMany({
+        where: { id: { in: [previousDefault.id, candidate.id] } },
       });
     }
   });

@@ -215,6 +215,9 @@ describe('CashRegistersService — plan quota (S-01/S-05/S-06)', () => {
         name: 'Caja 1',
         isDefault: true,
       })
+      // The move also runs the S14 effective-name check at the target
+      // site first; this register's current name is free there.
+      .mockResolvedValueOnce(null)
       .mockResolvedValueOnce({
         id: 'cr-2',
         organizationId: orgId,
@@ -239,6 +242,9 @@ describe('CashRegistersService — plan quota (S-01/S-05/S-06)', () => {
         name: 'Caja 1',
         isDefault: true,
       })
+      // S14 effective-name check at the target site, then the A1
+      // existing-default check: both free.
+      .mockResolvedValueOnce(null)
       .mockResolvedValueOnce(null);
     prismaMock.cashRegister.update.mockResolvedValue({
       id: 'cr-1',
@@ -333,6 +339,142 @@ describe('CashRegistersService — plan quota (S-01/S-05/S-06)', () => {
       service.update('cr-1', { locationId: 'site-w' }, orgId),
     ).rejects.toBeInstanceOf(BadRequestException);
     expect(prismaMock.cashRegister.update).not.toHaveBeenCalled();
+  });
+
+  it('rejects moving a register without a new name when its current name exists at the target site, writing nothing (S14)', async () => {
+    prismaMock.cashRegister.findFirst
+      .mockResolvedValueOnce({
+        id: 'cr-1',
+        organizationId: orgId,
+        locationId: 'site-1',
+        name: 'Caja 1',
+        isDefault: false,
+        active: true,
+      })
+      .mockResolvedValueOnce({
+        id: 'cr-2',
+        organizationId: orgId,
+        locationId: 'site-2',
+        name: 'Caja 1',
+        isDefault: false,
+        active: true,
+      });
+    prismaMock.cashRegister.update.mockResolvedValue({
+      id: 'cr-1',
+      organizationId: orgId,
+      locationId: 'site-2',
+      name: 'Caja 1',
+    });
+
+    await expect(
+      service.update('cr-1', { locationId: 'site-2' }, orgId),
+    ).rejects.toThrow('Cash register with this name already exists');
+    expect(prismaMock.cashRegister.findFirst).toHaveBeenCalledWith({
+      where: {
+        organizationId: orgId,
+        locationId: 'site-2',
+        name: 'Caja 1',
+        NOT: { id: 'cr-1' },
+      },
+    });
+    expect(prismaMock.cashRegister.update).not.toHaveBeenCalled();
+    expect(prismaMock.cashRegister.updateMany).not.toHaveBeenCalled();
+  });
+
+  it('rejects reactivating an inactive register at the plan limit, writing nothing (S14)', async () => {
+    prismaMock.cashRegister.findFirst.mockResolvedValueOnce({
+      id: 'cr-1',
+      organizationId: orgId,
+      locationId: 'site-1',
+      name: 'Caja 1',
+      isDefault: false,
+      active: false,
+    });
+    prismaMock.cashRegister.update.mockResolvedValue({
+      id: 'cr-1',
+      organizationId: orgId,
+      active: true,
+    });
+    planLimitServiceMock.assertCanCreateWithinTx.mockRejectedValueOnce(
+      new ForbiddenException('Plan limit exceeded for cashRegisters'),
+    );
+
+    await expect(
+      service.update('cr-1', { active: true }, orgId),
+    ).rejects.toBeInstanceOf(ForbiddenException);
+    expect(planLimitServiceMock.assertCanCreateWithinTx).toHaveBeenCalledWith(
+      expect.anything(),
+      'cashRegisters',
+      orgId,
+    );
+    expect(prismaMock.cashRegister.update).not.toHaveBeenCalled();
+    expect(prismaMock.cashRegister.updateMany).not.toHaveBeenCalled();
+    expect(planLimitServiceMock.invalidateCache).not.toHaveBeenCalled();
+  });
+
+  it('reactivates an inactive register under the plan limit and invalidates the count cache (S14)', async () => {
+    prismaMock.cashRegister.findFirst.mockResolvedValueOnce({
+      id: 'cr-1',
+      organizationId: orgId,
+      locationId: 'site-1',
+      name: 'Caja 1',
+      isDefault: false,
+      active: false,
+    });
+    prismaMock.cashRegister.update.mockResolvedValue({
+      id: 'cr-1',
+      organizationId: orgId,
+      active: true,
+    });
+
+    const result = await service.update('cr-1', { active: true }, orgId);
+
+    expect(result.active).toBe(true);
+    expect(planLimitServiceMock.assertCanCreateWithinTx).toHaveBeenCalledWith(
+      expect.anything(),
+      'cashRegisters',
+      orgId,
+    );
+    expect(prismaMock.cashRegister.update).toHaveBeenCalledWith({
+      where: { id: 'cr-1' },
+      data: { active: true },
+    });
+    expect(planLimitServiceMock.invalidateCache).toHaveBeenCalledWith(
+      'cashRegisters',
+      orgId,
+    );
+  });
+
+  it('promotes the site default inside the update transaction (S14)', async () => {
+    prismaMock.cashRegister.findFirst.mockResolvedValueOnce({
+      id: 'cr-1',
+      organizationId: orgId,
+      locationId: 'site-1',
+      name: 'Caja 1',
+      isDefault: false,
+      active: true,
+    });
+    prismaMock.cashRegister.updateMany.mockResolvedValue({ count: 1 });
+    prismaMock.cashRegister.update.mockResolvedValue({
+      id: 'cr-1',
+      organizationId: orgId,
+      locationId: 'site-1',
+      name: 'Caja 1',
+      isDefault: true,
+    });
+
+    const result = await service.update('cr-1', { isDefault: true }, orgId);
+
+    expect(prismaMock.$transaction).toHaveBeenCalledTimes(1);
+    expect(prismaMock.cashRegister.updateMany).toHaveBeenCalledWith({
+      where: { organizationId: orgId, locationId: 'site-1', isDefault: true },
+      data: { isDefault: false },
+    });
+    expect(prismaMock.cashRegister.update).toHaveBeenCalledWith({
+      where: { id: 'cr-1' },
+      data: { isDefault: true },
+    });
+    expect(result.isDefault).toBe(true);
   });
 
   it('rejects moving a register onto a paused site (A3)', async () => {
