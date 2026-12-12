@@ -13,6 +13,7 @@ import {
   Prisma,
 } from '@prisma/client';
 import { DEFAULT_EXPENSE_TAXONOMY } from '../expenses/default-expense-categories';
+import { PLAN_LIMIT_TRANSACTION_OPTIONS } from '../plan-limits/plan-limits.constants';
 import { isElectronicInvoicingActive } from '../settings/schema';
 import { mergeSettingsJson } from '../settings/settings.service';
 
@@ -26,6 +27,7 @@ describe('AdminService', () => {
       }
       return Promise.resolve(arg);
     }),
+    $executeRaw: jest.fn().mockResolvedValue(1),
     organization: {
       findFirst: jest.fn(),
       findMany: jest.fn(),
@@ -1476,6 +1478,63 @@ describe('AdminService', () => {
         }),
       );
       expect(result.tempPassword).toBeDefined();
+    });
+
+    it('runs with the shared plan-limit transaction options and takes the email lock after the organization users lock (S16 B8/B10)', async () => {
+      prismaMock.organization.findUnique.mockResolvedValue({
+        id: 'org-1',
+        name: 'Org One',
+      });
+      prismaMock.user.findUnique.mockResolvedValue(null);
+      prismaMock.user.create.mockResolvedValue({
+        id: 'user-new',
+        email: 'newuser@example.com',
+        name: 'New User',
+      });
+      prismaMock.organizationUser.findFirst.mockResolvedValue(null);
+      prismaMock.organizationUser.create.mockResolvedValue({
+        id: 'ou-new',
+        userId: 'user-new',
+        organizationId: 'org-1',
+        role: OrgRole.CASHIER,
+        isPrimaryOwner: false,
+        joinedAt: new Date(),
+      });
+
+      await service.addOrganizationMember('org-1', {
+        email: 'newuser@example.com',
+        name: 'New User',
+        role: OrgRole.CASHIER,
+      });
+
+      // B10: a waiter queued behind a long holder must not abort on
+      // Prisma's 5s default ahead of the plan-limit lock holder.
+      expect(prismaMock.$transaction).toHaveBeenCalledWith(
+        expect.any(Function),
+        PLAN_LIMIT_TRANSACTION_OPTIONS,
+      );
+      // B8: the per-email advisory lock serializes account creation
+      // across organizations; lock order is always the organization
+      // 'users' lock first, then the email lock, and the user is
+      // re-read by email only after the email lock is held.
+      expect(planLimitServiceMock.lockWithinTx).toHaveBeenCalledWith(
+        prismaMock,
+        'users',
+        'org-1',
+      );
+      expect(prismaMock.$executeRaw).toHaveBeenCalledTimes(1);
+      const [strings, key] = prismaMock.$executeRaw.mock
+        .calls[0] as unknown as [string[], string];
+      expect(strings.join('')).toContain('pg_advisory_xact_lock(hashtext(');
+      expect(key).toBe('user-email:newuser@example.com');
+      expect(
+        planLimitServiceMock.lockWithinTx.mock.invocationCallOrder[0],
+      ).toBeLessThan(prismaMock.$executeRaw.mock.invocationCallOrder[0]);
+      const userLookupOrders =
+        prismaMock.user.findUnique.mock.invocationCallOrder;
+      expect(userLookupOrders[userLookupOrders.length - 1]).toBeGreaterThan(
+        prismaMock.$executeRaw.mock.invocationCallOrder[0],
+      );
     });
 
     it('links existing user to organization', async () => {

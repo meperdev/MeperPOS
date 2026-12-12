@@ -919,7 +919,19 @@ export class AdminService {
         // must be judged on the row visible now, not on the stale `null`
         // that would otherwise reach `tx.user.create` and surface as a
         // unique-violation instead of the already-member conflict.
+        // S16 B8: the organization lock alone cannot serialize the same
+        // new email added to DIFFERENT organizations, so after it
+        // (always in this order, and no other path takes this key) a
+        // per-email advisory lock serializes account creation across
+        // organizations. The loser waits, then re-reads the winner's
+        // committed account below and joins it as a member instead of
+        // surfacing P2002; a re-read account gets no temp password,
+        // exactly as a pre-existing one does today. The stored email
+        // and the lookup stay exact (`dto.email`); only the lock key
+        // is normalized.
         await this.planLimitService.lockWithinTx(tx, 'users', organizationId);
+        const normalizedEmail = dto.email.trim().toLowerCase();
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${'user-email:' + normalizedEmail}))`;
 
         let member = await tx.user.findUnique({
           where: { email: dto.email },
@@ -988,6 +1000,10 @@ export class AdminService {
 
         return { user: member, organizationUser: membership };
       },
+      // S16 B10: the shared plan-limit budget, so a waiter queued behind
+      // a long lock holder completes instead of aborting on Prisma's 5s
+      // default ahead of the holder.
+      PLAN_LIMIT_TRANSACTION_OPTIONS,
     );
 
     this.planLimitService.invalidateCache('users', organizationId);
