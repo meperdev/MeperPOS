@@ -992,7 +992,10 @@ export class AdminService {
     // primary owner is an ADMIN membership by definition, so demoting it
     // would break that contract, and demoting the last ADMIN would leave
     // the organization without anyone who can administer it.
-    if (membership.role !== OrgRole.ADMIN || role === OrgRole.ADMIN) {
+    // Only a promotion to ADMIN skips the lock; any other target role is
+    // decided on the membership re-read under the lock, because a
+    // concurrent promotion may have made this member the last ADMIN.
+    if (role === OrgRole.ADMIN) {
       return this.prisma.organizationUser.update({
         where: { id: membership.id },
         data: { role },

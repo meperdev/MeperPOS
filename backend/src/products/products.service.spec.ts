@@ -62,6 +62,7 @@ describe('ProductsService — Opt-in tax resolution', () => {
   const planLimitServiceMock = {
     invalidateCache: jest.fn(),
     assertCanCreateWithinTx: jest.fn().mockResolvedValue(undefined),
+    lockWithinTx: jest.fn().mockResolvedValue(undefined),
   };
 
   const USER_ID = 'user-1';
@@ -810,6 +811,25 @@ describe('ProductsService — Opt-in tax resolution', () => {
         'products',
         ORG_ID,
       );
+    });
+
+    it('reactivate returns the product without a quota check when a concurrent reactivation already activated it (S14)', async () => {
+      const active = buildProduct({ id: 'prod-1', active: true });
+      prismaMock.product.findFirst
+        .mockResolvedValueOnce(buildProduct({ id: 'prod-1', active: false }))
+        .mockResolvedValueOnce(active);
+
+      await expect(service.reactivate('prod-1', ORG_ID)).resolves.toBe(active);
+
+      expect(planLimitServiceMock.lockWithinTx).toHaveBeenCalledWith(
+        expect.anything(),
+        'products',
+        ORG_ID,
+      );
+      expect(
+        planLimitServiceMock.assertCanCreateWithinTx,
+      ).not.toHaveBeenCalled();
+      expect(prismaMock.product.update).not.toHaveBeenCalled();
     });
 
     it('reactivate of an already active product returns it without a quota check or transaction', async () => {

@@ -1691,6 +1691,31 @@ describe('AdminService', () => {
       expect(prismaMock.organizationUser.update).not.toHaveBeenCalled();
     });
 
+    it('rejects a demotion whose member became the last ADMIN after the unlocked read (S14)', async () => {
+      prismaMock.organizationUser.findFirst
+        .mockResolvedValueOnce({
+          id: 'ou-2',
+          userId: 'user-2',
+          organizationId: 'org-1',
+          role: OrgRole.CASHIER,
+          isPrimaryOwner: false,
+        })
+        .mockResolvedValueOnce({
+          id: 'ou-2',
+          userId: 'user-2',
+          organizationId: 'org-1',
+          role: OrgRole.ADMIN,
+          isPrimaryOwner: false,
+        });
+      prismaMock.organizationUser.count.mockResolvedValue(1);
+
+      await expect(
+        service.updateMemberRole('org-1', 'user-2', OrgRole.CASHIER),
+      ).rejects.toThrow('Cannot demote the last admin of an organization');
+
+      expect(prismaMock.organizationUser.update).not.toHaveBeenCalled();
+    });
+
     it('allows demoting an ADMIN when another ADMIN remains', async () => {
       prismaMock.organizationUser.findFirst.mockResolvedValue({
         id: 'ou-2',
