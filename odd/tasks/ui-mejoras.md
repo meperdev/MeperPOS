@@ -43,9 +43,9 @@ Constraints (project rules, they win over any skill default):
 ## Tasks
 
 - [x] T1 (S3, S5): baseline screenshots of the dashboard, light and dark, desktop and phone. Route: parent. Evidence: `/tmp/ui-mejoras/shots/before`, no horizontal overflow at 1440 or 390.
-- [ ] T2 (S7, S8): category chart and its tooltip. Route: worker, parent reviews. Status: in progress.
-- [ ] T3 (S5, S9): KPI cards and the remaining dashboard cards. Route: worker, parent reviews. Status: in progress.
-- [ ] T4 (S4, S5, S6): pilot review with before/after screenshots; the user sees the pilot before it becomes the standard. Route: parent. Status: pending.
+- [x] T2 (S7, S8): category chart and its tooltip. Route: worker, parent reviewed on screen. Commit f0f891f9.
+- [x] T3 (S5, S9): KPI cards and the remaining dashboard cards. Route: worker, parent reviewed on screen. Commits c59b90a9, c6035496.
+- [ ] T4 (S4, S5, S6): pilot review with before/after screenshots; the user sees the pilot before it becomes the standard. Route: parent. Status: blocked until the user looks at the pilot.
 - [ ] T5 (S2): sales, customers, suppliers, categories; shared `Table` improvements land with sales. Status: pending.
 - [ ] T6 (S2): purchase orders, expenses, reports. Status: pending.
 - [ ] T7 (S2): inventory. Status: pending.
@@ -59,3 +59,7 @@ Constraints (project rules, they win over any skill default):
 - L3 (user, verbatim): "SOlo una aclaracion, mantener o mejorar este tooltip del grafico de barras [Image #1] y la dinamica de las barras con cada categoria". Added as S7.
 - L4 (evidence): preview stack is the throwaway e2e Postgres (55433) with the test-org seed (180 sales, 6 categories), backend 3101, `next dev` 3100. S8 and S9 come from its screenshots plus the code.
 - L5 (follow-up, not in scope): `TodayStats` asks for expenses by calendar month, limit 100. In the first days of a month the 7-day series and "yesterday" miss the previous month. Report to the user.
+- L6 (parent review on screen, 1440, 1280, 1024 and 390): the workers' tests were green, the screens were not. Fixed: KPI money cut at 1024 (four columns only from `xl`), "Estado" outside the recent sales card, truncated product names (chart takes the full row below `xl`), filler footers ("del día", "Sin base vs. ayer"), legend off the title keyline, chart placeholder at a third of the width, error boxes nested in cards.
+- L7 (bug found, commit c59b90a9): with the API down the panel reloaded forever, all queries every ~7s, and never showed an error. Entry in `docs/bug-rules/2026-12-23-dashboard-reload-loop.md`.
+- L8 (checks): full suite 2456 passed in 288s before the last fixes, dashboard and `MetricCard` tests rerun green after them; tsc and eslint clean. Amounts of 8 and 9 digits fit at 1280 and 390. Review assess: medium, not due.
+- L9 (slice boundary): slice 1 (dashboard) is 2cb448df..c6035496, about 2100 changed lines, over half of them tests. Choose the delivery shape when publishing.
