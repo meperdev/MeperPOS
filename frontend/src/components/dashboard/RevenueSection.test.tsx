@@ -41,7 +41,7 @@ describe("RevenueSection (shared range over three cards)", () => {
     cleanup();
   });
 
-  it("sizes the two side cards to their content below lg and gives the piece room at lg", () => {
+  it("sizes the two side cards to their content below xl and gives the piece room at xl", () => {
     render(<RevenueSectionInner today={TODAY} />);
 
     const paymentWrapper = screen.getByTestId("mock-payment-card").parentElement as HTMLElement;
@@ -49,13 +49,13 @@ describe("RevenueSection (shared range over three cards)", () => {
 
     for (const wrapper of [paymentWrapper, topWrapper]) {
       expect(wrapper.className).toContain("h-auto");
-      expect(wrapper.className).toContain("lg:h-full");
+      expect(wrapper.className).toContain("xl:h-full");
       expect(wrapper.className).not.toContain("h-[15rem]");
     }
 
     const outerGrid = paymentWrapper.parentElement?.parentElement as HTMLElement;
-    expect(outerGrid.className).toContain("lg:h-[30rem]");
-    expect(outerGrid.className).not.toContain("lg:h-[26rem]");
+    expect(outerGrid.className).toContain("xl:h-[30rem]");
+    expect(outerGrid.className).not.toContain("xl:h-[26rem]");
   });
 
   it("renders the selector and the three cards", () => {
@@ -104,5 +104,18 @@ describe("RevenueSection (shared range over three cards)", () => {
       startDate: "2026-07-24",
       endDate: TODAY,
     });
+  });
+
+  it("uses the shared Card with no hover effect and keeps the chart's fixed flex column (S9.7)", () => {
+    render(<RevenueSectionInner today={TODAY} />);
+
+    const wrappers = ["mock-category-chart", "mock-payment-card", "mock-top-card"].map(
+      (id) => screen.getByTestId(id).parentElement as HTMLElement,
+    );
+    for (const wrapper of wrappers) {
+      expect(wrapper).toHaveClass("shadow-2xs", "duration-150");
+      expect(wrapper.className).not.toContain("hover:");
+    }
+    expect(wrappers[0]).toHaveClass("flex", "flex-col", "h-[26rem]", "xl:h-full");
   });
 });

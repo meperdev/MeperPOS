@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, render, screen, within } from "@testing-library/react";
+import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { TodayStatsInner } from "./TodayStats";
 
@@ -93,14 +93,16 @@ describe("TodayStats (today KPIs, low-stock strip, all-time totals)", () => {
     expect(row1Cards.getByText("Ticket promedio")).toBeTruthy();
   });
 
-  it("shows a sparkline on every today card and none in the totals card", () => {
+  it("shows a sparkline on every today card and none in the totals card", async () => {
     render(<TodayStatsInner today="2026-08-22" />);
 
-    expect(
-      screen
-        .getByTestId("kpi-row-1")
-        .querySelectorAll('[data-testid="metric-sparkline"]'),
-    ).toHaveLength(4);
+    await waitFor(() =>
+      expect(
+        screen
+          .getByTestId("kpi-row-1")
+          .querySelectorAll('[data-testid="metric-sparkline"]'),
+      ).toHaveLength(4),
+    );
     expect(
       screen
         .getByTestId("kpi-totals")
@@ -108,12 +110,14 @@ describe("TodayStats (today KPIs, low-stock strip, all-time totals)", () => {
     ).toHaveLength(0);
   });
 
-  it("inks the three growth sparklines with the sand series colour and Salidas with the softened danger", () => {
+  it("inks all four sparklines with the sand series colour, Salidas included", async () => {
     render(<TodayStatsInner today="2026-08-22" />);
 
     const row1 = screen.getByTestId("kpi-row-1");
-    expect(row1.querySelectorAll('[stroke="var(--chart-ink)"]')).toHaveLength(3);
-    expect(row1.querySelectorAll('[stroke="var(--chart-danger)"]')).toHaveLength(1);
+    await waitFor(() =>
+      expect(row1.querySelectorAll('[stroke="var(--chart-ink)"]')).toHaveLength(4),
+    );
+    expect(row1.querySelectorAll('[stroke="var(--chart-danger)"]')).toHaveLength(0);
     expect(row1.querySelectorAll('[stroke="var(--success)"]')).toHaveLength(0);
     expect(row1.querySelectorAll('[stroke="var(--info)"]')).toHaveLength(0);
   });
@@ -298,8 +302,8 @@ describe("TodayStats (today KPIs, low-stock strip, all-time totals)", () => {
 
     render(<TodayStatsInner today="2026-08-22" />);
 
-    // Sales: (250000 - 200000) / 200000 = +25.0%
-    expect(screen.getAllByText("+25.0%").length).toBeGreaterThan(0);
+    // Sales: (250000 - 200000) / 200000 = +25,0%
+    expect(screen.getAllByText("+25,0%").length).toBeGreaterThan(0);
     expect(screen.queryByText("Sin base")).toBeTruthy();
   });
 
@@ -311,5 +315,88 @@ describe("TodayStats (today KPIs, low-stock strip, all-time totals)", () => {
 
     expect(screen.getAllByText(/\$ 0/, { selector: VALUE_SELECTOR }).length).toBeGreaterThanOrEqual(2);
     expect(screen.getByText("0", { selector: VALUE_SELECTOR })).toBeTruthy();
+  });
+
+  it("shows Salidas hoy in neutral ink, with no good or bad colour on its delta (S9.1)", () => {
+    for (const today of [90000, 30000]) {
+      useExpensesMock.mockReturnValue({
+        data: {
+          data: [
+            { date: "2026-08-21", total: 60000 },
+            { date: "2026-08-22", total: today },
+          ],
+        },
+      });
+      const { unmount } = render(<TodayStatsInner today="2026-08-22" />);
+
+      const card = screen.getByText("Salidas hoy").parentElement as HTMLElement;
+      expect(card.className).not.toContain("danger");
+      expect(card.innerHTML).not.toContain("text-danger-text");
+      const pill = within(card).getByText(today > 60000 ? "+50,0%" : "-50,0%");
+      expect(pill.className).not.toMatch(/success|danger/);
+      unmount();
+    }
+  });
+
+  it("names yesterday beside a delta, and only beside a real one (S9.2)", () => {
+    useDailySalesMock.mockReturnValue({
+      data: {
+        data: [daily("2026-08-21", 200000, 4), daily("2026-08-22", 250000, 5)],
+      },
+    });
+
+    render(<TodayStatsInner today="2026-08-22" />);
+
+    const row = within(screen.getByTestId("kpi-row-1"));
+    const cards = ["Ventas hoy", "Salidas hoy", "Transacciones", "Ticket promedio"].map(
+      (label) => row.getByText(label).parentElement as HTMLElement,
+    );
+    for (const card of cards) {
+      const comparable = within(card).queryByText("Sin base") === null;
+      expect(within(card).queryAllByText("vs. ayer")).toHaveLength(comparable ? 1 : 0);
+    }
+    expect(row.queryAllByText("vs. ayer").length).toBeGreaterThan(0);
+    expect(row.queryByText("del día")).toBeNull();
+  });
+
+  it.each([
+    ["loads", { data: undefined, isLoading: true }, "Cargando…"],
+    ["has failed", { data: undefined, isError: true }, "No se pudo cargar"],
+  ])("shows no zero in any KPI or total while its request %s (S9.3)", (_, query, message) => {
+    useDailySalesMock.mockReturnValue(query);
+    useDashboardMock.mockReturnValue(query);
+    useExpensesMock.mockReturnValue(query);
+
+    render(<TodayStatsInner today="2026-08-22" />);
+
+    const row1 = screen.getByTestId("kpi-row-1");
+    expect(within(row1).getAllByText("—")).toHaveLength(4);
+    expect(within(row1).getAllByText(message)).toHaveLength(4);
+    expect(within(row1).queryByText("Sin base")).toBeNull();
+    expect(row1.textContent).not.toMatch(/\d/);
+
+    const totals = screen.getByTestId("kpi-totals");
+    expect(within(totals).getAllByText("—")).toHaveLength(3);
+    expect(totals.textContent).not.toMatch(/\d/);
+    expect(screen.queryByTestId("kpi-low-stock")).toBeNull();
+  });
+
+  it("keeps the sales figures when only the expenses request fails (S9.3)", () => {
+    useExpensesMock.mockReturnValue({ data: undefined, isError: true });
+
+    render(<TodayStatsInner today="2026-08-22" />);
+
+    expect(screen.getByText(/\$\s250\.000/, { selector: VALUE_SELECTOR })).toBeTruthy();
+    const card = screen.getByText("Salidas hoy").parentElement as HTMLElement;
+    expect(within(card).getByText("—")).toBeTruthy();
+    expect(within(card).getByText("No se pudo cargar")).toBeTruthy();
+  });
+
+  it("draws the totals on the shared Card, with no hover effect (S9.7)", () => {
+    render(<TodayStatsInner today="2026-08-22" />);
+
+    const totals = screen.getByRole("region", { name: "Totales" });
+    expect(totals).toHaveClass("shadow-2xs", "duration-150");
+    expect(totals.className).not.toContain("hover:");
   });
 });

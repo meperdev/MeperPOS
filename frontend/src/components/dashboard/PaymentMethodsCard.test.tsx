@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { PaymentMethodsCard } from "./PaymentMethodsCard";
 import { formatCurrency } from "@/lib/utils";
 import type { SaleByPaymentMethod } from "@/types";
@@ -151,17 +151,17 @@ describe("PaymentMethodsCard (Recharts donut)", () => {
     expect(
       screen.getByTestId("payment-methods-chart-wide").querySelector("svg")?.getAttribute("width"),
     ).toBe("136");
-    // The compact total drops to the 12px floor so it clears the 64px hole.
-    expect(screen.getByTestId("payment-methods-total").className).toContain("text-xs");
   });
 
-  it("shows the window total in the centre of the donut", () => {
+  it("shows the whole window total in the card header, outside the donut (S9.4)", () => {
     render(<PaymentMethodsCard startDate="2026-08-16" endDate="2026-08-22" />);
 
-    expect(screen.getByTestId("payment-methods-chart")).toBeTruthy();
-    expect(screen.getByTestId("payment-methods-total").textContent).toBe(
-      formatCurrency(100000),
-    );
+    const total = screen.getByTestId("payment-methods-total");
+    expect(total.textContent).toBe(formatCurrency(100000));
+    expect(total).toHaveClass("whitespace-nowrap", "tabular-nums");
+    expect(total.className).not.toMatch(/truncate|max-w/);
+    expect(screen.getByTestId("payment-methods-chart")).not.toContainElement(total);
+    expect(screen.getByText("Métodos de pago").parentElement).toContainElement(total);
   });
 
   it("never fabricates an 'Otros' bucket", () => {
@@ -169,5 +169,49 @@ describe("PaymentMethodsCard (Recharts donut)", () => {
 
     expect(screen.queryByText(/Otros/)).toBeNull();
     expect(screen.getAllByTestId("payment-method-row")).toHaveLength(3);
+  });
+
+  it.each([
+    [[100000, 100000, 100000], ["34%", "33%", "33%"]],
+    [[757, 18, 225], ["76%", "2%", "22%"]],
+    [[125, 125, 750], ["13%", "12%", "75%"]],
+  ])("rounds the shares of %j so they add up to 100 (S9.4)", (amounts, shares) => {
+    useSalesByPaymentMethodMock.mockReturnValue({
+      data: {
+        data: rows.map((row, index) => ({ ...row, total: amounts[index] })),
+      },
+    });
+
+    render(<PaymentMethodsCard startDate="2026-08-16" endDate="2026-08-22" />);
+
+    expect(
+      screen.getAllByTestId("payment-method-percentage").map((node) => node.textContent),
+    ).toEqual(shares);
+    expect(screen.getByTestId("payment-methods-total").textContent).toBe(
+      formatCurrency(amounts[0] + amounts[1] + amounts[2]),
+    );
+  });
+
+  it("shows a skeleton, and no zero total, while it loads (S9.6, S9.3)", () => {
+    useSalesByPaymentMethodMock.mockReturnValue({ data: undefined, isLoading: true });
+
+    render(<PaymentMethodsCard startDate="2026-08-16" endDate="2026-08-22" />);
+
+    expect(screen.getByTestId("payment-methods-skeleton")).toHaveAttribute("aria-busy", "true");
+    expect(screen.queryByTestId("payment-methods-total")).toBeNull();
+    expect(screen.queryAllByTestId("payment-method-row")).toHaveLength(0);
+  });
+
+  it("shows an error with retry, never zeros, when the request fails (S9.6, S9.3)", () => {
+    const refetch = vi.fn();
+    useSalesByPaymentMethodMock.mockReturnValue({ data: undefined, isError: true, refetch });
+
+    render(<PaymentMethodsCard startDate="2026-08-16" endDate="2026-08-22" />);
+
+    expect(screen.getByRole("alert")).toHaveTextContent("No pudimos cargar los métodos de pago.");
+    expect(screen.queryByTestId("payment-methods-total")).toBeNull();
+    expect(screen.queryAllByTestId("payment-method-row")).toHaveLength(0);
+    fireEvent.click(screen.getByRole("button", { name: "Reintentar" }));
+    expect(refetch).toHaveBeenCalledTimes(1);
   });
 });
