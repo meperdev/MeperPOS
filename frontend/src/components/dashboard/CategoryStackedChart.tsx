@@ -1,10 +1,30 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Bar, BarChart, CartesianGrid, Tooltip, XAxis, YAxis } from "recharts";
+import {
+  useCallback,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+  type ComponentProps,
+} from "react";
+import {
+  Bar,
+  BarChart,
+  CartesianGrid,
+  Rectangle,
+  Tooltip,
+  XAxis,
+  YAxis,
+} from "recharts";
+import { BarChart3 } from "lucide-react";
+import { EmptyState } from "@/components/ui/EmptyState";
+import { ErrorState } from "@/components/ui/ErrorState";
 import { Modal } from "@/components/ui/Modal";
+import { CategoryChartLegend } from "./CategoryChartLegend";
 import { useSalesByCategoryDaily } from "@/hooks/useReports";
-import { formatCurrency } from "@/lib/utils";
+import { cn, formatCurrency } from "@/lib/utils";
 import {
   buildCategoryColorMap,
   buildDateWindow,
@@ -16,6 +36,13 @@ import {
   pickChartDayTicks,
   type StackedDay,
 } from "@/lib/dashboard";
+
+/** Length of the one grow-in of a loaded range. */
+const GROW_MS = 400;
+
+/** Same calm pulse as the kit skeletons. */
+const SKELETON_BAR =
+  "w-full max-w-6 rounded-sm bg-muted-foreground/12 animate-pulse [animation-duration:2.4s] motion-reduce:animate-none";
 
 /** One chart row: the day's total plus one numeric field per category. */
 interface CategoryChartRow {
@@ -36,6 +63,7 @@ interface CategoryTooltipEntry {
 interface CategoryTooltipContentProps {
   active?: boolean;
   payload?: CategoryTooltipEntry[];
+  label?: string | number;
   coordinate?: { x?: number; y?: number };
   viewBox?: { x?: number; y?: number; width?: number; height?: number };
   /** Reports the highlighted day so keyboard users can open its detail. */
@@ -49,11 +77,12 @@ interface CategoryTooltipContentProps {
 export function CategoryTooltipContent({
   active,
   payload,
+  label,
   onActiveDay,
 }: CategoryTooltipContentProps) {
   const row = payload?.[0]?.payload;
-  const activeDate =
-    active && typeof row?.date === "string" ? row.date : null;
+  // From the axis label: a day without sales has an empty payload.
+  const activeDate = active && typeof label === "string" ? label : null;
 
   useEffect(() => {
     onActiveDay?.(activeDate);
@@ -67,14 +96,15 @@ export function CategoryTooltipContent({
     typeof row?.total === "number"
       ? row.total
       : payload.reduce((sum, entry) => sum + (Number(entry.value) || 0), 0);
-  const segments = payload.filter((entry) => Number(entry.value) > 0);
+  // Reversed so the list reads like the bar, top of the stack first.
+  const segments = payload.filter((entry) => Number(entry.value) > 0).reverse();
 
   return (
     <div
       data-testid="category-tooltip"
       className="pointer-events-none min-w-[175px] rounded-lg border border-border bg-card px-3 py-2.5 shadow-lg shadow-black/10 text-foreground"
     >
-      <p className="text-xs font-medium text-muted-foreground capitalize">
+      <p className="text-xs font-medium text-muted-foreground">
         {formatCategoryTooltipDate(typeof row?.date === "string" ? row.date : "")}
       </p>
       <p className="mt-0.5 text-base font-semibold text-foreground tabular-nums">
@@ -94,8 +124,16 @@ export function CategoryTooltipContent({
                 />
                 {entry.name ?? entry.dataKey}
               </span>
-              <span className="font-semibold text-foreground tabular-nums">
-                {formatCurrency(Number(entry.value))}
+              <span className="flex items-center gap-2 tabular-nums">
+                <span className="font-semibold text-foreground">
+                  {formatCurrency(Number(entry.value))}
+                </span>
+                <span className="min-w-[4ch] text-right text-muted-foreground">
+                  {total > 0
+                    ? Math.round((Number(entry.value) / total) * 100)
+                    : 0}
+                  %
+                </span>
               </span>
             </li>
           ))}
@@ -254,9 +292,26 @@ export function CategoryStackedChart({
   /** Only the requested site's sales, when the dashboard is read for one. */
   siteId?: string;
 }) {
-  const { data } = useSalesByCategoryDaily(startDate, endDate, siteId);
+  const { data, isError, refetch } = useSalesByCategoryDaily(
+    startDate,
+    endDate,
+    siteId,
+  );
   const containerRef = useRef<HTMLDivElement>(null);
   const [chartWidth, setChartWidth] = useState<number>(500);
+  const [chartHeight, setChartHeight] = useState<number>(300);
+  const [activeDate, setActiveDate] = useState<string | null>(null);
+  const [pinnedCategory, setPinnedCategory] = useState<string | null>(null);
+  const [previewCategory, setPreviewCategory] = useState<string | null>(null);
+  // Recharts animates in JavaScript, so the CSS reduced-motion rule cannot stop
+  // it. Without `matchMedia` (server, tests) nothing moves.
+  const [reducedMotion] = useState(
+    () =>
+      typeof window === "undefined" ||
+      typeof window.matchMedia !== "function" ||
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches,
+  );
+  const chartScope = useId();
   const [selectedDay, setSelectedDay] = useState<StackedDay | null>(null);
   const hoveredDayRef = useRef<StackedDay | null>(null);
 
@@ -267,6 +322,9 @@ export function CategoryStackedChart({
     if (el.clientWidth > 0) {
       setChartWidth(el.clientWidth);
     }
+    if (el.clientHeight > 0) {
+      setChartHeight(el.clientHeight);
+    }
 
     if (typeof ResizeObserver === "undefined") return;
 
@@ -274,6 +332,9 @@ export function CategoryStackedChart({
       const entry = entries[0];
       if (entry && entry.contentRect.width > 0) {
         setChartWidth(Math.round(entry.contentRect.width));
+      }
+      if (entry && entry.contentRect.height > 0) {
+        setChartHeight(Math.round(entry.contentRect.height));
       }
     });
 
@@ -314,6 +375,7 @@ export function CategoryStackedChart({
   const keyboardDayRef = useRef<StackedDay | null>(null);
   const trackActiveDay = useCallback(
     (date: string | null) => {
+      setActiveDate(date);
       keyboardDayRef.current = date
         ? (series.find((day) => day.date === date) ?? null)
         : null;
@@ -325,6 +387,127 @@ export function CategoryStackedChart({
     () => series.reduce((sum, day) => sum + day.total, 0),
     [series],
   );
+
+  const status = data
+    ? series.every((day) => day.total === 0)
+      ? "empty"
+      : "ready"
+    : isError
+      ? "error"
+      : "loading";
+
+  const rangeKey = `${startDate}:${endDate}:${siteId ?? ""}`;
+  const [grownRange, setGrownRange] = useState<string | null>(null);
+  const growing =
+    status === "ready" && !reducedMotion && grownRange !== rangeKey;
+
+  useEffect(() => {
+    if (!growing) return;
+    const timer = setTimeout(() => setGrownRange(rangeKey), GROW_MS);
+    return () => clearTimeout(timer);
+  }, [growing, rangeKey]);
+
+  // Memoized so that hovering never re-renders a bar: Recharts would remount
+  // its rectangles, and the dimming below needs them to stay to fade.
+  const bars = useMemo(
+    () =>
+      categories.map((category, index) => (
+        <Bar
+          key={category}
+          dataKey={category}
+          stackId="revenue"
+          fill={colorMap.get(category)}
+          // No per-segment stroke: on slivers the card-coloured outline ate
+          // the block and made the stack look misaligned.
+          stroke="none"
+          // Only a real sale gets the 2px minimum. Recharts hands the callback
+          // the stacked top, so the segment's own amount is read by index.
+          minPointSize={(_top, day) =>
+            Number(chartData[day]?.[category] ?? 0) > 0 ? 2 : 0
+          }
+          isAnimationActive={growing}
+          animationDuration={GROW_MS}
+          cursor="pointer"
+          shape={(props: unknown) => {
+            const rect = props as ComponentProps<typeof Rectangle> & {
+              payload: CategoryChartRow;
+            };
+            return (
+              <Rectangle
+                {...rect}
+                data-date={rect.payload.date}
+                data-series={index}
+                className="transition-opacity duration-150 ease-out"
+              />
+            );
+          }}
+          onClick={(barData) => {
+            const date = (barData?.payload as CategoryChartRow | undefined)?.date;
+            const match = series.find((s) => s.date === date);
+            if (match) setSelectedDay(match);
+          }}
+        />
+      )),
+    [categories, colorMap, chartData, series, growing],
+  );
+
+  // Same reason as the bars: fresh axis props make Recharts lay the bars out
+  // again.
+  const axes = useMemo(
+    () => (
+      <>
+        <CartesianGrid
+          vertical={false}
+          stroke="var(--border)"
+          strokeDasharray="3 3"
+          strokeOpacity={0.4}
+        />
+        <YAxis
+          width={44}
+          tickLine={false}
+          axisLine={false}
+          tickCount={4}
+          tickMargin={6}
+          tickFormatter={(value: number) => formatCategoryAmountTick(Number(value))}
+          tick={{
+            fontSize: 12,
+            fill: "var(--muted-foreground)",
+            fontFamily: "var(--font-sans-face)",
+          }}
+        />
+        <XAxis
+          dataKey="date"
+          ticks={axisTicks}
+          interval={0}
+          tickFormatter={(value: string) => axisLabels.get(value) ?? ""}
+          tickLine={{ stroke: "var(--border)", strokeOpacity: 0.45 }}
+          tickSize={4}
+          tickMargin={6}
+          height={30}
+          axisLine={{ stroke: "var(--border)", strokeOpacity: 0.5 }}
+          tick={{
+            fontSize: 12,
+            fill: "var(--muted-foreground)",
+          }}
+        />
+      </>
+    ),
+    [axisTicks, axisLabels],
+  );
+
+  const highlighted = categories.indexOf(
+    previewCategory ?? pinnedCategory ?? "",
+  );
+  const dimmed = [
+    activeDate && `:not([data-date="${activeDate}"])`,
+    highlighted >= 0 && `:not([data-series="${highlighted}"])`,
+  ]
+    .filter(Boolean)
+    .map(
+      (filter) =>
+        `[data-chart-scope="${chartScope}"] .recharts-bar-rectangle path${filter}`,
+    )
+    .join(",");
 
   const barSize = days.length <= 7 ? 24 : days.length <= 15 ? 20 : 12;
   const tooltipOffset = Math.max(
@@ -349,31 +532,33 @@ export function CategoryStackedChart({
         </span>
       </div>
 
-      <div className="sr-only" data-testid="category-chart-summary">
-        <p>
-          {`Ingresos por categoría de los últimos ${days.length} días: ${formatCurrency(windowTotal)} en total.`}
-        </p>
-        <p>
-          Usa las flechas para recorrer los días y Enter para abrir el detalle.
-        </p>
-        <table>
-          <caption>Ventas por día</caption>
-          <thead>
-            <tr>
-              <th scope="col">Día</th>
-              <th scope="col">Total</th>
-            </tr>
-          </thead>
-          <tbody>
-            {series.map((day) => (
-              <tr key={day.date}>
-                <td>{formatCategoryTooltipDate(day.date)}</td>
-                <td>{formatCurrency(day.total)}</td>
+      {status === "ready" && (
+        <div className="sr-only" data-testid="category-chart-summary">
+          <p>
+            {`Ingresos por categoría de los últimos ${days.length} días: ${formatCurrency(windowTotal)} en total.`}
+          </p>
+          <p>
+            Usa las flechas para recorrer los días y Enter para abrir el detalle.
+          </p>
+          <table>
+            <caption>Ventas por día</caption>
+            <thead>
+              <tr>
+                <th scope="col">Día</th>
+                <th scope="col">Total</th>
               </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
+            </thead>
+            <tbody>
+              {series.map((day) => (
+                <tr key={day.date}>
+                  <td>{formatCategoryTooltipDate(day.date)}</td>
+                  <td>{formatCurrency(day.total)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
 
       <div
         ref={containerRef}
@@ -381,7 +566,11 @@ export function CategoryStackedChart({
         data-day-count={series.length}
         data-start-date={startDate}
         data-end-date={endDate}
-        className="mt-4 min-h-0 w-full flex-1 overflow-visible relative cursor-pointer"
+        data-chart-scope={chartScope}
+        className={cn(
+          "mt-4 min-h-0 w-full flex-1 overflow-visible relative",
+          status === "ready" && "cursor-pointer",
+        )}
         onKeyDown={(event) => {
           if (event.key !== "Enter" && event.key !== " ") return;
           const day = keyboardDayRef.current;
@@ -395,124 +584,116 @@ export function CategoryStackedChart({
           }
         }}
       >
-        <BarChart
-          width={chartWidth}
-          height={300}
-          data={chartData}
-          barSize={barSize}
-          margin={{ top: 12, right: 12, bottom: 0, left: 12 }}
-          accessibilityLayer
-          className="cursor-pointer"
-          onMouseMove={(state) => {
-            if (typeof state?.activeLabel === "string") {
-              const match = series.find((s) => s.date === state.activeLabel);
-              if (match) hoveredDayRef.current = match;
-            } else {
-              const rawIdx = state?.activeTooltipIndex ?? state?.activeIndex;
-              if (rawIdx !== undefined && rawIdx !== null) {
-                const idx = Number(rawIdx);
-                if (!isNaN(idx) && series[idx]) {
-                  hoveredDayRef.current = series[idx];
+        {status === "ready" && (
+          <>
+            {dimmed && <style>{`${dimmed}{opacity:0.3}`}</style>}
+            <BarChart
+              width={chartWidth}
+              height={chartHeight}
+              data={chartData}
+              barSize={barSize}
+              margin={{ top: 12, right: 12, bottom: 0, left: 12 }}
+              accessibilityLayer
+              className="cursor-pointer"
+              onMouseMove={(state) => {
+                if (typeof state?.activeLabel === "string") {
+                  const match = series.find((s) => s.date === state.activeLabel);
+                  if (match) hoveredDayRef.current = match;
+                } else {
+                  const rawIdx = state?.activeTooltipIndex ?? state?.activeIndex;
+                  if (rawIdx !== undefined && rawIdx !== null) {
+                    const idx = Number(rawIdx);
+                    if (!isNaN(idx) && series[idx]) {
+                      hoveredDayRef.current = series[idx];
+                    }
+                  }
                 }
-              }
-            }
-          }}
-          onMouseLeave={() => {
-            hoveredDayRef.current = null;
-          }}
-          onClick={(state) => {
-            if (typeof state?.activeLabel === "string") {
-              const match = series.find((s) => s.date === state.activeLabel);
-              if (match) {
-                setSelectedDay(match);
-                return;
-              }
-            }
-            const rawIdx = state?.activeTooltipIndex ?? state?.activeIndex;
-            if (rawIdx !== undefined && rawIdx !== null) {
-              const idx = Number(rawIdx);
-              if (!isNaN(idx) && series[idx]) {
-                setSelectedDay(series[idx]);
-                return;
-              }
-            }
-            if (hoveredDayRef.current) {
-              setSelectedDay(hoveredDayRef.current);
-            }
-          }}
-        >
-          <CartesianGrid
-            vertical={false}
-            stroke="var(--border)"
-            strokeDasharray="3 3"
-            strokeOpacity={0.4}
-          />
-          <YAxis
-            width={44}
-            tickLine={false}
-            axisLine={false}
-            tickCount={4}
-            tickMargin={6}
-            tickFormatter={(value: number) => formatCategoryAmountTick(Number(value))}
-            tick={{
-              fontSize: 10,
-              fill: "var(--muted-foreground)",
-              fontFamily: "var(--font-sans-face)",
-            }}
-          />
-          <XAxis
-            dataKey="date"
-            ticks={axisTicks}
-            interval={0}
-            tickFormatter={(value: string) => axisLabels.get(value) ?? ""}
-            tickLine={{ stroke: "var(--border)", strokeOpacity: 0.45 }}
-            tickSize={4}
-            tickMargin={6}
-            height={30}
-            axisLine={{ stroke: "var(--border)", strokeOpacity: 0.5 }}
-            tick={{
-              fontSize: 11,
-              fill: "var(--muted-foreground)",
-            }}
-          />
-          <Tooltip
-            offset={tooltipOffset}
-            position={{ y: 8 }}
-            isAnimationActive={true}
-            animationDuration={380}
-            animationEasing="ease-out"
-            allowEscapeViewBox={{ x: false, y: false }}
-            wrapperStyle={{
-              zIndex: 50,
-              outline: "none",
-              pointerEvents: "none",
-              transition:
-                "transform 380ms cubic-bezier(0.16, 1, 0.3, 1), opacity 260ms ease-out",
-            }}
-            cursor={{ fill: "var(--primary)", fillOpacity: 0.08, rx: 8, ry: 8 }}
-            content={<CategoryTooltipContent onActiveDay={trackActiveDay} />}
-          />
-          {categories.map((category) => (
-            <Bar
-              key={category}
-              dataKey={category}
-              stackId="revenue"
-              fill={colorMap.get(category)}
-              // No per-segment stroke: on slivers the card-coloured outline ate
-              // the block and made the stack look misaligned.
-              stroke="none"
-              minPointSize={2}
-              isAnimationActive={false}
-              cursor="pointer"
-              onClick={(barData) => {
-                const date = (barData?.payload as CategoryChartRow | undefined)?.date;
-                const match = series.find((s) => s.date === date);
-                if (match) setSelectedDay(match);
               }}
-            />
-          ))}
-        </BarChart>
+              onMouseLeave={() => {
+                hoveredDayRef.current = null;
+              }}
+              onClick={(state) => {
+                if (typeof state?.activeLabel === "string") {
+                  const match = series.find((s) => s.date === state.activeLabel);
+                  if (match) {
+                    setSelectedDay(match);
+                    return;
+                  }
+                }
+                const rawIdx = state?.activeTooltipIndex ?? state?.activeIndex;
+                if (rawIdx !== undefined && rawIdx !== null) {
+                  const idx = Number(rawIdx);
+                  if (!isNaN(idx) && series[idx]) {
+                    setSelectedDay(series[idx]);
+                    return;
+                  }
+                }
+                if (hoveredDayRef.current) {
+                  setSelectedDay(hoveredDayRef.current);
+                }
+              }}
+            >
+              {axes}
+              <Tooltip
+                offset={tooltipOffset}
+                position={{ y: 8 }}
+                isAnimationActive={!reducedMotion}
+                animationDuration={380}
+                animationEasing="ease-out"
+                allowEscapeViewBox={{ x: false, y: false }}
+                wrapperStyle={{
+                  zIndex: 50,
+                  outline: "none",
+                  pointerEvents: "none",
+                  transition: reducedMotion
+                    ? undefined
+                    : "transform 380ms cubic-bezier(0.16, 1, 0.3, 1), opacity 260ms ease-out",
+                }}
+                cursor={{ fill: "var(--primary)", fillOpacity: 0.08, rx: 8, ry: 8 }}
+                content={<CategoryTooltipContent onActiveDay={trackActiveDay} />}
+              />
+              {bars}
+            </BarChart>
+          </>
+        )}
+        {status === "loading" && (
+          <div role="status" className="flex h-full items-end gap-2 px-3 pb-6">
+            <span className="sr-only">Cargando ventas por categoría…</span>
+            {["h-2/5", "h-3/5", "h-1/3", "h-4/5", "h-1/2", "h-2/3", "h-2/5"].map(
+              (height, index) => (
+                <div key={index} className="flex h-full flex-1 items-end justify-center">
+                  <div className={cn(SKELETON_BAR, height)} />
+                </div>
+              ),
+            )}
+          </div>
+        )}
+        {status === "error" && (
+          <ErrorState
+            message="No pudimos cargar las ventas por categoría."
+            retryLabel="Reintentar"
+            onRetry={() => void refetch()}
+            className="h-full min-h-0 border-0 shadow-none"
+          />
+        )}
+        {status === "empty" && (
+          <EmptyState
+            icon={<BarChart3 className="h-5 w-5" />}
+            title={`Sin ventas en los últimos ${days.length} días`}
+            className="h-full min-h-0"
+          />
+        )}
       </div>
+
+      {status === "ready" && (
+        <CategoryChartLegend
+          categories={categories}
+          colorMap={colorMap}
+          pinned={pinnedCategory}
+          onPin={setPinnedCategory}
+          onPreview={setPreviewCategory}
+        />
+      )}
 
       {/* Day Detail Mini Modal */}
       <CategoryDayDetailModal
