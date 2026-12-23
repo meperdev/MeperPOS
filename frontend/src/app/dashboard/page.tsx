@@ -22,7 +22,7 @@ export default function DashboardPage() {
   // "Todas las sedes" is the selector's empty value; the queries take the
   // absence of a site, never an empty id.
   const selectedSiteId = siteId || undefined;
-  const { isLoading } = useDashboard(undefined, undefined, selectedSiteId);
+  const { isLoading, isFetched } = useDashboard(undefined, undefined, selectedSiteId);
   const { user } = useAuth();
 
   return (
@@ -43,7 +43,9 @@ export default function DashboardPage() {
           }
         />
 
-        {isLoading ? (
+        {/* Only until the first answer, good or bad: the cards below read the same
+            query, so covering them for a refetch would unmount them and loop. */}
+        {isLoading && !isFetched ? (
           // The panel's own shape, not a spinner: the KPI row, the revenue
           // block and the latest-sales list, so the page does not jump into
           // place.
@@ -57,8 +59,8 @@ export default function DashboardPage() {
             <CardSkeleton
               count={1}
               label=""
-              className="grid-cols-1"
-              cardClassName="min-h-[240px]"
+              gridClassName="grid"
+              cardClassName="min-h-[26rem] xl:min-h-[30rem]"
             />
             <TableSkeleton rows={4} columns={3} label="" />
           </div>

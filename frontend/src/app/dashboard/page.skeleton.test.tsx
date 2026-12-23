@@ -22,6 +22,11 @@ vi.mock("@/contexts/AuthContext", () => ({
   useAuth: () => ({ user: { id: "user-1", name: "Ana Admin", role: "ADMIN" } }),
 }));
 
+vi.mock("@/components/dashboard/TodayStats", () => ({ TodayStats: () => <p>TodayStats</p> }));
+vi.mock("@/components/dashboard/RevenueSection", () => ({ RevenueSection: () => <p>RevenueSection</p> }));
+vi.mock("@/components/dashboard/RecentSalesCard", () => ({ RecentSalesCard: () => <p>RecentSalesCard</p> }));
+vi.mock("@/components/dashboard/AlertPanels", () => ({ AlertPanels: () => <p>AlertPanels</p> }));
+
 import DashboardPage from "./page";
 
 afterEach(() => {
@@ -39,5 +44,16 @@ describe("Panel loading", () => {
     expect(document.querySelector('[aria-busy="true"]')).toBeTruthy();
     // Metric strip, revenue block and the latest-sales list, all as placeholders.
     expect(screen.getAllByRole("status").length).toBeGreaterThanOrEqual(2);
+  });
+
+  it("does not cover the cards again once the panel request has answered", () => {
+    // A card asks for the same failed query when it mounts. Hiding the cards
+    // for that refetch unmounted them, and the panel reloaded forever.
+    useDashboardMock.mockReturnValue({ data: undefined, isLoading: true, isFetched: true });
+
+    render(<DashboardPage />);
+
+    expect(screen.queryByText("Cargando panel…")).toBeNull();
+    expect(screen.getByText("TodayStats")).toBeInTheDocument();
   });
 });
