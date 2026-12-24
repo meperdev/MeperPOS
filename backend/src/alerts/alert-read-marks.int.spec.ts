@@ -357,6 +357,27 @@ describe('Alert read marks (HTTP integration)', () => {
     expect(await unread(org.admin.token)).toEqual([]);
   });
 
+  it('reads a set too large to send, by its revision', async () => {
+    const org = await world();
+    const low = (await feed(org.admin.token)).find(
+      (n) => n.id === 'stock:low',
+    )!;
+    const mark = (body: object) =>
+      request(app.getHttpServer())
+        .post('/api/alerts/read')
+        .set('Authorization', org.admin.token)
+        .send({ notices: [{ id: low.id, revision: low.revision, ...body }] });
+
+    // The largest set the endpoint accepts fits in a request.
+    const members = Array.from({ length: 2000 }, () => randomUUID());
+    await mark({ members }).expect(204);
+    await mark({ members: [...members, 'one-more'] }).expect(400);
+
+    await mark({}).expect(204);
+    const after = (await feed(org.admin.token)).find((n) => n.id === low.id);
+    expect(after?.unread).toBe(false);
+  });
+
   it('forgets the marks with their user', async () => {
     const org = await world();
     const leaver = await sign(org.id, OrgRole.ADMIN);

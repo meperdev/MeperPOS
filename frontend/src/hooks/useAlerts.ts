@@ -74,6 +74,9 @@ export interface AlertsFeed {
 const NO_ALERTS: AppAlert[] = [];
 const NO_CATEGORIES: AlertCategory[] = [];
 
+/** The same limit as the server's `alerts.dto.ts`. */
+const MEMBERS_MAX = 2000;
+
 /**
  * The alert feed is owned by the backend.
  *
@@ -146,7 +149,8 @@ export function useAlerts(options: { askOnMount?: boolean } = {}): AlertsFeed {
         notices: seen.map(({ id, revision, members }) => ({
           id,
           revision,
-          members,
+          // Too many for one request: the server compares the revision then.
+          members: members && members.length <= MEMBERS_MAX ? members : undefined,
         })),
       }),
     onMutate: async ({ seen }) => {

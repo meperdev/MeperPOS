@@ -23,8 +23,11 @@ export const ALERT_IDS: readonly string[] = [
   'tasks:overdue',
 ];
 
-/** The low set of a very large catalog still fits; more is not a real notice. */
-const MEMBERS_MAX = 5000;
+/**
+ * What fits in a request. The client sends no members for a larger set, and the
+ * mark is compared by its revision.
+ */
+const MEMBERS_MAX = 2000;
 
 /** One notice as the person saw it. */
 export class ReadNoticeDto {
@@ -35,7 +38,7 @@ export class ReadNoticeDto {
   @MaxLength(64)
   revision: string;
 
-  // Absent, not null: a notice that does not stand for a set sends none.
+  // Absent, not null: a notice without a set, or with one too large, sends none.
   @ValidateIf((_, value) => value !== undefined)
   @IsArray()
   @ArrayMaxSize(MEMBERS_MAX)

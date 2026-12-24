@@ -45,7 +45,8 @@ export function isUnread(
   mark: ReadMark | undefined,
 ): boolean {
   if (!mark) return true;
-  if (notice.members) {
+  // A mark without members: the set was too large to send, its revision stands.
+  if (notice.members && mark.members.length > 0) {
     return notice.members.some((member) => !mark.members.includes(member));
   }
   return mark.revision !== notice.revision;
@@ -73,7 +74,8 @@ export function followFeed<Mark extends ReadMark>(
         notice.members?.includes(member),
       );
       if (members.length < mark.members.length) {
-        trimmed.push({ mark, members });
+        if (members.length === 0) solved.push(mark);
+        else trimmed.push({ mark, members });
       }
     }
   }

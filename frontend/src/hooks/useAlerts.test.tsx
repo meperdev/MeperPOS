@@ -264,6 +264,20 @@ describe("read marks kept on the server", () => {
     );
   });
 
+  it("sends only the revision of a set too large for one request", async () => {
+    vi.mocked(api.post).mockResolvedValue(posted());
+    const members = Array.from({ length: 2001 }, (_, i) => `p${i}`);
+    await openBell([{ ...lowStock, members }]);
+
+    markAll();
+
+    await waitFor(() =>
+      expect(api.post).toHaveBeenCalledWith("/alerts/read", {
+        notices: [{ id: "stock:low", revision: "abc123", members: undefined }],
+      }),
+    );
+  });
+
   it("sends nothing when an already read notice is opened", async () => {
     await openBell([tasks]);
 
