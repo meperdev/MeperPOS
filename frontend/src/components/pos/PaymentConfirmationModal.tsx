@@ -205,7 +205,7 @@ export function PaymentConfirmationModal({
                     )}
                   </div>
                   <div className="flex-1 min-w-0">
-                    <h4 className="font-medium text-foreground text-sm truncate">
+                    <h4 className="font-medium text-foreground text-sm break-words">
                       {item.product.name}
                     </h4>
                     <div className="flex items-center gap-2 mt-1">
@@ -215,7 +215,7 @@ export function PaymentConfirmationModal({
                       {item.discountAmount > 0 && (
                         <Badge variant="success" className="text-[13px]">
                           -{formatCurrency(item.discountAmount)}
-                          {item.discountPercent ? ` (${item.discountPercent}%)` : ""}
+                          {item.discountPercent ? ` (${item.discountPercent.toLocaleString("es-CO")}%)` : ""}
                         </Badge>
                       )}
                     </div>
