@@ -80,6 +80,14 @@ Checks, in `frontend/`: `npx vitest run <files>`, `npm run test`, `npm run lint:
 - S28 payroll: employee names, money and the kind of payment are whole in cards and metrics at every width; the balance appears once per card; the table folds to fit 704px. A failed or pending employees request never reads as "Empleado sin nombre". Dates as `dd/mm/yyyy` and money with ",00" stay (deliberate).
 - S29 loans: amounts, balances and names are whole; balance and paid amount appear once per card ("me espere los prestamos como cards, mas lindo que una grilla": cards stay and stay the default). The table folds to fit 704px. Cards and rows work with the keyboard. Status and search only look at the current page, because the server does not filter them: the copy says so and never claims there are no loans. The history shows the newest events (today it stops at the 20 oldest). A settled balance has no warning color.
 - S30 employees and transfers: names, phones, dates and routes whole in cards; status only when it is not the normal one in employees; empty values are not printed as "Sin registrar" lines; no tinted tiles. Shift money uses `CurrencyInput`. Tables fold to fit 704px. Transfers: "2 ítems · 70 und." without a label repeating it, no "Limpiar" in the filter bar (the "Todas" options already do it), but an empty filtered result offers to clear. Failed sites, summaries and product searches say so with retry.
+- S31 (T9, all): S12.2, S12.4, S12.5 and S26 apply. A page whose request fails says so with retry and never loads forever. One primary action per view. Copy uses "tú". Raw enum values are never printed.
+- S32 POS screen (user, earlier: "al menos de 4 columnas" for products, "que no parezcan chubbys"): site and register share one compact row with the title, not two full rows; at 1440px with the sidebar open products show 4 columns and at least 8 products at 1000px of height, with whole prices. At 1024px the cart title and its buttons do not overlap. The customer picker searches every customer through the server (today it only looks at the 10 newest) and works with the keyboard. A category or service filter without products says so and offers to clear it.
+- S33 POS payment: the summary adds up line by line: subtotal before discounts, minus every discount (per line and for the sale), plus taxes, equals the total. Today the subtotal is already net and the same discount is printed again. A line that is zero is not printed. The amounts charged and sent do not change. The receipt dialog uses divided rows and names a sale without payments correctly.
+- S34 POS cart: names readable on two lines, amounts never cut, percentages with es-CO decimals. Sizes, controls and the approved segmented payment control stay.
+- S35 sites: each register shows its name; its actions fit the card at every width (today the name is invisible and the buttons cover the next card). A failed or pending registers request is not "Sin cajas". Empty address and phone are not printed. Site names whole.
+- S36 settings: general, invoicing and purchase orders stop loading forever when their request fails. A failed import is never shown as a success and an import without news is neutral. Billing payment dates and WhatsApp report dates show their calendar day, and "today" is the day in Bogotá. Team is a section of settings, not a page inside a page; names and emails whole; "Inactivo" is neutral. A failed team request is not "No hay usuarios".
+- S37 admin: plan and billing status in Spanish and once per view; no sideways scroll at 390px; a failed change of status, plan, role or data says so; a failed request is not "no encontrada"; counters do not show 0 while loading or failed.
+- S38 small pages: the sale detail follows the purchase order detail (divided facts, "N°"); alert names and SKUs whole; the profile status comes from the account, or is not shown; login, register and organization choice only change where S12 or S31 is broken.
 
 Constraints (project rules, they win over any skill default):
 - `AGENTS.md` and `docs/design-system/POLISH_DECISIONS_2026_11.md`: palette tokens, 12px type floor, proportional dates, tabular money, sentence case Spanish copy, no gradients, no hover scale, no `transition-all`, no backdrop blur.
@@ -111,7 +119,13 @@ Constraints (project rules, they win over any skill default):
 - [x] T8c (S12, S26, S29): loans. Route: worker. Commit 9916c77c.
 - [x] T8d (S12, S26, S30): employees. Route: worker. Commit df8dcb07.
 - [x] T8e (S12, S30): transfers. Route: worker. Commit a3205807.
-- [ ] T9 (S2): POS, locations, settings, admin. Status: blocked until `feat/suscripciones-cierre` is merged into master.
+- [ ] T9a (S31-S33): POS screen and dialogs. Route: worker. Status: in progress.
+- [ ] T9b (S34): POS cart pieces. Route: worker. Status: in progress.
+- [ ] T9c (S31, S35): sites. Route: worker. Status: in progress.
+- [ ] T9d (S31, S36): settings forms, data and WhatsApp. Route: worker. Status: in progress.
+- [ ] T9e (S31, S36): team and billing. Route: worker. Status: in progress.
+- [ ] T9f (S31, S37): admin. Route: worker. Status: in progress.
+- [ ] T9g (S31, S38): sale detail, alerts, profile, access pages. Route: worker. Status: in progress.
 
 ## Log
 
@@ -146,3 +160,5 @@ Constraints (project rules, they win over any skill default):
 - L29 (e2e smoke on 3bb4a0d4, production build, own database on 55434): 7 of 7 passed, login, cash sale listed in /sales, lost-response replay, product creation and session restore included.
 - L30 (user: "Bueno continua", "Ya continua"): native reviews approved without findings, session fix (risk, resilience, reliability; lineage review-a11b8403a339abab) and scroll lock with page sizing 05477f70..2009af56 (reliability, resilience; lineage review-84dd01c41b9f8385). Urgent fixes published as their own PRs: #435 (purchase order lines) and the session fix, both with the e2e smoke or focused tests green locally. GitHub Actions does not start jobs since about 2026-12-14: "your account is locked due to a billing issue".
 - L31 (delivery plan for this branch): chained PRs by section, cut at commit boundaries: dashboard ..a8d4c5c8; shared scroll lock and page sizing ..2009af56 plus 36d9c413; sales, customers, suppliers and categories ..6bdb2cfa; purchase orders, expenses and reports ..bbbcc9ae; inventory ..41367c4b; tasks, payroll, loans, employees and transfers to the tip. Held until CI can run and the user has looked at the screens.
+- L32 (user, verbatim): "Mergealo y continúa". PRs #435 and #436 cannot be merged yet: master requires four checks, enforced for admins too, and GitHub starts no job because of billing. The protection is not bypassed. T9 no longer waits for the merge of `feat/suscripciones-cierre`: this branch, `feat/ui-mejoras-operacion`, joins it with `feat/ui-mejoras` locally (c718e3aa, no conflicts).
+- L33 (evidence for S31-S38): `/tmp/ui-mejoras/shots/op-antes`, preview on ports 3300 and 3301 with its own database (55435).
