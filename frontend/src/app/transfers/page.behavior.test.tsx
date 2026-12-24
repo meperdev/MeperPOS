@@ -39,6 +39,14 @@ const {
   };
 });
 
+// The hooks below are doubles, so there is no query client to provide.
+vi.mock("@tanstack/react-query", async () => ({
+  ...(await vi.importActual<typeof import("@tanstack/react-query")>(
+    "@tanstack/react-query",
+  )),
+  useQueryClient: () => ({ refetchQueries: vi.fn() }),
+}));
+
 vi.mock("@/components/layout/DashboardLayout", () => ({
   DashboardLayout: ({ children }: { children: ReactNode }) => <>{children}</>,
 }));
@@ -520,5 +528,129 @@ describe("transfers page", () => {
     expect(
       screen.getByRole("button", { name: "Reintentar" }),
     ).toBeInTheDocument();
+  });
+});
+
+const LONG_SITE = "Sucursal Centro Comercial Los Molinos local 214";
+
+/** Utility classes painted as a surface at rest, variants left out. */
+const tinted = (root: Element) =>
+  Array.from(root.querySelectorAll("*")).filter((node) =>
+    Array.from(node.classList).some((name) => name.startsWith("bg-muted")),
+  );
+
+describe("transfers cards and table layout (S12, S30)", () => {
+  const twoLines = () =>
+    makeTransfer({
+      fromLocation: { id: "site-a", name: LONG_SITE, type: "STORE" },
+      items: [
+        { id: "item-1", productId: "prod-1", quantity: 40 },
+        { id: "item-2", productId: "prod-2", quantity: 30 },
+      ] as StockTransfer["items"],
+    });
+
+  it("keeps the date and both site names whole in a card", () => {
+    state.transfers = [twoLines()];
+    render(<TransfersPage />);
+
+    const card = screen.getByRole("button", { name: "Ver transferencia TR-7" });
+    expect(card.querySelector(".truncate")).toBeNull();
+    expect(within(card).getByText("De").nextElementSibling).toHaveTextContent(
+      LONG_SITE,
+    );
+    expect(within(card).getByText("a").nextElementSibling).toHaveTextContent(
+      "Bodega norte",
+    );
+    expect(within(card).getByText(/2026/)).toBeInTheDocument();
+  });
+
+  it("keeps both site names whole in the detail route", async () => {
+    const user = userEvent.setup();
+    state.transfers = [twoLines()];
+    render(<TransfersPage />);
+
+    const dialog = await openDetail(user);
+    expect(within(dialog).getByText(LONG_SITE)).not.toHaveClass("truncate");
+  });
+
+  it("states items and units once, with no label and no tinted tiles", () => {
+    state.transfers = [twoLines()];
+    render(<TransfersPage />);
+
+    const card = screen.getByRole("button", { name: "Ver transferencia TR-7" });
+    expect(within(card).getByText("2 ítems").parentElement).toHaveTextContent(
+      "2 ítems·70 und.",
+    );
+    expect(within(card).queryByText("Ítems")).toBeNull();
+    expect(tinted(card)).toEqual([]);
+    expect(card.querySelector("svg.lucide-arrow-left-right")).toBeNull();
+  });
+
+  it("folds the date under the number below xl so the table fits 704px", () => {
+    state.transfers = [twoLines()];
+    window.localStorage.setItem(VIEW_MODE_KEY, "table");
+    render(<TransfersPage />);
+
+    const table = screen.getByRole("table");
+    expect(table.className).not.toMatch(/min-w-/);
+    expect(table.querySelector(".truncate")).toBeNull();
+
+    const [number, , , items, date] = within(table).getAllByRole("cell");
+    expect(within(number).getByText(/2026/)).toHaveClass("xl:hidden");
+    expect(date).toHaveClass("hidden", "xl:table-cell");
+    expect(
+      within(table).getByRole("columnheader", { name: "Fecha" }),
+    ).toHaveClass("hidden", "xl:table-cell");
+    expect(
+      within(table).getByRole("columnheader", { name: "Ítems" }),
+    ).toHaveClass("text-right", "tabular-nums");
+    expect(items).toHaveClass("text-right", "tabular-nums");
+  });
+
+  it("ends the table card at its last row", () => {
+    window.localStorage.setItem(VIEW_MODE_KEY, "table");
+    render(<TransfersPage />);
+
+    const card = screen.getByRole("table").parentElement?.parentElement;
+    expect(card).not.toHaveClass("flex-1");
+  });
+
+  it("lets the site filter shrink so the view toggle stays on its row", () => {
+    render(<TransfersPage />);
+
+    const select = screen.getByRole("button", { name: "Todas las sedes" });
+    expect(select.parentElement).toHaveClass("sm:flex-[1_1_11rem]", "sm:max-w-52");
+  });
+
+  it("offers no clear button beside filters that already have an all option", async () => {
+    const user = userEvent.setup();
+    render(<TransfersPage />);
+
+    await user.click(screen.getByRole("button", { name: "Recibidas" }));
+
+    expect(screen.queryByRole("button", { name: /Limpiar/ })).toBeNull();
+  });
+
+  it("offers to clear the filters of an empty result", async () => {
+    const user = userEvent.setup();
+    state.transfers = [];
+    render(<TransfersPage />);
+    expect(screen.queryByRole("button", { name: /Limpiar/ })).toBeNull();
+
+    await user.click(screen.getByRole("button", { name: "Recibidas" }));
+    await user.click(screen.getByRole("button", { name: "Todas las sedes" }));
+    await user.click(await screen.findByRole("option", { name: "Bodega norte" }));
+    await user.click(screen.getByRole("button", { name: "Limpiar filtros" }));
+
+    await waitFor(() =>
+      expect(useTransfersMock).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          status: undefined,
+          siteId: undefined,
+          page: 1,
+        }),
+      ),
+    );
+    expect(screen.getByText("Sin transferencias todavía")).toBeInTheDocument();
   });
 });
