@@ -43,7 +43,6 @@ import {
   Trash2,
   FolderTree,
   Package,
-  Percent,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { ViewModeToggle } from "@/components/ui/ViewModeToggle";
@@ -61,16 +60,6 @@ import {
 import type { Category } from "@/types";
 import { useToast } from "@/contexts/ToastContext";
 import { getApiErrorMessage } from "@/lib/api";
-
-/** Category identity tones: brand hues only, cycled by position. */
-const CATEGORY_ICON_TONES = [
-  "border-primary/30 bg-primary/10 text-primary-text",
-  "border-accent/30 bg-accent/10 text-accent",
-  "border-success/30 bg-success/10 text-success-text",
-  "border-warning/30 bg-warning/10 text-warning-text",
-  "border-info/30 bg-info/10 text-info-text",
-  "border-danger/30 bg-danger/10 text-danger-text",
-] as const;
 
 /** Table view: a dense list keeps the page it always had. */
 const TABLE_PAGE_SIZE = 10;
@@ -121,6 +110,7 @@ export default function CategoriesPage() {
     data,
     isLoading,
     isFetching,
+    isPlaceholderData,
     isError: categoriesFailed,
     error: categoriesError,
     refetch: refetchCategories,
@@ -275,20 +265,36 @@ export default function CategoriesPage() {
             rows={6}
             label="Cargando categorías..."
           />
-        ) : isLoading ? null : categories.length === 0 ? (
-          <EmptyState
-            icon={<FolderTree className="w-5 h-5 text-muted-foreground" />}
-            title={
-              search
-                ? "Sin resultados para tu búsqueda"
-                : "No hay categorías registradas"
-            }
-            subtitle={
-              search
-                ? "Prueba con otro término o limpia el filtro de búsqueda."
-                : "Crea la primera categoría para estructurar tu catálogo."
-            }
-          />
+        ) : // An empty answer kept from the previous search proves nothing yet.
+        isLoading || (isPlaceholderData && !search && categories.length === 0) ? null : categories.length === 0 ? (
+          <div className="flex min-h-[200px] flex-col items-center justify-center gap-3">
+            <EmptyState
+              icon={<FolderTree className="w-5 h-5 text-muted-foreground" />}
+              title={
+                search
+                  ? "Sin resultados para tu búsqueda"
+                  : "No hay categorías registradas"
+              }
+              subtitle={
+                search
+                  ? "Prueba con otro término o limpia el filtro de búsqueda."
+                  : "Crea la primera categoría para estructurar tu catálogo."
+              }
+              className="min-h-0"
+            />
+            {search && (
+              <Button
+                variant="secondary"
+                size="sm"
+                onClick={() => {
+                  setPage(1);
+                  setSearch("");
+                }}
+              >
+                Limpiar filtros
+              </Button>
+            )}
+          </div>
         ) : (
           <>
             {viewMode === "grid" ? (
@@ -303,7 +309,7 @@ export default function CategoriesPage() {
                   isFetching && COLLECTION_PENDING_OPACITY_CLASS,
                 )}
               >
-                {categories.map((category, i) => {
+                {categories.map((category) => {
                   const count = category.productCount ?? 0;
                   return (
                     <div
@@ -321,7 +327,7 @@ export default function CategoriesPage() {
                         {/* Card Header */}
                         <div className="flex items-start justify-between gap-2 mb-2">
                           <div className="flex items-center gap-2 min-w-0">
-                            <div className={cn("flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border", CATEGORY_ICON_TONES[i % CATEGORY_ICON_TONES.length])}>
+                            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-border/70 bg-muted/60 text-muted-foreground">
                               <FolderTree className="w-4 h-4" />
                             </div>
                             <h3 className="text-sm font-semibold text-foreground leading-snug line-clamp-2">
@@ -386,7 +392,6 @@ export default function CategoriesPage() {
 
                         {category.defaultTaxRate != null ? (
                           <span className="inline-flex shrink-0 items-center gap-0.5 whitespace-nowrap px-2 py-0.5 rounded-md text-xs font-medium bg-muted/50 text-foreground border border-border/70 tabular-nums">
-                            <Percent className="w-2.5 h-2.5" />
                             {category.defaultTaxRate}%
                           </span>
                         ) : (
@@ -402,7 +407,7 @@ export default function CategoriesPage() {
             ) : (
               <div
                 className={cn(
-                  "w-full rounded-xl border border-border/70 bg-card shadow-2xs overflow-hidden flex-1",
+                  "w-full rounded-xl border border-border/70 bg-card shadow-2xs overflow-hidden",
                   COLLECTION_CONTENT_ENTER_CLASSES,
                   COLLECTION_PENDING_CLASSES,
                   isFetching && COLLECTION_PENDING_OPACITY_CLASS,
@@ -414,10 +419,10 @@ export default function CategoriesPage() {
                       <TableRow>
                         <TableCell as="th">Categoría</TableCell>
                         <TableCell as="th">Descripción</TableCell>
-                        <TableCell as="th" className="text-right">
+                        <TableCell as="th" numeric>
                           Productos
                         </TableCell>
-                        <TableCell as="th" className="text-right">
+                        <TableCell as="th" numeric>
                           Impuesto por defecto
                         </TableCell>
                         <TableCell as="th" className="text-right">
@@ -426,7 +431,7 @@ export default function CategoriesPage() {
                       </TableRow>
                     </TableHeader>
                     <tbody>
-                      {categories.map((category, i) => {
+                      {categories.map((category) => {
                         const count = category.productCount ?? 0;
                         return (
                           <TableRow
@@ -436,7 +441,7 @@ export default function CategoriesPage() {
                           >
                             <TableCell>
                               <div className="flex items-center gap-2">
-                                <div className={cn("flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border", CATEGORY_ICON_TONES[i % CATEGORY_ICON_TONES.length])}>
+                                <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-border/70 bg-muted/60 text-muted-foreground">
                                   <FolderTree className="w-3.5 h-3.5" />
                                 </div>
                                 <button
@@ -463,35 +468,24 @@ export default function CategoriesPage() {
                             </span>
                           )}
                         </TableCell>
-                        <TableCell className="text-right">
-                          <div
-                            className="inline-flex justify-end"
-                            onClick={(e) => e.stopPropagation()}
+                        <TableCell numeric>
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setProductsCategory(category);
+                            }}
+                            className="inline-flex h-9 min-w-9 items-center justify-end rounded-sm text-sm text-foreground underline decoration-border underline-offset-4 hover:decoration-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 focus-visible:ring-offset-1 focus-visible:ring-offset-background"
+                            aria-label={`Ver productos de ${category.name}`}
                           >
-                            <button
-                              type="button"
-                              onClick={() => setProductsCategory(category)}
-                              className="inline-flex items-center gap-1.5 rounded-md border border-border/70 bg-muted/35 px-2.5 py-1 text-xs font-medium text-muted-foreground transition-colors hover:border-border hover:bg-muted/70 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 focus-visible:ring-offset-1 focus-visible:ring-offset-background"
-                              aria-label={`Ver productos de ${category.name}`}
-                            >
-                              <Package className="w-3.5 h-3.5 shrink-0 opacity-75" />
-                              <span className="font-semibold text-foreground tabular-nums">
-                                {count}
-                              </span>
-                              <span>
-                                {count === 1 ? "producto" : "productos"}
-                              </span>
-                            </button>
-                          </div>
+                            {count}
+                          </button>
                         </TableCell>
-                        <TableCell className="text-right">
+                        <TableCell numeric>
                           {category.defaultTaxRate != null ? (
-                            <span className="inline-flex items-center gap-0.5 px-2 py-0.5 rounded-md text-xs font-medium bg-muted/50 text-foreground border border-border/70 tabular-nums">
-                              <Percent className="w-2.5 h-2.5" />
-                              {category.defaultTaxRate}%
-                            </span>
+                            `${category.defaultTaxRate}%`
                           ) : (
-                            <span className="inline-flex items-center px-2 py-0.5 rounded-md text-xs text-muted-foreground bg-muted/40 border border-border/60">
+                            <span className="text-[13px] text-muted-foreground">
                               Sin impuesto
                             </span>
                           )}
