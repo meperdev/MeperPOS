@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 
@@ -11,6 +11,8 @@ vi.mock("@/components/layout/DashboardLayout", () => ({
 
 vi.mock("@/hooks/useAlertNotifications", () => ({
   useAlertNotifications: (params: unknown) => historyMock(params),
+  // The other view of the page, not under test here.
+  useAlertHistory: () => ({ data: undefined, isError: false, refetch: vi.fn() }),
 }));
 
 vi.mock("@/hooks/useAlerts", () => ({
@@ -32,6 +34,12 @@ vi.mock("@/contexts/AuthContext", () => ({
 }));
 
 import AlertHistoryPage from "./page";
+
+/** The WhatsApp deliveries are the page's second view. */
+function renderDeliveries() {
+  render(<AlertHistoryPage />);
+  fireEvent.click(screen.getByRole("button", { name: "Avisos de WhatsApp" }));
+}
 
 const item = {
   id: "e1",
@@ -72,10 +80,10 @@ describe("AlertHistoryPage", () => {
   it("says in plain words what happened to which product", () => {
     historyMock.mockReturnValue(page());
 
-    render(<AlertHistoryPage />);
+    renderDeliveries();
 
     expect(
-      screen.getByRole("heading", { name: "Historial de stock bajo" }),
+      screen.getByRole("heading", { name: "Avisos de WhatsApp", level: 2 }),
     ).toBeInTheDocument();
     expect(screen.getByRole("listitem")).toHaveTextContent(
       "Se envió por WhatsApp el aviso de Café molido 500 g",
@@ -85,7 +93,7 @@ describe("AlertHistoryPage", () => {
   it("counts the whole history next to the title, not just the loaded page", () => {
     historyMock.mockReturnValue(meta());
 
-    render(<AlertHistoryPage />);
+    renderDeliveries();
 
     expect(screen.getByText("21 eventos")).toBeInTheDocument();
   });
@@ -100,7 +108,7 @@ describe("AlertHistoryPage", () => {
       }),
     );
 
-    render(<AlertHistoryPage />);
+    renderDeliveries();
 
     expect(screen.getByRole("heading", { name: "Hoy" })).toBeInTheDocument();
   });
@@ -108,7 +116,7 @@ describe("AlertHistoryPage", () => {
   it("links the product to the inventory catalog", () => {
     historyMock.mockReturnValue(page());
 
-    render(<AlertHistoryPage />);
+    renderDeliveries();
 
     expect(
       screen.getByRole("link", { name: "Café molido 500 g en inventario" }),
@@ -127,7 +135,7 @@ describe("AlertHistoryPage", () => {
       }),
     );
 
-    render(<AlertHistoryPage />);
+    renderDeliveries();
 
     expect(screen.getByRole("listitem")).toHaveTextContent(
       "No se pudo enviar por WhatsApp el aviso de Café molido 500 g",
@@ -138,7 +146,7 @@ describe("AlertHistoryPage", () => {
   it("asks the server for the selected kind and resets the page", async () => {
     historyMock.mockReturnValue(meta());
 
-    render(<AlertHistoryPage />);
+    renderDeliveries();
 
     expect(historyMock).toHaveBeenLastCalledWith({ page: 1, limit: 20 });
     await userEvent.click(screen.getByRole("button", { name: "Fallidas" }));
@@ -156,7 +164,7 @@ describe("AlertHistoryPage", () => {
       }),
     );
 
-    render(<AlertHistoryPage />);
+    renderDeliveries();
 
     expect(screen.getByText("Sin eventos de stock bajo todavía")).toBeInTheDocument();
     expect(
@@ -174,7 +182,7 @@ describe("AlertHistoryPage", () => {
       }),
     );
 
-    render(<AlertHistoryPage />);
+    renderDeliveries();
     await userEvent.click(screen.getByRole("button", { name: "Fallidas" }));
 
     expect(screen.getByText("Sin eventos con este filtro")).toBeInTheDocument();
@@ -189,7 +197,7 @@ describe("AlertHistoryPage", () => {
     const refetch = vi.fn();
     historyMock.mockReturnValue(page({ isError: true, data: undefined, refetch }));
 
-    render(<AlertHistoryPage />);
+    renderDeliveries();
 
     expect(
       screen.getByText("No se pudo cargar el historial de stock bajo."),

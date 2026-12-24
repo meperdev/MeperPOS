@@ -11,7 +11,10 @@ import {
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { ReactNode } from "react";
 
-vi.mock("@/lib/api", () => ({ api: { get: vi.fn() } }));
+vi.mock("@/lib/api", () => ({ api: { get: vi.fn(), post: vi.fn() } }));
+vi.mock("@/contexts/ToastContext", () => ({
+  useToast: () => ({ error: vi.fn() }),
+}));
 
 const authState = vi.hoisted(() => ({
   user: {
@@ -63,10 +66,49 @@ const eventNamed = (id: string, name: string) => ({
 
 type Answer = () => Promise<unknown>;
 
+/** What the fake server has stored as read. */
+let read: Set<string>;
+
 const feedOf =
   (data: unknown, headers: Record<string, string> = {}): Answer =>
   () =>
-    Promise.resolve({ data, headers });
+    Promise.resolve({
+      data: (data as Array<{ id: string }>).map((notice) => ({
+        ...notice,
+        unread: !read.has(notice.id),
+      })),
+      headers,
+    });
+
+const record = (overrides: Record<string, unknown> = {}) => ({
+  id: "rec-1",
+  category: "stock",
+  title: "Café molido 500 g",
+  detail: "Quedó con stock bajo.",
+  href: "/inventory?filter=lowStock",
+  openedAt: new Date().toISOString(),
+  resolvedAt: null,
+  ...overrides,
+});
+const SINCE = "2026-12-03T15:00:00.000Z";
+const recordsOf =
+  (
+    data: unknown[],
+    { page = 1, total = data.length, since = SINCE as string | null } = {},
+  ): Answer =>
+  () =>
+    Promise.resolve({
+      data: {
+        data,
+        meta: {
+          total,
+          page,
+          limit: 20,
+          totalPages: Math.ceil(total / 20),
+          since,
+        },
+      },
+    });
 const historyOf =
   (items: unknown[], page = 1, total = items.length): Answer =>
   () =>
@@ -82,6 +124,7 @@ const fails: Answer = () => Promise.reject(new Error("down"));
 /** What the server answers, per endpoint; a test swaps either one. */
 let feed: Answer;
 let history: (path: string) => Promise<unknown>;
+let records: (path: string) => Promise<unknown>;
 let client: QueryClient;
 
 const mount = (ui: ReactNode = <AlertHistoryPage />) =>
@@ -89,7 +132,15 @@ const mount = (ui: ReactNode = <AlertHistoryPage />) =>
 
 const now = () => screen.getByRole("region", { name: "Ahora" });
 const stockHistory = () =>
-  screen.getByRole("region", { name: "Historial de stock bajo" });
+  screen.getByRole("region", { name: "Avisos de WhatsApp" });
+const allHistory = () => screen.getByRole("region", { name: "Historial" });
+const view = (name: "Historial" | "Avisos de WhatsApp") =>
+  fireEvent.click(screen.getByRole("button", { name }));
+/** The page opened on its WhatsApp deliveries, the second view. */
+const mountDeliveries = () => {
+  mount();
+  view("Avisos de WhatsApp");
+};
 const bell = () => screen.getByRole("button", { name: /^Notificaciones/ });
 
 beforeEach(() => {
@@ -98,12 +149,23 @@ beforeEach(() => {
   client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   feed = feedOf(notices);
   history = historyOf([eventNamed("e1", "Café")]);
+  records = recordsOf([record()]);
+  read = new Set();
+  vi.mocked(api.post).mockReset();
+  vi.mocked(api.post).mockImplementation((_path: string, body: unknown) => {
+    for (const { id } of (body as { notices: Array<{ id: string }> }).notices) {
+      read.add(id);
+    }
+    return Promise.resolve({ data: undefined }) as ReturnType<typeof api.post>;
+  });
   vi.mocked(api.get).mockReset();
   vi.mocked(api.get).mockImplementation(
     (path: string) =>
-      (path === "/alerts" ? feed() : history(path)) as ReturnType<
-        typeof api.get
-      >,
+      (path === "/alerts"
+        ? feed()
+        : path.startsWith("/alerts/history")
+          ? records(path)
+          : history(path)) as ReturnType<typeof api.get>,
   );
 });
 
@@ -145,7 +207,7 @@ describe("notifications page: now", () => {
       }),
     );
 
-    expect(bell()).toHaveAccessibleName("Notificaciones");
+    await waitFor(() => expect(bell()).toHaveAccessibleName("Notificaciones"));
     expect(within(now()).queryByText("Sin leer.")).not.toBeInTheDocument();
     expect(
       within(now()).queryByRole("button", { name: "Marcar todas como leídas" }),
@@ -169,9 +231,11 @@ describe("notifications page: now", () => {
       }),
     );
 
-    expect(
-      within(now()).getByRole("link", { name: /Stock bajo/ }),
-    ).not.toHaveTextContent("Sin leer");
+    await waitFor(() =>
+      expect(
+        within(now()).getByRole("link", { name: /Stock bajo/ }),
+      ).not.toHaveTextContent("Sin leer"),
+    );
     expect(
       within(now()).getByRole("link", { name: /2 tareas vencidas/ }),
     ).toHaveTextContent("Sin leer");
@@ -229,9 +293,9 @@ describe("notifications page: now", () => {
   });
 });
 
-describe("notifications page: stock history", () => {
+describe("notifications page: WhatsApp deliveries", () => {
   it("keeps the previous rows while the next filter arrives", async () => {
-    mount();
+    mountDeliveries();
     await within(stockHistory()).findByRole("link", {
       name: "Café en inventario",
     });
@@ -246,7 +310,7 @@ describe("notifications page: stock history", () => {
 
   it("does not call a filter empty before its rows arrive", async () => {
     history = historyOf([]);
-    mount();
+    mountDeliveries();
     await within(stockHistory()).findByText(
       "Sin eventos de stock bajo todavía",
     );
@@ -269,7 +333,7 @@ describe("notifications page: stock history", () => {
         path.includes("page=2") ? 2 : 1,
         21,
       )();
-    mount();
+    mountDeliveries();
     await within(stockHistory()).findByRole("link", {
       name: "Café en inventario",
     });
@@ -290,7 +354,7 @@ describe("notifications page: stock history", () => {
   });
 
   it("refreshes both parts and shows that it is working", async () => {
-    mount();
+    mountDeliveries();
     await within(now()).findByText("Stock bajo");
     await within(stockHistory()).findByText("Café");
     vi.mocked(api.get).mockClear();
@@ -319,7 +383,7 @@ describe("notifications page: one part never hides the other", () => {
     ["is loading", never, "Cargando notificaciones…"],
   ])("keeps the history when the feed %s", async (_, answer, text) => {
     feed = answer;
-    mount();
+    mountDeliveries();
 
     expect(await within(now()).findByText(text)).toBeInTheDocument();
     expect(
@@ -332,7 +396,7 @@ describe("notifications page: one part never hides the other", () => {
     ["is loading", never, "Cargando historial…"],
   ])("keeps the notices when the history %s", async (_, answer, text) => {
     history = answer;
-    mount();
+    mountDeliveries();
 
     expect(
       await within(stockHistory()).findByText(text),
@@ -340,5 +404,180 @@ describe("notifications page: one part never hides the other", () => {
     expect(
       await within(now()).findByText("Stock bajo"),
     ).toBeInTheDocument();
+  });
+});
+
+describe("notifications page: history", () => {
+  const resolved = record({
+    id: "rec-2",
+    category: "tasks",
+    title: "Tarea vencida",
+    detail: "Tenía la fecha límite pasada.",
+    href: "/tasks",
+    openedAt: "2026-12-01T15:05:00.000Z",
+    resolvedAt: "2026-12-02T21:21:00.000Z",
+  });
+
+  it("lists every kind by day, with when it appeared and whether it was solved", async () => {
+    records = recordsOf([record(), resolved]);
+    mount();
+
+    const region = within(allHistory());
+    expect(
+      await region.findByRole("heading", { name: "Hoy" }),
+    ).toBeInTheDocument();
+    expect(
+      region.getByRole("heading", { name: "1 de diciembre de 2026" }),
+    ).toBeInTheDocument();
+    const [pending, solved] = region.getAllByRole("listitem");
+    expect(pending).toHaveTextContent("Café molido 500 g");
+    expect(pending).toHaveTextContent(/Apareció .*Sigue pendiente/);
+    expect(solved).toHaveTextContent(
+      /Apareció 10:05 a\. m\..*Resuelto 2 dic 2026, 4:21 p\. m\./,
+    );
+    expect(solved).not.toHaveTextContent("Sigue pendiente");
+    expect(
+      within(pending).getByRole("link", { name: "Café molido 500 g" }),
+    ).toHaveAttribute("href", "/inventory?filter=lowStock");
+    expect(region.getByText("2 registros")).toBeInTheDocument();
+  });
+
+  it("links an item only where the role can enter", async () => {
+    authState.user = {
+      id: "u1",
+      role: "INVENTORY_USER",
+      organizationId: "org-1",
+    };
+    records = recordsOf([
+      record({ category: "loans", title: "Préstamo vencido", href: "/loans" }),
+    ]);
+    mount();
+
+    expect(
+      await within(allHistory()).findByText("Préstamo vencido"),
+    ).toBeInTheDocument();
+    expect(within(allHistory()).queryByRole("link")).not.toBeInTheDocument();
+  });
+
+  it.each([
+    [
+      "ADMIN",
+      ["Todas", "Facturación", "Límites", "Inventario", "Préstamos", "Tareas"],
+    ],
+    ["INVENTORY_USER", ["Todas", "Inventario", "Préstamos", "Tareas"]],
+  ])("offers %s the kinds it sees in the bell", async (role, labels) => {
+    authState.user = { id: "u1", role, organizationId: "org-1" };
+    mount();
+
+    const filter = await within(allHistory()).findByRole("group");
+    expect(
+      within(filter)
+        .getAllByRole("button")
+        .map((button) => button.textContent),
+    ).toEqual(labels);
+  });
+
+  it("filters and pages on the server, keeping the rows meanwhile", async () => {
+    records = (path) =>
+      recordsOf([record()], {
+        page: path.includes("page=2") ? 2 : 1,
+        total: 21,
+      })();
+    mount();
+    await within(allHistory()).findByText("Café molido 500 g");
+
+    fireEvent.click(screen.getByRole("button", { name: "Siguiente" }));
+    await waitFor(() =>
+      expect(api.get).toHaveBeenCalledWith("/alerts/history?page=2&limit=20"),
+    );
+    records = never;
+    fireEvent.click(screen.getByRole("button", { name: "Préstamos" }));
+
+    await waitFor(() =>
+      expect(api.get).toHaveBeenCalledWith(
+        "/alerts/history?page=1&limit=20&category=loans",
+      ),
+    );
+    expect(
+      within(allHistory()).getByText("Café molido 500 g"),
+    ).toBeInTheDocument();
+  });
+
+  it("says from when it records while there is nothing yet", async () => {
+    records = recordsOf([]);
+    mount();
+
+    expect(
+      await within(allHistory()).findByText(
+        "Se registra desde el 3 de diciembre de 2026",
+      ),
+    ).toBeInTheDocument();
+  });
+
+  it("says it has not started before the first review", async () => {
+    records = recordsOf([], { since: null });
+    mount();
+
+    expect(
+      await within(allHistory()).findByText(
+        "El historial aún no empieza a registrar",
+      ),
+    ).toBeInTheDocument();
+    expect(
+      within(allHistory()).queryByText(/Se registra desde/),
+    ).not.toBeInTheDocument();
+  });
+
+  it("says an empty kind comes from the filter and offers to clear it", async () => {
+    records = (path) =>
+      recordsOf(path.includes("category") ? [] : [record()])();
+    mount();
+    await within(allHistory()).findByText("Café molido 500 g");
+
+    fireEvent.click(screen.getByRole("button", { name: "Tareas" }));
+    expect(
+      await within(allHistory()).findByText("Sin registros de este tipo"),
+    ).toBeInTheDocument();
+    expect(
+      within(allHistory()).getByText(
+        "Se registra desde el 3 de diciembre de 2026.",
+      ),
+    ).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Ver todas" }));
+
+    expect(
+      await within(allHistory()).findByText("Café molido 500 g"),
+    ).toBeInTheDocument();
+  });
+
+  it("says the history failed, with a retry, and keeps the notices", async () => {
+    records = fails;
+    mount();
+
+    expect(
+      await within(allHistory()).findByText("No se pudo cargar el historial."),
+    ).toBeInTheDocument();
+    expect(await within(now()).findByText("Stock bajo")).toBeInTheDocument();
+    records = recordsOf([record()]);
+    fireEvent.click(
+      within(allHistory()).getByRole("button", { name: "Reintentar" }),
+    );
+
+    expect(
+      await within(allHistory()).findByText("Café molido 500 g"),
+    ).toBeInTheDocument();
+  });
+
+  it("asks the history again from Actualizar", async () => {
+    mount();
+    await within(allHistory()).findByText("Café molido 500 g");
+    vi.mocked(api.get).mockClear();
+
+    fireEvent.click(screen.getByRole("button", { name: "Actualizar" }));
+
+    await waitFor(() =>
+      expect(api.get).toHaveBeenCalledWith("/alerts/history?page=1&limit=20"),
+    );
+    expect(api.get).toHaveBeenCalledWith("/alerts");
   });
 });

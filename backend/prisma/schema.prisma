@@ -83,6 +83,9 @@ model Organization {
   productStockAlertEvents ProductStockAlertEvent[]
   stockTransfers     StockTransfer[]
   stockTransferItems StockTransferItem[]
+  alertRecords       AlertRecord[]
+  alertHistoryState  AlertHistoryState?
+  alertReadMarks     AlertReadMark[]
 
   @@index([status, trialEndsAt])
 }
@@ -456,6 +459,7 @@ model User {
   stockTransfersCreated StockTransfer[] @relation("StockTransferCreatedBy")
   stockTransfersReceived StockTransfer[] @relation("StockTransferReceivedBy")
   stockTransfersCancelled StockTransfer[] @relation("StockTransferCancelledBy")
+  alertReadMarks     AlertReadMark[]
 }
 
 model OrganizationUser {
@@ -1852,4 +1856,56 @@ enum ProductStockAlertEventKind {
   NOTIFIED
   FAILED
   SKIPPED
+}
+
+enum AlertCategory {
+  billing
+  limits
+  stock
+  loans
+  tasks
+}
+
+/// One item behind the bell, from when it appeared to when it was solved (S50.1).
+/// A partial unique index (migration only) keeps one open record per item.
+model AlertRecord {
+  id             String        @id @default(uuid())
+  organizationId String
+  category       AlertCategory
+  /// The product, loan or task; the limit type; the billing state.
+  itemId         String        @db.VarChar(64)
+  title          String        @db.VarChar(200)
+  detail         String        @db.VarChar(200)
+  openedAt       DateTime      @default(now())
+  resolvedAt     DateTime?
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@unique([id, organizationId])
+  @@index([organizationId, openedAt, id])
+}
+
+/// Since when an organization's alert history has been recorded.
+model AlertHistoryState {
+  organizationId String   @id
+  recordingSince DateTime @default(now())
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+}
+
+/// What one user of one organization has read of one notice of the bell (S50.3).
+model AlertReadMark {
+  organizationId String
+  userId         String
+  alertId        String   @db.VarChar(64)
+  revision       String   @db.VarChar(64)
+  /// The ids read of a notice that stands for a set (low stock).
+  members        String[]
+  updatedAt      DateTime @updatedAt
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  user         User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([organizationId, userId, alertId])
+  @@index([userId])
 }

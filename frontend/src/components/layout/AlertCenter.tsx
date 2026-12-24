@@ -12,10 +12,11 @@ import {
 } from "@/components/layout/alert-panel-geometry";
 import {
   canEnter,
+  MarkAllButton,
   NoticeRow,
   UncheckedNotice,
 } from "@/components/alerts/Notice";
-import { useReadNotices } from "@/components/alerts/read-notices";
+import { readNotices } from "@/components/alerts/read-notices";
 import { useAuth } from "@/contexts/AuthContext";
 import { useAlerts } from "@/hooks/useAlerts";
 import { Button } from "@/components/ui/Button";
@@ -49,8 +50,9 @@ export function AlertCenter({
     isAnswered,
     hasScope,
     refetch,
+    markAsRead,
   } = useAlerts();
-  const { ordered, unread, isUnread, markAsRead } = useReadNotices(alerts);
+  const { ordered, unread, marksUnknown } = readNotices(alerts);
   const unreadCount = unread.length;
   const countLabel = unreadCount > 9 ? "9+" : String(unreadCount);
 
@@ -213,19 +215,14 @@ export function AlertCenter({
                 )}
               </div>
               {unreadCount > 0 && (
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  onClick={() => {
-                    markAsRead(unread);
+                <MarkAllButton
+                  onMark={(onFailure) => {
+                    markAsRead(unread, onFailure);
                     // The button leaves with the last unread notice.
                     panelRef.current?.focus();
                   }}
                   className="-ml-3 mt-1"
-                >
-                  Marcar todas como leídas
-                </Button>
+                />
               )}
             </div>
 
@@ -235,6 +232,15 @@ export function AlertCenter({
                 onRetry={() => void refetch()}
                 className="shrink-0 border-b border-border/60 px-3.5 py-2"
               />
+            )}
+
+            {marksUnknown && (
+              <p
+                role="status"
+                className="shrink-0 border-b border-border/60 px-3.5 py-2 text-[13px] text-muted-foreground"
+              >
+                No se pudo comprobar qué ya leíste.
+              </p>
             )}
 
             {alerts.length === 0 ? (
@@ -299,8 +305,7 @@ export function AlertCenter({
                   <li key={alert.id}>
                     <NoticeRow
                       notice={alert}
-                      unread={isUnread(alert)}
-                      onRead={() => markAsRead([alert])}
+                      onRead={(onFailure) => markAsRead([alert], onFailure)}
                       onOpen={() => setOpen(false)}
                     />
                   </li>

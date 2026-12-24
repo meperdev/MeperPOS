@@ -15,6 +15,7 @@ type AlertFixture = {
   detail: string;
   href: string;
   revision: string;
+  unread?: boolean;
 };
 
 const alertsState = vi.hoisted(() => ({
@@ -53,7 +54,39 @@ function setFeed(
   };
 }
 
-vi.mock("@/hooks/useAlerts", () => ({ useAlerts: () => alertsState.current }));
+vi.mock("@/contexts/ToastContext", () => ({
+  useToast: () => ({ error: vi.fn() }),
+}));
+
+/** The ids of each request to mark notices as read. */
+const marked = vi.hoisted(() => vi.fn());
+
+// The hook owns the marks: the double answers like its optimistic update.
+vi.mock("@/hooks/useAlerts", async () => {
+  const { useReducer } = await import("react");
+  return {
+    useAlerts: () => {
+      const [, redraw] = useReducer((n: number) => n + 1, 0);
+      return {
+        ...alertsState.current,
+        markAsRead: (notices: AlertFixture[]) => {
+          const ids = notices
+            .filter((notice) => notice.unread)
+            .map((notice) => notice.id);
+          if (ids.length === 0) return;
+          marked(ids);
+          alertsState.current = {
+            ...alertsState.current,
+            alerts: alertsState.current.alerts.map((notice) =>
+              ids.includes(notice.id) ? { ...notice, unread: false } : notice,
+            ),
+          };
+          redraw();
+        },
+      };
+    },
+  };
+});
 vi.mock("@/contexts/AuthContext", () => ({
   useAuth: () => ({
     user: authState.user,
@@ -72,6 +105,7 @@ const twoAlerts: AlertFixture[] = [
     detail: "Regulariza el pago.",
     href: "/settings/billing",
     revision: "rev-billing",
+    unread: true,
   },
   {
     id: "tasks:overdue",
@@ -81,21 +115,12 @@ const twoAlerts: AlertFixture[] = [
     detail: "Tienen fecha límite pasada.",
     href: "/tasks",
     revision: "rev-tasks",
+    unread: true,
   },
 ];
 
-const LEDGER_KEY = "meperpos:alerts-seen:u1:org-1";
-
-/** Which revision of each notice this user has read. */
-const ledger = () =>
-  Object.fromEntries(
-    Object.entries(
-      JSON.parse(localStorage.getItem(LEDGER_KEY) ?? "{}") as Record<
-        string,
-        { revision: string }
-      >,
-    ).map(([id, mark]) => [id, mark.revision]),
-  );
+/** Every id asked to be marked as read, in order. */
+const sent = () => marked.mock.calls.flatMap(([ids]) => ids as string[]);
 
 const markAll = () =>
   fireEvent.click(
@@ -105,6 +130,7 @@ const markAll = () =>
 describe("AlertCenter", () => {
   beforeEach(() => {
     localStorage.clear();
+    marked.mockClear();
     setFeed({ alerts: twoAlerts });
   });
 
@@ -129,7 +155,7 @@ describe("AlertCenter", () => {
       screen.getByRole("button", { name: "Notificaciones, 2 sin leer" }),
     ).toBeInTheDocument();
     expect(screen.getAllByTestId("alert-unread-dot")).toHaveLength(2);
-    expect(ledger()).toEqual({});
+    expect(sent()).toEqual([]);
   });
 
   it("marks every notice read on request and keeps them listed", () => {
@@ -147,10 +173,7 @@ describe("AlertCenter", () => {
     expect(
       screen.queryByRole("button", { name: "Marcar todas como leídas" }),
     ).not.toBeInTheDocument();
-    expect(ledger()).toEqual({
-      "billing:past-due": "rev-billing",
-      "tasks:overdue": "rev-tasks",
-    });
+    expect(sent()).toEqual(["billing:past-due", "tasks:overdue"]);
   });
 
   it("lists unread notices first and read ones quieter", () => {
@@ -170,46 +193,6 @@ describe("AlertCenter", () => {
     );
     expect(rows[0]).toHaveTextContent("Sin leer");
     expect(rows[1]).not.toHaveTextContent("Sin leer");
-  });
-
-  it("rings again when the facts behind a seen alert change", () => {
-    render(<AlertCenter />);
-    fireEvent.click(screen.getByRole("button", { name: "Notificaciones, 2 sin leer" }));
-    markAll();
-    cleanup();
-
-    // Same alert ids; a new low-stock product changed the stock revision.
-    setFeed({
-      alerts: [
-        { ...twoAlerts[0] },
-        {
-          id: "stock:low",
-          category: "stock",
-          severity: "warning",
-          title: "Stock bajo",
-          detail: "3 productos por debajo del mínimo.",
-          href: "/inventory?filter=lowStock",
-          revision: "rev-stock-2",
-        },
-      ],
-    });
-
-    render(<AlertCenter />);
-
-    expect(
-      screen.getByRole("button", { name: "Notificaciones, 1 sin leer" }),
-    ).toBeInTheDocument();
-  });
-
-  it("does not ring again for an unchanged alert", () => {
-    render(<AlertCenter />);
-    fireEvent.click(screen.getByRole("button", { name: "Notificaciones, 2 sin leer" }));
-    markAll();
-    cleanup();
-
-    render(<AlertCenter />);
-
-    expect(screen.getByRole("button", { name: "Notificaciones" })).toBeInTheDocument();
   });
 
   it("dresses each row with a severity tile and a trailing chevron", () => {
@@ -250,7 +233,7 @@ describe("AlertCenter", () => {
     fireEvent.click(screen.getByRole("link", { name: /Suscripción vencida/ }));
 
     expect(screen.queryByRole("dialog", { name: "Notificaciones" })).not.toBeInTheDocument();
-    expect(ledger()).toEqual({ "billing:past-due": "rev-billing" });
+    expect(sent()).toEqual(["billing:past-due"]);
   });
 
   it("links to the notification history from the panel header", () => {
@@ -336,15 +319,14 @@ describe("AlertCenter", () => {
   });
 
   it("keeps both acknowledgements made in the same tick", () => {
-    // Nothing to acknowledge yet, so opening the panel writes no ledger entry.
+    // Nothing to acknowledge yet, so opening the panel marks nothing.
     setFeed();
     const { rerender } = render(<AlertCenter />);
     fireEvent.click(screen.getByRole("button", { name: "Notificaciones" }));
-    expect(ledger()).toEqual({});
+    expect(sent()).toEqual([]);
 
     // A refetch brings the alerts in while the panel is already open: two rows
-    // can now be followed before React re-renders, which is how the header and
-    // the rail (one ledger, two bells) race each other.
+    // can now be followed before React re-renders.
     setFeed({ alerts: twoAlerts });
     rerender(<AlertCenter />);
 
@@ -355,16 +337,14 @@ describe("AlertCenter", () => {
       second.click();
     });
 
-    expect(ledger()).toEqual({
-      "billing:past-due": "rev-billing",
-      "tasks:overdue": "rev-tasks",
-    });
+    expect(sent()).toEqual(["billing:past-due", "tasks:overdue"]);
   });
 });
 
 describe("AlertCenter notifications", () => {
   beforeEach(() => {
     localStorage.clear();
+    marked.mockClear();
     authState.user = { id: "u1", organizationId: "org-1", role: "ADMIN" };
     setFeed({ alerts: twoAlerts });
   });
@@ -424,43 +404,6 @@ describe("AlertCenter notifications", () => {
 
     expect(bell()).toHaveAccessibleName("Notificaciones, 3 sin leer");
     expect(screen.getByTestId("alert-badge")).toHaveTextContent(/^3$/);
-  });
-
-  it("does not inherit another user's read marks", () => {
-    render(<AlertCenter />);
-    fireEvent.click(bell());
-    markAll();
-    cleanup();
-
-    authState.user = { id: "u2", organizationId: "org-1", role: "ADMIN" };
-    render(<AlertCenter />);
-
-    expect(bell()).toHaveAccessibleName("Notificaciones, 2 sin leer");
-  });
-
-  it("follows the marks another tab writes, without overwriting them", () => {
-    render(<AlertCenter />);
-
-    act(() => {
-      localStorage.setItem(
-        LEDGER_KEY,
-        JSON.stringify({
-          "billing:past-due": {
-            revision: "rev-billing",
-            category: "billing",
-          },
-        }),
-      );
-      window.dispatchEvent(new StorageEvent("storage", { key: LEDGER_KEY }));
-    });
-
-    expect(bell()).toHaveAccessibleName("Notificaciones, 1 sin leer");
-    fireEvent.click(bell());
-    fireEvent.click(screen.getByRole("link", { name: /2 tareas vencidas/ }));
-    expect(ledger()).toEqual({
-      "billing:past-due": "rev-billing",
-      "tasks:overdue": "rev-tasks",
-    });
   });
 
   it("says which part could not be checked instead of an all-clear", () => {
@@ -573,7 +516,7 @@ describe("AlertCenter notifications", () => {
     fireEvent.click(row);
 
     expect(screen.getByRole("dialog", { name: "Notificaciones" })).toBeInTheDocument();
-    expect(ledger()).toEqual({ "billing:past-due": "rev-billing" });
+    expect(sent()).toEqual(["billing:past-due"]);
     expect(row).toHaveAttribute("aria-disabled", "true");
     expect(row).not.toHaveTextContent("Marcar como leída");
     expect(bell()).toHaveAccessibleName("Notificaciones");

@@ -15,7 +15,12 @@ import {
 } from "@tanstack/react-query";
 
 vi.mock("@/lib/api", () => ({
-  api: { get: vi.fn() },
+  api: { get: vi.fn(), post: vi.fn() },
+}));
+
+const toastError = vi.hoisted(() => vi.fn());
+vi.mock("@/contexts/ToastContext", () => ({
+  useToast: () => ({ error: toastError }),
 }));
 
 const authState = vi.hoisted(() => ({
@@ -199,7 +204,7 @@ describe("useAlerts", () => {
   });
 });
 
-describe("a read notice across answers", () => {
+describe("read marks kept on the server", () => {
   beforeEach(() => {
     localStorage.clear();
     authState.current = {
@@ -210,145 +215,137 @@ describe("a read notice across answers", () => {
       <QueryClientProvider client={client}>{children}</QueryClientProvider>
     );
     vi.mocked(api.get).mockReset();
+    vi.mocked(api.post).mockReset();
+    toastError.mockReset();
   });
 
   afterEach(() => cleanup());
 
+  const lowStock: AppAlert = {
+    ...alert,
+    members: ["p1", "p2"],
+    unread: true,
+  };
+  const tasks: AppAlert = {
+    ...alert,
+    id: "tasks:overdue",
+    category: "tasks",
+    title: "1 tarea vencida",
+    href: "/tasks",
+    revision: "t1",
+    unread: false,
+  };
   const bell = () => screen.getByRole("button", { name: /^Notificaciones/ });
-  const ask = () =>
-    act(async () => {
-      await client.refetchQueries({ queryKey: ["alerts"] });
-    });
+  const posted = () =>
+    ({ data: undefined }) as unknown as Awaited<ReturnType<typeof api.post>>;
 
-  async function readTheOnlyNotice() {
-    vi.mocked(api.get).mockResolvedValue(respond([alert]));
+  async function openBell(notices: AppAlert[]) {
+    vi.mocked(api.get).mockResolvedValue(respond(notices));
     render(<AlertCenter />, { wrapper });
-    await waitFor(() =>
-      expect(bell()).toHaveAccessibleName("Notificaciones, 1 sin leer"),
-    );
+    await screen.findByRole("button", { name: /^Notificaciones/ });
     fireEvent.click(bell());
+    await screen.findByText(notices[0].title);
+  }
+  const markAll = () =>
     fireEvent.click(
       screen.getByRole("button", { name: "Marcar todas como leídas" }),
     );
-    expect(bell()).toHaveAccessibleName("Notificaciones");
-  }
 
-  it("is unread again when it was solved and came back with the same revision", async () => {
-    await readTheOnlyNotice();
+  it("sends what the person saw, and only what was unread", async () => {
+    vi.mocked(api.post).mockResolvedValue(posted());
+    await openBell([lowStock, tasks]);
 
-    vi.mocked(api.get).mockResolvedValue(respond([]));
-    await ask();
-    vi.mocked(api.get).mockResolvedValue(respond([alert]));
-    await ask();
+    markAll();
 
     await waitFor(() =>
-      expect(bell()).toHaveAccessibleName("Notificaciones, 1 sin leer"),
-    );
-  });
-
-  it("stays read when its category could not be read", async () => {
-    await readTheOnlyNotice();
-
-    vi.mocked(api.get).mockResolvedValue(
-      respond([], { "x-alerts-unavailable": "stock" }),
-    );
-    await ask();
-    await waitFor(() =>
-      expect(screen.queryByText("Stock bajo")).not.toBeInTheDocument(),
-    );
-    vi.mocked(api.get).mockResolvedValue(respond([alert]));
-    await ask();
-
-    await waitFor(() =>
-      expect(screen.getByText("Stock bajo")).toBeInTheDocument(),
-    );
-    expect(bell()).toHaveAccessibleName("Notificaciones");
-  });
-
-  it("stays read when the request fails", async () => {
-    await readTheOnlyNotice();
-
-    vi.mocked(api.get).mockRejectedValue(new Error("network"));
-    await ask();
-    vi.mocked(api.get).mockResolvedValue(respond([alert]));
-    await ask();
-
-    expect(bell()).toHaveAccessibleName("Notificaciones");
-  });
-
-  it("is not forgotten by an older answer that arrives late", async () => {
-    await readTheOnlyNotice();
-
-    let answerLate: (value: ReturnType<typeof respond>) => void = () => {};
-    vi.mocked(api.get).mockReturnValueOnce(
-      new Promise((resolve) => {
-        answerLate = resolve;
+      expect(api.post).toHaveBeenCalledWith("/alerts/read", {
+        notices: [{ id: "stock:low", revision: "abc123", members: ["p1", "p2"] }],
       }),
     );
+  });
+
+  it("sends nothing when an already read notice is opened", async () => {
+    await openBell([tasks]);
+
+    fireEvent.click(screen.getByRole("link", { name: /1 tarea vencida/ }));
+
+    expect(api.post).not.toHaveBeenCalled();
+  });
+
+  it("reads at once, before the server answers", async () => {
+    vi.mocked(api.post).mockReturnValue(new Promise(() => {}));
+    await openBell([lowStock]);
+    expect(bell()).toHaveAccessibleName("Notificaciones, 1 sin leer");
+
+    markAll();
+
+    await waitFor(() => expect(bell()).toHaveAccessibleName("Notificaciones"));
+    expect(screen.getByText("Stock bajo")).toBeInTheDocument();
+  });
+
+  it("undoes the mark and says so when it cannot be saved", async () => {
+    let fail: (error: Error) => void = () => {};
+    vi.mocked(api.post).mockReturnValue(
+      new Promise((_, reject) => {
+        fail = reject;
+      }),
+    );
+    await openBell([lowStock]);
+    markAll();
+    await waitFor(() => expect(bell()).toHaveAccessibleName("Notificaciones"));
+    vi.mocked(api.get).mockRejectedValue(new Error("network"));
+
+    await act(async () => fail(new Error("network")));
+
+    await waitFor(() =>
+      expect(bell()).toHaveAccessibleName("Notificaciones, 1 sin leer"),
+    );
+    expect(toastError).toHaveBeenCalledWith(
+      "No se pudo marcar como leída. Inténtalo de nuevo.",
+    );
+  });
+
+  it("keeps no mark in the browser and tells the other tabs", async () => {
+    vi.mocked(api.post).mockResolvedValue(posted());
+    await openBell([lowStock]);
+
+    markAll();
+
+    await waitFor(() => expect(localStorage.length).toBe(1));
+    expect(localStorage.key(0)).toBe("meperpos:alerts-read-signal");
+    expect(localStorage.getItem("meperpos:alerts-read-signal")).not.toContain(
+      "stock",
+    );
+  });
+
+  it("asks again when another tab read something", async () => {
+    await openBell([lowStock]);
+    vi.mocked(api.get).mockResolvedValue(
+      respond([{ ...lowStock, unread: false }]),
+    );
+
     act(() => {
-      void client.refetchQueries({ queryKey: ["alerts"] });
+      window.dispatchEvent(
+        new StorageEvent("storage", { key: "meperpos:alerts-read-signal" }),
+      );
     });
-    // A second request replaces the one in flight, as a saved change does.
-    await ask();
-    await act(async () => {
-      answerLate(respond([]));
-    });
-    await ask();
+
+    await waitFor(() => expect(bell()).toHaveAccessibleName("Notificaciones"));
+  });
+
+  it("claims nothing when the server could not read the marks", async () => {
+    const unknown: AppAlert = { ...lowStock, unread: undefined };
+    await openBell([unknown]);
 
     expect(bell()).toHaveAccessibleName("Notificaciones");
-  });
-
-  /** The low stock notice for a set of products; its revision follows the set. */
-  const lowStock = (...members: string[]): AppAlert => ({
-    ...alert,
-    revision: members.join("+"),
-    detail: members.join(" y "),
-    members,
-  });
-  const answer = async (notice: AppAlert) => {
-    vi.mocked(api.get).mockResolvedValue(respond([notice]));
-    await ask();
-    // The bell is only worth reading once the new answer is on screen.
-    await screen.findByText(notice.detail);
-  };
-  async function readLowStock(...members: string[]) {
-    vi.mocked(api.get).mockResolvedValue(respond([lowStock(...members)]));
-    render(<AlertCenter />, { wrapper });
-    await waitFor(() =>
-      expect(bell()).toHaveAccessibleName("Notificaciones, 1 sin leer"),
-    );
-    fireEvent.click(bell());
-    fireEvent.click(
-      screen.getByRole("button", { name: "Marcar todas como leídas" }),
-    );
-  }
-
-  it("stays read when a product is restocked and leaves the set", async () => {
-    await readLowStock("p1", "p2");
-
-    await answer(lowStock("p2"));
-
-    expect(bell()).toHaveAccessibleName("Notificaciones");
-  });
-
-  it("is unread when a product joins the set the person read", async () => {
-    await readLowStock("p1", "p2");
-
-    await answer(lowStock("p2", "p3"));
-
-    await waitFor(() =>
-      expect(bell()).toHaveAccessibleName("Notificaciones, 1 sin leer"),
-    );
-  });
-
-  it("is news when a restocked product falls again", async () => {
-    await readLowStock("p1", "p2");
-
-    await answer(lowStock("p2"));
-    await answer(lowStock("p1", "p2"));
-
-    await waitFor(() =>
-      expect(bell()).toHaveAccessibleName("Notificaciones, 1 sin leer"),
+    expect(
+      screen.getByText("No se pudo comprobar qué ya leíste."),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Marcar todas como leídas" }),
+    ).not.toBeInTheDocument();
+    expect(screen.getByText("Stock bajo").className).toContain(
+      "text-foreground",
     );
   });
 });

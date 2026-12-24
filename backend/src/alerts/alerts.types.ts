@@ -28,6 +28,8 @@ export interface OrgAlert {
    * when an id joins the set the person read.
    */
   members?: string[];
+  /** Absent when the read marks could not be read. */
+  unread?: boolean;
 }
 
 /** Which categories a role may see. Decided on the server, never by the client. */
@@ -90,4 +92,27 @@ export interface StockAlertHistoryItem {
 export interface StockAlertHistoryPage {
   data: StockAlertHistoryItem[];
   meta: { total: number; page: number; limit: number; totalPages: number };
+}
+
+/** One item of the history, from when it appeared to when it was solved. */
+export interface AlertRecordItem {
+  id: string;
+  category: AlertCategory;
+  title: string;
+  detail: string;
+  href: string;
+  openedAt: Date;
+  resolvedAt: Date | null;
+}
+
+export interface AlertRecordPage {
+  data: AlertRecordItem[];
+  meta: {
+    total: number;
+    page: number;
+    limit: number;
+    totalPages: number;
+    /** Since when the history is recorded; null until the first scan. */
+    since: Date | null;
+  };
 }

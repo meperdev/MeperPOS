@@ -1,23 +1,32 @@
 import {
+  Body,
   Controller,
   Get,
+  HttpCode,
   ParseEnumPipe,
+  Post,
   Query,
   Res,
   UseGuards,
 } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiQuery, ApiTags } from '@nestjs/swagger';
-import { OrgRole, ProductStockAlertEventKind } from '@prisma/client';
+import {
+  AlertCategory,
+  OrgRole,
+  ProductStockAlertEventKind,
+} from '@prisma/client';
 import type { Response } from 'express';
 import { JwtAuthGuard } from '../auth/jwt.strategy';
 import { CurrentUser } from '../common/decorators/current-user.decorator';
 import { Roles } from '../common/decorators/roles.decorator';
 import { OrganizationRequiredGuard } from '../common/guards/organization-required.guard';
+import { AllowWhileOrganizationRestricted } from '../common/guards/organization-status.guard';
 import { RolesGuard } from '../common/guards/roles.guard';
 import type { RequestUser } from '../common/interfaces/request-user.interface';
+import { MarkAlertsReadDto } from './alerts.dto';
 import { AlertsService } from './alerts.service';
 import type {
-  AlertCategory,
+  AlertRecordPage,
   OrgAlert,
   StockAlertHistoryPage,
 } from './alerts.types';
@@ -80,6 +89,47 @@ export class AlertsController {
       page ? Number(page) : 1,
       limit ? Number(limit) : 20,
       kind,
+    );
+  }
+
+  /**
+   * Marks as read what this user saw. It is their own reading state, not the
+   * organization's data, so a suspended or past-due organization keeps it too.
+   */
+  @Post('read')
+  @HttpCode(204)
+  @Roles(OrgRole.ADMIN, OrgRole.CASHIER, OrgRole.INVENTORY_USER)
+  @AllowWhileOrganizationRestricted()
+  @ApiOperation({ summary: 'Mark the notices a user saw as read' })
+  markRead(
+    @CurrentUser() user: RequestUser,
+    @Body() body: MarkAlertsReadDto,
+  ): Promise<void> {
+    return this.alerts.markRead(user, body.notices);
+  }
+
+  /**
+   * The history of every alert kind, for the roles of the notifications page;
+   * each one gets only the kinds it sees in the bell.
+   */
+  @Get('history')
+  @Roles(OrgRole.ADMIN, OrgRole.INVENTORY_USER)
+  @ApiOperation({ summary: 'Get the alert history' })
+  @ApiQuery({ name: 'page', required: false, example: 1 })
+  @ApiQuery({ name: 'limit', required: false, example: 20 })
+  @ApiQuery({ name: 'category', required: false, enum: AlertCategory })
+  records(
+    @CurrentUser() user: RequestUser,
+    @Query('page') page?: string,
+    @Query('limit') limit?: string,
+    @Query('category', new ParseEnumPipe(AlertCategory, { optional: true }))
+    category?: AlertCategory,
+  ): Promise<AlertRecordPage> {
+    return this.alerts.records(
+      user,
+      page ? Number(page) : 1,
+      limit ? Number(limit) : 20,
+      category,
     );
   }
 }

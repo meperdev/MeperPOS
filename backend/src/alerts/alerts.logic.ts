@@ -49,7 +49,10 @@ export function fingerprint(parts: readonly string[]): string {
     .slice(0, 16);
 }
 
-const LIMIT_LABELS: Record<AlertSignals['limits'][number]['type'], string> = {
+export const LIMIT_LABELS: Record<
+  AlertSignals['limits'][number]['type'],
+  string
+> = {
   users: 'usuarios',
   products: 'productos',
   customers: 'clientes',
