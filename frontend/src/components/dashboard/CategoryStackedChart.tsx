@@ -89,6 +89,12 @@ const GROW_MS = 400;
 const SKELETON_BAR =
   "w-full max-w-6 rounded-sm bg-muted-foreground/12 animate-pulse [animation-duration:2.4s] motion-reduce:animate-none";
 
+/** Whole share of a day; a real sale never reads "0%". */
+function formatShare(amount: number, total: number) {
+  const share = total > 0 ? Math.round((amount / total) * 100) : 0;
+  return share === 0 && amount > 0 ? "<1%" : `${share}%`;
+}
+
 /** One chart row: the day's total plus one numeric field per category. */
 interface CategoryChartRow {
   date: string;
@@ -174,10 +180,7 @@ export function CategoryTooltipContent({
                   {formatCurrency(Number(entry.value))}
                 </span>
                 <span className="min-w-[4ch] text-right text-muted-foreground">
-                  {total > 0
-                    ? Math.round((Number(entry.value) / total) * 100)
-                    : 0}
-                  %
+                  {formatShare(Number(entry.value), total)}
                 </span>
               </span>
             </li>
@@ -205,118 +208,93 @@ export function CategoryDayDetailModal({
 }: CategoryDayDetailModalProps) {
   if (!day) return null;
 
-  const totalQuantity = day.segments.reduce((sum, s) => sum + s.quantity, 0);
-  const activeSegments = day.segments.filter((s) => s.total > 0);
+  const units = day.segments.reduce((sum, segment) => sum + segment.quantity, 0);
+  const sold = day.segments
+    .filter((segment) => segment.total > 0)
+    .sort((a, b) => b.total - a.total);
 
   return (
     <Modal
       isOpen
       onClose={onClose}
       title={formatCategoryTooltipDate(day.date)}
-      size="md"
+      size="lg"
     >
-      <div data-testid="category-day-detail-modal" className="text-foreground">
-        {/* Summary metrics: Total recaudado gets double width so large COP figures never overflow */}
-        <div className="grid grid-cols-1 sm:grid-cols-12 gap-3">
-          <div className="sm:col-span-6 rounded-lg bg-muted/40 p-3.5 min-w-0">
-            <span className="text-[13px] font-medium text-muted-foreground block">
-              Total recaudado
-            </span>
-            <p className="mt-1 text-xl sm:text-2xl font-semibold text-foreground tabular-nums tracking-tight whitespace-nowrap">
-              {formatCurrency(day.total)}
+      {/* Takes the first focus: opened with the mouse, the browser would
+          otherwise outline the close button. */}
+      <div
+        data-testid="category-day-detail-modal"
+        data-modal-autofocus
+        tabIndex={0}
+        className="text-foreground outline-none"
+      >
+        <p className="text-[13px] font-medium text-muted-foreground">
+          Total recaudado
+        </p>
+        <div className="mt-1 flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+          <p className="text-2xl font-semibold tracking-tight tabular-nums sm:text-[28px]">
+            {formatCurrency(day.total)}
+          </p>
+          {sold.length > 0 && (
+            <p className="text-[13px] text-muted-foreground tabular-nums">
+              {units} {units === 1 ? "unidad" : "unidades"} en {sold.length}{" "}
+              {sold.length === 1 ? "categoría" : "categorías"}
             </p>
-            <span className="text-xs text-muted-foreground block mt-0.5">
-              Ventas del día
-            </span>
-          </div>
-
-          <div className="sm:col-span-3 rounded-lg bg-muted/40 p-3.5 min-w-0">
-            <span className="text-[13px] font-medium text-muted-foreground block">
-              Unidades
-            </span>
-            <p className="mt-1 text-xl sm:text-2xl font-semibold text-foreground tabular-nums tracking-tight">
-              {totalQuantity}
-            </p>
-            <span className="text-xs text-muted-foreground block mt-0.5">
-              {totalQuantity} {totalQuantity === 1 ? "unidad" : "unidades"}
-            </span>
-          </div>
-
-          <div className="sm:col-span-3 rounded-lg bg-muted/40 p-3.5 min-w-0">
-            <span className="text-[13px] font-medium text-muted-foreground block">
-              Categorías
-            </span>
-            <p className="mt-1 text-xl sm:text-2xl font-semibold text-foreground tabular-nums tracking-tight">
-              {activeSegments.length}
-            </p>
-            <span className="text-xs text-muted-foreground block mt-0.5">
-              {activeSegments.length === 1 ? "categoría activa" : "categorías activas"}
-            </span>
-          </div>
-        </div>
-
-        {/* Breakdown by category */}
-        <div className="mt-5">
-          <div className="flex items-center justify-between mb-2.5">
-            <span className="text-[13px] font-semibold text-foreground">
-              Desglose por categoría
-            </span>
-            <span className="text-[13px] text-muted-foreground tabular-nums">
-              {activeSegments.length}{" "}
-              {activeSegments.length === 1 ? "categoría activa" : "categorías activas"}
-            </span>
-          </div>
-
-          {activeSegments.length === 0 ? (
-            <div className="rounded-lg bg-muted/40 p-6 text-center text-[13px] text-muted-foreground">
-              Sin ventas registradas en esta fecha.
-            </div>
-          ) : (
-            <ul className="space-y-2 max-h-80 sm:max-h-96 overflow-y-auto scrollbar-app pr-1">
-              {activeSegments.map((segment) => {
-                const color = colorMap.get(segment.category) ?? "var(--primary)";
-                const percentage =
-                  day.total > 0 ? Math.round((segment.total / day.total) * 100) : 0;
-
-                return (
-                  <li
-                    key={segment.category}
-                    className="rounded-lg bg-muted/40 p-3 space-y-2"
-                  >
-                    <div className="flex items-center justify-between gap-3">
-                      <span className="flex items-center gap-2 font-medium text-sm text-foreground truncate">
-                        <span
-                          className="inline-block h-3 w-3 rounded-sm shrink-0"
-                          style={{ backgroundColor: color }}
-                        />
-                        <span className="truncate">{segment.category}</span>
-                      </span>
-                      <span className="font-semibold text-sm text-foreground tabular-nums shrink-0">
-                        {formatCurrency(segment.total)}
-                      </span>
-                    </div>
-
-                    <div className="flex items-center gap-3">
-                      <div className="flex-1 h-1.5 rounded-full bg-muted overflow-hidden">
-                        <div
-                          className="h-full rounded-full transition-[width] duration-300"
-                          style={{ width: `${percentage}%`, backgroundColor: color }}
-                        />
-                      </div>
-                      <div className="flex items-center gap-1.5 text-[13px] text-muted-foreground tabular-nums shrink-0">
-                        <span>
-                          {segment.quantity} {segment.quantity === 1 ? "ud" : "uds"}
-                        </span>
-                        <span>·</span>
-                        <span className="text-foreground font-semibold">{percentage}%</span>
-                      </div>
-                    </div>
-                  </li>
-                );
-              })}
-            </ul>
           )}
         </div>
+
+        {sold.length === 0 ? (
+          <p className="mt-4 border-t border-border/60 py-8 text-center text-sm text-muted-foreground">
+            Sin ventas registradas en esta fecha.
+          </p>
+        ) : (
+          <ul className="mt-4 divide-y divide-border/60 border-t border-border/60">
+            {sold.map((segment) => {
+              const share = day.total > 0 ? (segment.total / day.total) * 100 : 0;
+
+              return (
+                // Wide: one line per category. Phone: the bar and its figures
+                // drop to a second line under the name and the amount.
+                <li
+                  key={segment.category}
+                  className="grid grid-cols-[minmax(0,1fr)_3.5rem_6.5rem] items-center gap-x-3 gap-y-2 py-2.5 text-sm tabular-nums sm:grid-cols-[13rem_minmax(0,1fr)_4rem_3rem_8rem] sm:gap-x-4"
+                >
+                  <span className="flex min-w-0 items-center gap-2 font-medium max-sm:col-span-2">
+                    <span
+                      aria-hidden="true"
+                      className="h-2.5 w-2.5 shrink-0 rounded-sm"
+                      style={{ backgroundColor: colorMap.get(segment.category) }}
+                    />
+                    <span className="truncate" title={segment.category}>
+                      {segment.category}
+                    </span>
+                  </span>
+                  <span
+                    aria-hidden="true"
+                    className="h-2 overflow-hidden rounded-sm bg-muted max-sm:row-start-2"
+                  >
+                    <span
+                      className="block h-full rounded-sm"
+                      style={{
+                        width: `${share}%`,
+                        backgroundColor: colorMap.get(segment.category),
+                      }}
+                    />
+                  </span>
+                  <span className="text-right text-[13px] text-muted-foreground max-sm:row-start-2">
+                    {segment.quantity} und.
+                  </span>
+                  <span className="text-right text-[13px] text-muted-foreground max-sm:row-start-2">
+                    {formatShare(segment.total, day.total)}
+                  </span>
+                  <span className="text-right font-semibold max-sm:col-start-3 max-sm:row-start-1">
+                    {formatCurrency(segment.total)}
+                  </span>
+                </li>
+              );
+            })}
+          </ul>
+        )}
       </div>
     </Modal>
   );

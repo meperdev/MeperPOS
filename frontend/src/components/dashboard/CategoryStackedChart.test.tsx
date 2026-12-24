@@ -200,6 +200,46 @@ describe("CategoryDayDetailModal", () => {
     expect(screen.getByText("Snacks")).toBeTruthy();
   });
 
+  it("says each figure once and lists the categories from most to least sold", () => {
+    const segments = [
+      { category: "Aseo", total: 20000, quantity: 1 },
+      { category: "Bebidas", total: 30000, quantity: 4 },
+      { category: "Cables", total: 0, quantity: 0 },
+      { category: "Snacks", total: 100000, quantity: 2 },
+    ];
+    render(
+      <CategoryDayDetailModal day={{ ...day, segments }} onClose={vi.fn()} colorMap={colorMap} />,
+    );
+
+    expect(screen.getByText("7 unidades en 3 categorías")).toBeTruthy();
+    expect(screen.queryAllByText(/activas?$/)).toHaveLength(0);
+    expect(screen.getAllByRole("listitem").map((row) => row.textContent)).toEqual([
+      expect.stringMatching(/^Snacks.*2 und\..*67%.*\$\s100\.000$/),
+      expect.stringMatching(/^Bebidas.*4 und\..*20%.*\$\s30\.000$/),
+      expect.stringMatching(/^Aseo.*1 und\..*13%.*\$\s20\.000$/),
+    ]);
+  });
+
+  it("never says 0% for something that sold", () => {
+    const segments = [
+      { category: "Bebidas", total: 149500, quantity: 4 },
+      { category: "Snacks", total: 500, quantity: 1 },
+    ];
+    render(
+      <CategoryDayDetailModal day={{ ...day, segments }} onClose={vi.fn()} colorMap={colorMap} />,
+    );
+
+    expect(screen.getAllByRole("listitem")[1]).toHaveTextContent("<1%");
+  });
+
+  it("has no scroll of its own and does not open with the close button outlined", () => {
+    render(<CategoryDayDetailModal day={day} onClose={vi.fn()} colorMap={colorMap} />);
+
+    const content = screen.getByTestId("category-day-detail-modal");
+    expect(content.innerHTML).not.toMatch(/max-h-|overflow-y-auto/);
+    expect(document.activeElement).toBe(content);
+  });
+
   it("calls onClose when the close button is clicked", () => {
     const onClose = vi.fn();
     render(
