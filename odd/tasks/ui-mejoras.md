@@ -106,11 +106,11 @@ Constraints (project rules, they win over any skill default):
 - [x] T7a (S12, S23): inventory page. Route: worker. Commit 41367c4b.
 - [x] T7b (S24): product card in inventory mode. Route: worker. Commit 65c0f35e.
 - [x] T7c (S25): stock by site and adjustment. Route: worker. Commit b0cc1127.
-- [ ] T8a (S12, S26, S27): tasks. Route: worker. Status: in progress.
-- [ ] T8b (S12, S28): payroll. Route: worker. Status: in progress.
-- [ ] T8c (S12, S26, S29): loans. Route: worker. Status: in progress.
-- [ ] T8d (S12, S26, S30): employees. Route: worker. Status: in progress.
-- [ ] T8e (S12, S30): transfers. Route: worker. Status: in progress.
+- [x] T8a (S12, S26, S27): tasks. Route: worker. Commit 7797e4f6.
+- [x] T8b (S12, S28): payroll. Route: worker. Commit 534817ed.
+- [x] T8c (S12, S26, S29): loans. Route: worker. Commit 9916c77c.
+- [x] T8d (S12, S26, S30): employees. Route: worker. Commit df8dcb07.
+- [x] T8e (S12, S30): transfers. Route: worker. Commit a3205807.
 - [ ] T9 (S2): POS, locations, settings, admin. Status: blocked until `feat/suscripciones-cierre` is merged into master.
 
 ## Log
@@ -141,3 +141,5 @@ Constraints (project rules, they win over any skill default):
 - L24 (evidence for S23-S25): `/tmp/ui-mejoras/shots/inv-antes`. The table overflows 67px at 1024 and the site table 92px at 390. For the user, not changed: cashiers see cost and margin in inventory.
 - L25 (T7, parent review on screen at 1440, 1280, 1024 and 390): no overflow; "Eliminar definitivo" made quiet and last on a phone, since the fixed footer had made it the loudest button. Full suite 2665 passed. "Activo" leaves the inventory card (an earlier agent decision in product-card-refinement.md, not a user quote).
 - L26 (evidence for S26-S30): `/tmp/ui-mejoras/shots/t8-antes`; database checked: employee start 2024-12-23 shown as 22.
+- L27 (T8, parent review on screen at 1440, 1280, 1024 and 390): no overflow, dates match the database. Changed by the parent: loan balances warn only when overdue and the type tile is gone, the "Pagos" metric shows from `xl` only, "Valor base" in employee cards. Full suite 2747 passed.
+- L28 (open, for the user): cashiers see cost and margin in inventory; protection of non-POS writes between two users of one browser; publishing the urgent fixes first. Pending before publishing: native reviews (scroll lock, session) and the e2e smoke. Server-side status and search for loans would need a backend change.
