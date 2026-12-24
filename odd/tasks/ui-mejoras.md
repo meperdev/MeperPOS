@@ -41,6 +41,19 @@ Checks, in `frontend/`: `npx vitest run <files>`, `npm run test`, `npm run lint:
   5. Grid lines are solid and faint, the baseline is clearer. "Últimos 7 días" is plain muted text, not a badge.
   6. Everything in S7 and S8 still holds.
 - S11 (user): "Mejora el modal que dfespliega el grafico de barras y hazlo mas grande para evitar generar scroll y organizalo".
+- S12 (parent design for T5, shared rules of the four list pages; seen in the baseline screenshots):
+  1. No table needs horizontal scrolling with 704px of width (a 1024px screen beside the sidebar). Secondary data folds under the main one or leaves the table; nothing disappears from the detail or edit view.
+  2. Identifiers (sale number, document, NIT, phone, account) and money are never cut with an ellipsis.
+  3. The table card ends at its last row instead of stretching over empty space. Cells of a row share one vertical center.
+  4. Status colors mean a status. Payment methods, customer segments and categories are not statuses.
+  5. An empty result under a search or filter says so and offers to clear it; only a truly empty list says there is nothing registered. A failed request shows `ErrorState` with retry.
+  6. Column headers carry `scope="col"`. Money and counts use `TableCell numeric`.
+  7. The default view, the view toggle, permissions, click targets, filters and queries do not change. No client-side sorting.
+- S13 sales: the row fits by folding the date under the number and the method under the total below `xl`, where seller and site leave the table; the header reads "N°". Cards lead with number, customer and total; date, seller, site and method are quiet lines without a label each, one line long. "Efectivo" and "Tarjeta" use neutral ink. A page of cards is always whole rows (today 9 cards over 4 columns).
+- S14 customers: segment badges are neutral except VIP, in the brand tint; "Inactivo" is muted, never red. The badge does not take room from the name or the document.
+- S15 suppliers: S12.5 for the failed request, which today reads "No hay proveedores registrados". The bank chip sits above, and account type, number and copy button share one line. Phone and email take one line each. In cards the status shows only for an inactive supplier, so names have room.
+- S16 categories: one neutral icon treatment for all. In the table the product count and the tax are plain figures; the count still opens the products dialog. The tax does not repeat the percent sign with an icon.
+- S17 one scroll lock for the app: `Modal`, `BottomSheet`, the mobile drawer and the receipt sheet share it. The page behind never shifts, and closing them in any order never unlocks early nor leaves the page locked.
 
 Constraints (project rules, they win over any skill default):
 - `AGENTS.md` and `docs/design-system/POLISH_DECISIONS_2026_11.md`: palette tokens, 12px type floor, proportional dates, tabular money, sentence case Spanish copy, no gradients, no hover scale, no `transition-all`, no backdrop blur.
@@ -56,7 +69,10 @@ Constraints (project rules, they win over any skill default):
 - [x] T10 (S10): separated blocks in the category chart. Route: worker, parent reviewed on screen (1440, 1280, 390, light, dark, amounts in millions, 7 to 30 days and back). 123 dashboard tests green. Commit 5b439eaf.
 - [x] T4 (S4, S5, S6): pilot review with before/after screenshots; the user sees the pilot before it becomes the standard. Route: parent. Approved by the user (L14).
 - [x] T11 (S11): day detail dialog. Route: parent. RED 3, GREEN 126 dashboard tests; on screen at 1440, 1366 (12 categories) and 390 without scroll.
-- [ ] T5 (S2): sales, customers, suppliers, categories; shared `Table` improvements land with sales. Status: pending.
+- [ ] T5a (S17, S12.6): shared scroll lock and `Table` header scope. Route: worker. Status: in progress.
+- [ ] T5b (S12, S13): sales. Route: worker. Status: in progress.
+- [ ] T5c (S12, S14): customers. Route: worker. Status: in progress.
+- [ ] T5d (S12, S15, S16): suppliers and categories. Route: worker. Status: in progress.
 - [ ] T6 (S2): purchase orders, expenses, reports. Status: pending.
 - [ ] T7 (S2): inventory. Status: pending.
 - [ ] T8 (S2): tasks, payroll, loans, employees, transfers. Status: pending.
@@ -78,3 +94,5 @@ Constraints (project rules, they win over any skill default):
 - L12 (user): handed off `design/grafico-categorias/01-bloques-separados.html`; 02 and 03 stay as alternatives. Added S10 and T10. The due native review and the verification of the `Modal` fix (aff907a2) run after T10.
 - L13 (review of 49f67758..1eedcee9, `Modal` escalated as item 3): independent verifier met 6/6 in a browser and could not break it. Native review approved with the reliability lens, no findings (lineage review-264685610f0b5c69). Pre-existing, not changed: the receipt sheet (`useReceipt.ts:217`), `BottomSheet` and the mobile drawer lock the scroll on their own, so the page can still jump there; take the receipt sheet with the sales section (T5).
 - L14 (user, verbatim): "Mejora el modal que dfespliega el grafico de barras y hazlo mas grande para evitar generar scroll y organizalo[Image #1] de resto todo bien." The rest of the pilot is approved as the standard. Added S11 and T11.
+- L15 (evidence for S12-S17): `/tmp/ui-mejoras/shots/ventas-antes`. At 1024px the tables overflow by 404 (sales), 169 (customers) and 177px (suppliers). Kept as a suggestion for the user, not changed: opening sales as a table by default on desktop.
+- L16 (follow-up, out of scope): a 429 or a dropped connection on `/auth/refresh` closes the session, because `lib/api.ts` treats every refresh failure as a dead session.
