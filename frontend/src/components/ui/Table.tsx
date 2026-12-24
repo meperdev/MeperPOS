@@ -72,6 +72,8 @@ interface TableCellProps {
   as?: "td" | "th";
   /** Right-aligns the cell with tabular figures: money, quantities, counts. */
   numeric?: boolean;
+  /** Header cells only; they head their column unless told otherwise. */
+  scope?: React.ComponentPropsWithoutRef<"th">["scope"];
   className?: string;
   children: ReactNode;
 }
@@ -79,12 +81,14 @@ interface TableCellProps {
 export function TableCell({
   as = "td",
   numeric = false,
+  scope = "col",
   className,
   children,
 }: TableCellProps) {
   const Comp = as;
   return (
     <Comp
+      scope={as === "th" ? scope : undefined}
       className={cn(
         // A 14px body inside the old 20px gutters widened every table by ~2%
         // and pushed the last column out of a 1366px viewport: the gutter gives

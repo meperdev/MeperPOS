@@ -320,6 +320,32 @@ describe("useResponsivePageSize with a fixed row height", () => {
   });
 });
 
+describe("useResponsivePageSize gives whole rows of cards", () => {
+  // 1120px of 256px tracks and 16px gaps: 4 columns.
+  const collection = { minCardWidth: 256, rowHeight: 248, min: 9 };
+
+  it("rounds the floor up to a whole row (9 cards over 4 columns)", () => {
+    setViewportHeight(844);
+    const scene = mountScene({ width: 1120, top: 240, cardHeight: 248, footerHeight: 64 });
+    const { result } = renderPageSize(scene, collection);
+
+    settle();
+
+    expect(result.current).toMatchObject({ pageSize: 12, columns: 4 });
+  });
+
+  it("rounds down when a whole row more would pass the maximum", () => {
+    // 2432px -> 9 columns; 12 rows fit, 108 clamps to 100, and 99 is the last whole row.
+    setViewportHeight(3600);
+    const scene = mountScene({ width: 2432, top: 300, cardHeight: 248, footerHeight: 64 });
+    const { result } = renderPageSize(scene, collection);
+
+    settle();
+
+    expect(result.current).toMatchObject({ pageSize: 99, columns: 9 });
+  });
+});
+
 /**
  * jsdom has no ResizeObserver. The hook must keep working without one, so this
  * stub only proves the container subscription path is wired.
@@ -394,6 +420,23 @@ describe("useResponsivePageSize in table view", () => {
     });
     settle();
     expect(result.current.pageSize).toBe(10);
+  });
+
+  it("leaves the page's own bottom padding free, so a full table never scrolls the page", () => {
+    // Without the padding 620px fit 10 rows; 32px less leave room for 9.
+    setViewportHeight(1000);
+    const scene = mountTable({ top: 260, headerHeight: 40, rowHeight: 61, footerHeight: 64 });
+    const main = document.createElement("main");
+    main.style.paddingBottom = "32px";
+    document.body.append(main);
+    main.append(scene.wrapper, scene.footer);
+    const { result } = renderHook(() => useResponsivePageSize(optionsFor(null, { enabled: false })));
+    act(() => {
+      result.current.tableRef(scene.wrapper);
+      result.current.footerRef(scene.footer);
+    });
+    settle();
+    expect(result.current.pageSize).toBe(9);
   });
 
   it("shrinks on a short viewport instead of keeping the fixed page", () => {

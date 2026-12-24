@@ -30,7 +30,10 @@ export interface ResponsivePageSizeOptions {
    */
   measureRowHeight?: boolean;
   minRows?: number;
-  /** The page's fixed default: the floor, so phones keep their current list. */
+  /**
+   * The page's fixed default: the floor, so phones keep their current list. A
+   * measured card grid rounds it up to a whole row.
+   */
   min: number;
   /** The endpoint's ceiling for `limit`. */
   max: number;
@@ -74,6 +77,12 @@ function outsideHeight(el: Element): number {
   if (own > 0) return own;
   const child = el.firstElementChild;
   return child ? child.getBoundingClientRect().height : 0;
+}
+
+/** The padding under the pager: it is page height too, so rows cannot use it. */
+function pageBottomPadding(el: Element): number {
+  const page = el.closest("main");
+  return page ? parseFloat(getComputedStyle(page).paddingBottom) || 0 : 0;
 }
 
 function scrollOffset(): number {
@@ -160,6 +169,13 @@ export function useResponsivePageSize({
         max,
       });
 
+      // Whole rows only: round up, or down when another row would pass `max`.
+      const { columns } = next;
+      if (columns > 0 && columns <= max) {
+        next.pageSize =
+          Math.min(Math.ceil(next.pageSize / columns), Math.floor(max / columns)) * columns;
+      }
+
       setSize((previous) =>
         previous.pageSize === next.pageSize &&
         previous.columns === next.columns &&
@@ -237,7 +253,8 @@ export function useResponsivePageSize({
         FALLBACK_TABLE_HEADER_HEIGHT;
       const footerHeight = footer ? outsideHeight(footer) : 0;
       const top = box.top + scrollOffset();
-      const available = viewportHeight() - top - footerHeight - gap - headerHeight;
+      const available =
+        viewportHeight() - top - footerHeight - gap - headerHeight - pageBottomPadding(table);
       const rows = Math.floor(available / rowHeight);
       const next = Math.min(Math.max(rows, MIN_TABLE_ROWS), Math.max(MIN_TABLE_ROWS, max));
       setTableRows((previous) => (previous === next ? previous : next));

@@ -65,3 +65,29 @@ describe("Table type scale", () => {
     expect(container.querySelector("thead")).toBeTruthy();
   });
 });
+
+describe("Table header scope", () => {
+  it("names a header cell as a column header and leaves body cells without a scope", () => {
+    renderTable();
+
+    expect(screen.getByText("Producto")).toHaveAttribute("scope", "col");
+    expect(screen.getByText("Total")).toHaveAttribute("scope", "col");
+    expect(screen.getByText("Arroz 1 kg")).not.toHaveAttribute("scope");
+  });
+
+  it("accepts another scope for a header cell", () => {
+    render(
+      <table>
+        <tbody>
+          <tr>
+            <TableCell as="th" scope="row">
+              Arroz 1 kg
+            </TableCell>
+          </tr>
+        </tbody>
+      </table>,
+    );
+
+    expect(screen.getByText("Arroz 1 kg")).toHaveAttribute("scope", "row");
+  });
+});
