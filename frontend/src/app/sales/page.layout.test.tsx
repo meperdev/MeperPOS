@@ -327,3 +327,34 @@ describe("Sales table skeleton matches the columns", () => {
     expect(headerBars()).toBe(columns);
   });
 });
+
+describe("Sales default view", () => {
+  it("opens as a table when nothing was chosen before", () => {
+    render(<SalesPage />);
+
+    expect(table()).toBeTruthy();
+  });
+
+  it("keeps the cards for whoever chose them", () => {
+    useView("grid");
+    render(<SalesPage />);
+
+    expect(screen.queryByRole("table")).toBeNull();
+  });
+
+  it("loads with the shape of the view it will open in", () => {
+    suspendPage = true;
+    const placeholder = () => {
+      const { container, unmount } = render(<SalesPage />);
+      const html = container.innerHTML;
+      unmount();
+      return html;
+    };
+
+    const byDefault = placeholder();
+    useView("table");
+    expect(byDefault).toBe(placeholder());
+    useView("grid");
+    expect(byDefault).not.toBe(placeholder());
+  });
+});

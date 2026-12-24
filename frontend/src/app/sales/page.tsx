@@ -58,6 +58,9 @@ import { PaymentStateBadge, getPaymentState } from "@/components/sales/PaymentSt
 import { SaleCardRow } from "@/components/sales/SaleCardRow";
 import { StatusBadge } from "@/components/ui/StatusBadge";
 
+/** A history is read by comparing rows, so it opens as a table; phones keep cards. */
+const DEFAULT_VIEW = "table";
+
 /** Card view floor: the fixed card page this list always had. */
 const DEFAULT_CARD_PAGE_SIZE = 9;
 
@@ -82,7 +85,7 @@ function SalesPageContent() {
   const [status, setStatus] = useState("");
   const [siteId, setSiteId] = useState("");
   const [page, setPage] = useState(1);
-  const [viewMode, setViewMode] = useEffectiveViewMode("sales");
+  const [viewMode, setViewMode] = useEffectiveViewMode("sales", DEFAULT_VIEW);
   const [selectedSale, setSelectedSale] = useState<Sale | null>(null);
   const [showDetailModal, setShowDetailModal] = useState(false);
   const [startDate, setStartDate] = useState("");
@@ -834,6 +837,7 @@ function SalesPageFallback() {
     <DashboardLayout>
       <CollectionViewSkeleton
         storageKey="sales"
+        fallback={DEFAULT_VIEW}
         columns={columnCount}
         label="Cargando ventas..."
       />
