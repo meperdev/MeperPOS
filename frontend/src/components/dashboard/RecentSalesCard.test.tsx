@@ -251,4 +251,12 @@ describe("RecentSalesCard (compact recent sales)", () => {
     const link = screen.getByRole("link", { name: /ver todas/i });
     expect(link).toHaveAttribute("href", "/sales");
   });
+
+  it("is a shared Card with no hover effect, since clicking it does nothing (S9.7)", () => {
+    render(<RecentSalesCard />);
+
+    const card = screen.getByTestId("recent-sales-card");
+    expect(card).toHaveClass("shadow-2xs", "duration-150");
+    expect(card.className).not.toContain("hover:");
+  });
 });

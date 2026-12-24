@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { ArrowRight } from "lucide-react";
+import { Card } from "@/components/ui/Card";
 import { ErrorState } from "@/components/ui/ErrorState";
 import { StatusBadge } from "@/components/ui/StatusBadge";
 import { Table, TableCell, TableHeader, TableRow } from "@/components/ui/Table";
@@ -27,9 +28,9 @@ export function RecentSalesCard({ siteId }: { siteId?: string }) {
   const sales = (data?.data ?? []).slice(0, RECENT_SALES_LIMIT);
 
   return (
-    <section
+    <Card
       data-testid="recent-sales-card"
-      className="min-w-0 overflow-hidden rounded-xl border border-border/70 bg-card text-foreground transition-colors hover:border-border"
+      className="min-w-0 overflow-hidden text-foreground"
     >
       <div className="flex items-center justify-between gap-3 px-4 py-3.5 sm:px-5">
         <p className="text-sm font-semibold tracking-tight text-foreground">
@@ -52,7 +53,7 @@ export function RecentSalesCard({ siteId }: { siteId?: string }) {
         </div>
       ) : isError ? (
         <ErrorState
-          className="mx-4 mb-4 min-h-0 py-4 shadow-none sm:mx-5 sm:mb-5"
+          className="mx-4 mb-4 min-h-0 border-0 py-4 shadow-none sm:mx-5 sm:mb-5"
           message="No pudimos cargar las ventas recientes."
           retryLabel="Reintentar"
           onRetry={() => refetch()}
@@ -65,7 +66,7 @@ export function RecentSalesCard({ siteId }: { siteId?: string }) {
         <div className="@container">
           {/* Edge to edge, like the sales page table: the header band meets the
               card borders instead of floating inside the card padding. */}
-          <div className="hidden @2xl:block overflow-x-auto border-t border-border/60">
+          <div className="hidden @3xl:block overflow-x-auto border-t border-border/60">
           <Table variant="default" className="min-w-[440px]">
             <TableHeader>
               <TableRow>
@@ -116,7 +117,7 @@ export function RecentSalesCard({ siteId }: { siteId?: string }) {
           </Table>
           </div>
 
-          <div data-testid="recent-sales-list" className="@2xl:hidden divide-y divide-border/60 border-t border-border/60 px-4 sm:px-5">
+          <div data-testid="recent-sales-list" className="@3xl:hidden divide-y divide-border/60 border-t border-border/60 px-4 sm:px-5">
             {sales.map((sale) => {
               const payment = getPaymentState(sale.payments, sale.financed);
               return (
@@ -150,6 +151,6 @@ export function RecentSalesCard({ siteId }: { siteId?: string }) {
           </div>
         </div>
       )}
-    </section>
+    </Card>
   );
 }
