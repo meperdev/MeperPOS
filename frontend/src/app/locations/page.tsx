@@ -75,6 +75,11 @@ export default function LocationsPage() {
     registersLimit != null &&
     registersLimit.limit !== UNLIMITED_LIMIT &&
     registersLimit.current >= registersLimit.limit;
+  const registersStatus = cashRegisters.data
+    ? undefined
+    : cashRegisters.isError
+      ? ("failed" as const)
+      : ("loading" as const);
 
   const openCreate = () => {
     setEditing(null);
@@ -191,6 +196,8 @@ export default function LocationsPage() {
                 site={site}
                 registers={registersBySite.get(site.id) ?? []}
                 atRegisterLimit={atRegisterLimit}
+                registersStatus={registersStatus}
+                onRetryRegisters={() => void cashRegisters.refetch()}
                 onEdit={() => openEdit(site)}
               />
             ))}

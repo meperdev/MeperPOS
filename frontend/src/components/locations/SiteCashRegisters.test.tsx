@@ -152,3 +152,42 @@ describe("cash register create/rename dialog (S16 B7)", () => {
     expect(screen.getByRole("button", { name: "Guardar" })).toBeInTheDocument();
   });
 });
+
+describe("register row on a narrow card (S35)", () => {
+  const second: CashRegister = {
+    ...register,
+    id: "cr-2",
+    name: "Caja secundaria",
+    isDefault: false,
+  };
+
+  it("shows the register name whole, on a line apart from actions that wrap", () => {
+    render(<SiteCashRegisters site={store} registers={[second]} />);
+
+    const name = screen.getByText("Caja secundaria");
+    const actions = screen.getByRole("button", {
+      name: "Renombrar caja Caja secundaria",
+    }).parentElement as HTMLElement;
+    expect(name).not.toHaveClass("truncate");
+    expect(name).toHaveClass("break-words");
+    expect(actions).toHaveClass("flex-wrap");
+    expect(name.parentElement).not.toContainElement(actions);
+  });
+
+  it("names the register in the make-default action and sends the same request", async () => {
+    render(<SiteCashRegisters site={store} registers={[second]} />);
+
+    await userEvent.click(
+      screen.getByRole("button", {
+        name: "Hacer principal caja Caja secundaria",
+      }),
+    );
+
+    await waitFor(() =>
+      expect(updateMutateAsync).toHaveBeenCalledWith({
+        id: "cr-2",
+        data: { isDefault: true },
+      }),
+    );
+  });
+});

@@ -56,7 +56,7 @@ describe("site cash registers by site type and state (A3)", () => {
     expect(screen.queryByText("Caja principal")).toBeNull();
     expect(screen.queryByRole("button", { name: /Nueva caja/ })).toBeNull();
     expect(
-      screen.queryByRole("button", { name: "Hacer principal" }),
+      screen.queryByRole("button", { name: /Hacer principal/ }),
     ).toBeNull();
   });
 
@@ -71,7 +71,7 @@ describe("site cash registers by site type and state (A3)", () => {
 
     expect(screen.getByText("Caja principal")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /Nueva caja/ })).toBeNull();
-    expect(screen.queryByRole("button", { name: "Hacer principal" })).toBeNull();
+    expect(screen.queryByRole("button", { name: /Hacer principal/ })).toBeNull();
     expect(
       screen.queryByRole("button", { name: "Activar o desactivar caja Caja principal" }),
     ).toBeNull();
@@ -103,9 +103,35 @@ describe("site cash registers by site type and state (A3)", () => {
 
     expect(screen.getByText("Caja principal")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /Nueva caja/ })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Hacer principal" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Hacer principal/ })).toBeInTheDocument();
     expect(
       screen.getByRole("button", { name: "Renombrar caja Caja principal" }),
     ).toBeInTheDocument();
+  });
+});
+
+describe("site card contact and name (S31, S35)", () => {
+  it("prints no line for an empty address or phone", () => {
+    render(<SiteCard site={store} onEdit={vi.fn()} />);
+
+    expect(screen.queryByText("Sin dirección")).toBeNull();
+    expect(screen.queryByText("Sin teléfono")).toBeNull();
+    expect(screen.queryByText("Dirección:")).toBeNull();
+    expect(screen.queryByText("Teléfono:")).toBeNull();
+  });
+
+  it("shows the site name and phone whole, with no tile taking their width", () => {
+    const { container } = render(
+      <SiteCard
+        site={{ ...store, phone: "+57 604 444 5566" }}
+        onEdit={vi.fn()}
+      />,
+    );
+
+    const name = screen.getByRole("heading", { name: "Sede centro" });
+    expect(name).not.toHaveClass("truncate");
+    expect(name).toHaveClass("break-words");
+    expect(screen.getByText("+57 604 444 5566")).not.toHaveClass("truncate");
+    expect(container.querySelector(".h-10.w-10")).toBeNull();
   });
 });

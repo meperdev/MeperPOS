@@ -22,7 +22,7 @@ const SITE_TYPE_ICON: Record<LocationType, typeof Store> = {
 
 /**
  * One site of the organization, as a card: the type's own glyph, the name with
- * the principal mark, and the two contact lines the receipt prints. The
+ * the principal mark, and the contact lines the receipt prints. The
  * principal site carries a quiet primary tint instead of a louder chip.
  */
 export function SiteCard({
@@ -30,12 +30,16 @@ export function SiteCard({
   onEdit,
   registers = [],
   atRegisterLimit = false,
+  registersStatus,
+  onRetryRegisters,
 }: {
   site: LocationSite;
   onEdit: () => void;
   /** S13: the site's registers, managed on the card. */
   registers?: CashRegister[];
   atRegisterLimit?: boolean;
+  registersStatus?: "loading" | "failed";
+  onRetryRegisters?: () => void;
 }) {
   const TypeIcon = SITE_TYPE_ICON[site.type];
 
@@ -46,69 +50,58 @@ export function SiteCard({
         site.isDefault && "border-primary/30 bg-primary/[0.035]",
       )}
     >
-      <div className="flex items-start gap-3 p-4 pb-3">
-        <span
+      <div className="flex items-start gap-2 p-4 pb-3">
+        <TypeIcon
           className={cn(
-            "flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border",
-            site.isDefault
-              ? "border-primary/25 bg-primary/10 text-primary-text"
-              : "border-border/70 bg-muted/50 text-muted-foreground",
+            "mt-0.5 h-4 w-4 shrink-0",
+            site.isDefault ? "text-primary-text" : "text-muted-foreground",
           )}
-        >
-          <TypeIcon className="h-5 w-5" aria-hidden="true" />
-        </span>
+          aria-hidden="true"
+        />
         <div className="min-w-0 flex-1">
-          <div className="flex items-center gap-2">
-            <h2 className="truncate text-sm font-semibold text-foreground">
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+            <h2 className="min-w-0 break-words text-sm font-semibold text-foreground">
               {site.name}
             </h2>
-            {site.isDefault && (
-              <Badge variant="primary" className="shrink-0">
-                Principal
-              </Badge>
-            )}
+            {site.isDefault && <Badge variant="primary">Principal</Badge>}
             {site.active === false && (
-              <Badge variant="warning" className="shrink-0">
-                Pausada por el plan
-              </Badge>
+              <Badge variant="warning">Pausada por el plan</Badge>
             )}
           </div>
-          <p className="mt-0.5 truncate text-[13px] text-muted-foreground">
+          <p className="mt-0.5 text-[13px] text-muted-foreground">
             {SITE_TYPE_LABEL[site.type]}
           </p>
         </div>
       </div>
 
-      <div className="flex flex-1 flex-col gap-1.5 border-t border-border/60 px-4 py-3">
-        <p className="flex items-start gap-2 text-[13px]">
-          <MapPin
-            className="mt-0.5 h-3.5 w-3.5 shrink-0 text-muted-foreground/70"
-            aria-hidden="true"
-          />
-          {site.address ? (
-            <span className="min-w-0 break-words text-foreground/90">
-              <span className="sr-only">Dirección: </span>
-              {site.address}
-            </span>
-          ) : (
-            <span className="text-muted-foreground">Sin dirección</span>
+      {(site.address || site.phone) && (
+        <div className="flex flex-1 flex-col gap-1.5 border-t border-border/60 px-4 py-3">
+          {site.address && (
+            <p className="flex items-start gap-2 text-[13px]">
+              <MapPin
+                className="mt-0.5 h-3.5 w-3.5 shrink-0 text-muted-foreground/70"
+                aria-hidden="true"
+              />
+              <span className="min-w-0 break-words text-foreground/90">
+                <span className="sr-only">Dirección: </span>
+                {site.address}
+              </span>
+            </p>
           )}
-        </p>
-        <p className="flex items-center gap-2 text-[13px]">
-          <Phone
-            className="h-3.5 w-3.5 shrink-0 text-muted-foreground/70"
-            aria-hidden="true"
-          />
-          {site.phone ? (
-            <span className="id-text min-w-0 truncate text-foreground/90">
-              <span className="sr-only">Teléfono: </span>
-              {site.phone}
-            </span>
-          ) : (
-            <span className="text-muted-foreground">Sin teléfono</span>
+          {site.phone && (
+            <p className="flex items-start gap-2 text-[13px]">
+              <Phone
+                className="mt-0.5 h-3.5 w-3.5 shrink-0 text-muted-foreground/70"
+                aria-hidden="true"
+              />
+              <span className="id-text min-w-0 break-words text-foreground/90">
+                <span className="sr-only">Teléfono: </span>
+                {site.phone}
+              </span>
+            </p>
           )}
-        </p>
-      </div>
+        </div>
+      )}
 
       {/* A3: registers belong to a store's till — a warehouse shows no
           register management, and a paused site shows its registers
@@ -119,6 +112,8 @@ export function SiteCard({
           registers={registers}
           atRegisterLimit={atRegisterLimit}
           readOnly={site.active === false || site.operational === false}
+          registersStatus={registersStatus}
+          onRetryRegisters={onRetryRegisters}
         />
       )}
 

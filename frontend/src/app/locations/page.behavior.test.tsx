@@ -32,6 +32,8 @@ const {
     state,
     registerState: {
       registers: [] as CashRegister[],
+      status: "ready" as "ready" | "pending" | "failed",
+      refetch: vi.fn(),
       createMutateAsync: vi.fn(),
       updateMutateAsync: vi.fn(),
     },
@@ -68,7 +70,11 @@ vi.mock("@/hooks/usePlanLimits", () => ({
 }));
 
 vi.mock("@/hooks/useCashRegisters", () => ({
-  useCashRegisters: () => ({ data: registerState.registers }),
+  useCashRegisters: () => ({
+    data: registerState.status === "ready" ? registerState.registers : undefined,
+    isError: registerState.status === "failed",
+    refetch: registerState.refetch,
+  }),
   useCreateCashRegister: () => ({
     mutateAsync: registerState.createMutateAsync,
     isPending: false,
@@ -102,6 +108,7 @@ beforeEach(() => {
   state.isLoading = false;
   state.isError = false;
   registerState.registers = [];
+  registerState.status = "ready";
   registerState.createMutateAsync.mockResolvedValue({});
   registerState.updateMutateAsync.mockResolvedValue({});
   vi.clearAllMocks();
@@ -128,14 +135,14 @@ describe("site management page", () => {
     ).toBeInTheDocument();
   });
 
-  it("splits the directory by type and names what each site is missing", () => {
+  it("splits the directory by type and prints no empty contact lines", () => {
     state.sites = [principal, warehouse];
     render(<LocationsPage />);
 
     expect(screen.getByText("sucursal")).toBeInTheDocument();
     expect(screen.getByText("bodega")).toBeInTheDocument();
-    expect(screen.getAllByText("Sin dirección")).toHaveLength(2);
-    expect(screen.getAllByText("Sin teléfono")).toHaveLength(2);
+    expect(screen.queryByText("Sin dirección")).toBeNull();
+    expect(screen.queryByText("Sin teléfono")).toBeNull();
   });
 
   it("invites the first site when the organization has none", () => {
@@ -613,6 +620,32 @@ describe("site management page", () => {
     ).toBeDisabled();
   });
 
+  it("shows choice dialog names whole and types in neutral badges (S31, S35)", () => {
+    state.sites = [
+      { ...principal, active: true },
+      { ...warehouse, active: true },
+    ];
+    state.planLimits = {
+      organizationId: "org-1",
+      limits: [
+        {
+          type: "locations",
+          current: 2,
+          limit: 1,
+          exceeded: true,
+          warningAt: 1,
+          mustChoose: true,
+        },
+      ],
+    };
+    render(<LocationsPage />);
+
+    const dialog = within(screen.getByRole("dialog"));
+    expect(dialog.getByText("Bodega norte")).not.toHaveClass("truncate");
+    expect(dialog.getByText("Bodega norte")).toHaveClass("break-words");
+    expect(dialog.getByText("Bodega")).not.toHaveClass("text-info-text");
+  });
+
   it("offers a retry when the plan limits cannot be verified (B6)", async () => {
     state.sites = [{ ...principal, active: true }];
     state.planLimitsError = true;
@@ -671,6 +704,29 @@ describe("per-site cash registers (S13)", () => {
     ).toBeInTheDocument();
   });
 
+  it("does not claim a site has no registers while they load (S35)", () => {
+    state.sites = [principal];
+    registerState.status = "pending";
+    render(<LocationsPage />);
+
+    expect(screen.queryByText("Sin cajas en esta sede.")).toBeNull();
+    expect(screen.getByRole("status")).toHaveTextContent("Cargando cajas…");
+  });
+
+  it("offers a retry instead of an empty list when the registers fail (S31, S35)", async () => {
+    state.sites = [principal];
+    registerState.status = "failed";
+    const user = userEvent.setup();
+    render(<LocationsPage />);
+
+    expect(screen.queryByText("Sin cajas en esta sede.")).toBeNull();
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "No se pudieron cargar las cajas.",
+    );
+    await user.click(screen.getByRole("button", { name: "Reintentar" }));
+    expect(registerState.refetch).toHaveBeenCalledOnce();
+  });
+
   it("creates a register at the site whose card asked for it", async () => {
     state.sites = [principal];
     const user = userEvent.setup();
@@ -707,7 +763,11 @@ describe("per-site cash registers (S13)", () => {
     const user = userEvent.setup();
     render(<LocationsPage />);
 
-    await user.click(screen.getByRole("button", { name: "Hacer principal" }));
+    await user.click(
+      screen.getByRole("button", {
+        name: "Hacer principal caja Caja secundaria",
+      }),
+    );
     await waitFor(() =>
       expect(registerState.updateMutateAsync).toHaveBeenCalledWith({
         id: "cr-9",

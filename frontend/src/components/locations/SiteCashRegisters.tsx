@@ -4,6 +4,7 @@ import { useState } from "react";
 import { Pencil, Plus } from "lucide-react";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
+import { ErrorState } from "@/components/ui/ErrorState";
 import { Input } from "@/components/ui/Input";
 import { Modal } from "@/components/ui/Modal";
 import { useToast } from "@/contexts/ToastContext";
@@ -28,11 +29,16 @@ export function SiteCashRegisters({
   registers,
   atRegisterLimit = false,
   readOnly = false,
+  registersStatus,
+  onRetryRegisters,
 }: {
   site: LocationSite;
   registers: CashRegister[];
   atRegisterLimit?: boolean;
   readOnly?: boolean;
+  /** Set while there is no register list to show: it is not an empty one. */
+  registersStatus?: "loading" | "failed";
+  onRetryRegisters?: () => void;
 }) {
   const toast = useToast();
   const updateRegister = useUpdateCashRegister();
@@ -81,81 +87,84 @@ export function SiteCashRegisters({
         )}
       </div>
 
-      {registers.length === 0 ? (
+      {registersStatus === "loading" ? (
+        <p role="status" className="mt-1.5 text-[13px] text-muted-foreground">
+          Cargando cajas…
+        </p>
+      ) : registersStatus === "failed" ? (
+        <ErrorState
+          message="No se pudieron cargar las cajas."
+          retryLabel="Reintentar"
+          onRetry={onRetryRegisters}
+          className="min-h-0 border-0 bg-transparent px-0 py-2 shadow-none"
+        />
+      ) : registers.length === 0 ? (
         <p className="mt-1.5 text-[13px] text-muted-foreground">
           Sin cajas en esta sede.
         </p>
       ) : (
-        <ul className="mt-1.5 space-y-1.5">
+        <ul className="mt-1.5 divide-y divide-border/60">
           {registers.map((register) => (
-            <li
-              key={register.id}
-              className="flex items-center gap-2 rounded-lg border border-border/60 bg-muted/20 px-2.5 py-1.5"
-            >
-              <span
-                className={cn(
-                  "min-w-0 flex-1 truncate text-sm text-foreground",
-                  !register.active && "text-muted-foreground line-through",
+            <li key={register.id} className="py-2 last:pb-0">
+              <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                <span
+                  className={cn(
+                    "min-w-0 break-words text-sm text-foreground",
+                    !register.active && "text-muted-foreground line-through",
+                  )}
+                >
+                  {register.name}
+                </span>
+                {register.isDefault && (
+                  <Badge variant="primary">Principal</Badge>
                 )}
-              >
-                {register.name}
-              </span>
-              {register.isDefault && (
-                <Badge variant="primary" className="shrink-0">
-                  Principal
-                </Badge>
-              )}
-              {!register.active && (
-                <Badge variant="warning" className="shrink-0">
-                  Inactiva
-                </Badge>
-              )}
+                {!register.active && <Badge variant="warning">Inactiva</Badge>}
+              </div>
               {!readOnly && (
-                <span className="flex shrink-0 items-center gap-1">
-                {!register.isDefault && (
+                <div className="-ml-3 mt-1 flex flex-wrap items-center gap-1">
+                  {!register.isDefault && (
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      aria-label={`Hacer principal caja ${register.name}`}
+                      onClick={() =>
+                        void applyUpdate(
+                          register,
+                          { isDefault: true },
+                          "Caja principal de la sede",
+                        )
+                      }
+                      disabled={updateRegister.isPending}
+                    >
+                      Hacer principal
+                    </Button>
+                  )}
                   <Button
                     size="sm"
                     variant="ghost"
+                    aria-label={`Activar o desactivar caja ${register.name}`}
                     onClick={() =>
                       void applyUpdate(
                         register,
-                        { isDefault: true },
-                        "Caja principal de la sede",
+                        { active: !register.active },
+                        register.active ? "Caja desactivada" : "Caja activada",
                       )
                     }
                     disabled={updateRegister.isPending}
                   >
-                    Hacer principal
+                    {register.active ? "Desactivar" : "Activar"}
                   </Button>
-                )}
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  aria-label={`Activar o desactivar caja ${register.name}`}
-                  onClick={() =>
-                    void applyUpdate(
-                      register,
-                      { active: !register.active },
-                      register.active
-                        ? "Caja desactivada"
-                        : "Caja activada",
-                    )
-                  }
-                  disabled={updateRegister.isPending}
-                >
-                  {register.active ? "Desactivar" : "Activar"}
-                </Button>
-                <Button
-                  size="sm"
-                  variant="secondary"
-                  aria-label={`Renombrar caja ${register.name}`}
-                  onClick={() => setDialog(register)}
-                  disabled={updateRegister.isPending}
-                >
-                  <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
-                  Renombrar
-                </Button>
-                </span>
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    aria-label={`Renombrar caja ${register.name}`}
+                    onClick={() => setDialog(register)}
+                    disabled={updateRegister.isPending}
+                  >
+                    <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
+                    Renombrar
+                  </Button>
+                </div>
               )}
             </li>
           ))}
