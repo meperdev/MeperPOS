@@ -67,7 +67,7 @@ import type { ProductSiteStock } from "@/hooks/useProductStock";
 import { useToast } from "@/contexts/ToastContext";
 import { useAuth } from "@/contexts/AuthContext";
 import { hasAnyRole } from "@/lib/auth";
-import { api, getApiErrorDetails, getApiErrorMessage } from "@/lib/api";
+import { api, getApiErrorDetails, getApiErrorMessage, SESSION_CHANGED_CODE } from "@/lib/api";
 import { hasSessionChanged } from "@/lib/session";
 import {
   guardOrganizationScopeChange,
@@ -1181,7 +1181,7 @@ function POSWorkspace({
       const uncertainResponse = status === undefined || status === 408 || status >= 500;
       // This request was never sent, and the notice on screen tells the cashier
       // to look for the earlier attempt in Ventas (S52).
-      if (hasSessionChanged()) {
+      if (details.code === SESSION_CHANGED_CODE) {
         toast.error(details.message);
         return;
       }

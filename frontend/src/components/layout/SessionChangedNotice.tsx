@@ -37,9 +37,19 @@ function Notice() {
       if (event.key === "Escape") event.preventDefault();
     };
     dialog.addEventListener("keydown", holdKeys);
+    // A back gesture asks to close it without a key, and some browsers insist:
+    // without it the tab would have no way on.
+    const refuse = (event: Event) => event.preventDefault();
+    const reopen = () => dialog.showModal();
+    dialog.addEventListener("cancel", refuse);
+    dialog.addEventListener("close", reopen);
     dialog.showModal();
     buttonRef.current?.focus();
-    return () => dialog.removeEventListener("keydown", holdKeys);
+    return () => {
+      dialog.removeEventListener("keydown", holdKeys);
+      dialog.removeEventListener("cancel", refuse);
+      dialog.removeEventListener("close", reopen);
+    };
   }, []);
 
   return (
