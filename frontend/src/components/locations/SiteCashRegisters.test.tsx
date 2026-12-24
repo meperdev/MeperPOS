@@ -1,5 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import {
+  cleanup,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { CashRegister, LocationSite } from "@/types";
 
@@ -64,6 +70,13 @@ function renderRegisters() {
   return render(<SiteCashRegisters site={store} registers={[register]} />);
 }
 
+async function chooseAction(name: string, action: string) {
+  await userEvent.click(
+    screen.getByRole("button", { name: `Acciones de caja ${name}` }),
+  );
+  await userEvent.click(screen.getByRole("menuitem", { name: action }));
+}
+
 beforeEach(() => {
   vi.clearAllMocks();
   createMutateAsync.mockResolvedValue({ id: "cr-2" });
@@ -92,9 +105,7 @@ describe("cash register create/rename dialog (S16 B7)", () => {
 
   it("shows a validation message instead of silently returning on a whitespace-only rename", async () => {
     renderRegisters();
-    await userEvent.click(
-      screen.getByRole("button", { name: "Renombrar caja Caja principal" }),
-    );
+    await chooseAction("Caja principal", "Renombrar");
 
     const name = screen.getByLabelText(/Nombre/);
     await userEvent.clear(name);
@@ -110,9 +121,7 @@ describe("cash register create/rename dialog (S16 B7)", () => {
 
   it("trims a valid rename, reports it and closes the dialog", async () => {
     renderRegisters();
-    await userEvent.click(
-      screen.getByRole("button", { name: "Renombrar caja Caja principal" }),
-    );
+    await chooseAction("Caja principal", "Renombrar");
 
     const name = screen.getByLabelText(/Nombre/);
     await userEvent.clear(name);
@@ -134,9 +143,7 @@ describe("cash register create/rename dialog (S16 B7)", () => {
   it("reports a failed rename with the shared update error message", async () => {
     updateMutateAsync.mockRejectedValue(new Error("servidor"));
     renderRegisters();
-    await userEvent.click(
-      screen.getByRole("button", { name: "Renombrar caja Caja principal" }),
-    );
+    await chooseAction("Caja principal", "Renombrar");
 
     const name = screen.getByLabelText(/Nombre/);
     await userEvent.clear(name);
@@ -161,27 +168,46 @@ describe("register row on a narrow card (S35)", () => {
     isDefault: false,
   };
 
-  it("shows the register name whole, on a line apart from actions that wrap", () => {
+  it("is one line: the name and its mark, then one actions menu (S44)", async () => {
     render(<SiteCashRegisters site={store} registers={[second]} />);
 
     const name = screen.getByText("Caja secundaria");
-    const actions = screen.getByRole("button", {
-      name: "Renombrar caja Caja secundaria",
-    }).parentElement as HTMLElement;
+    const trigger = screen.getByRole("button", {
+      name: "Acciones de caja Caja secundaria",
+    });
     expect(name).not.toHaveClass("truncate");
     expect(name).toHaveClass("break-words");
-    expect(actions).toHaveClass("flex-wrap");
-    expect(name.parentElement).not.toContainElement(actions);
+    const line = name.closest("li") as HTMLElement;
+    expect(line).toHaveClass("flex", "items-center");
+    expect(line).toContainElement(trigger);
+    expect(within(line).getAllByRole("button")).toEqual([trigger]);
+
+    await userEvent.click(trigger);
+    expect(
+      screen.getAllByRole("menuitem").map((item) => item.textContent),
+    ).toEqual(["Renombrar", "Hacer principal", "Desactivar"]);
   });
 
-  it("names the register in the make-default action and sends the same request", async () => {
-    render(<SiteCashRegisters site={store} registers={[second]} />);
+  it("offers no make-default for the principal and Activar for an inactive one (S44)", async () => {
+    render(
+      <SiteCashRegisters
+        site={store}
+        registers={[{ ...register, active: false }]}
+      />,
+    );
 
     await userEvent.click(
-      screen.getByRole("button", {
-        name: "Hacer principal caja Caja secundaria",
-      }),
+      screen.getByRole("button", { name: "Acciones de caja Caja principal" }),
     );
+    expect(
+      screen.getAllByRole("menuitem").map((item) => item.textContent),
+    ).toEqual(["Renombrar", "Activar"]);
+  });
+
+  it("sends the same make-default request from the menu", async () => {
+    render(<SiteCashRegisters site={store} registers={[second]} />);
+
+    await chooseAction("Caja secundaria", "Hacer principal");
 
     await waitFor(() =>
       expect(updateMutateAsync).toHaveBeenCalledWith({

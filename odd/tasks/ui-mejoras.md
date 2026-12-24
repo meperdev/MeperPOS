@@ -135,7 +135,7 @@ Constraints (project rules, they win over any skill default):
 - [x] T9g (S31, S38): sale detail, alerts, profile, access pages. Route: worker. Parent reviewed on screen.
 - [x] T12a (S39, S40): donut and POS checkout block. Route: worker, then parent for the two-column version. Reviewed on screen.
 - [x] T12b (S41-S43): customer, product and expense dialogs, one counter. Route: worker. Parent reviewed on screen.
-- [ ] T12c (S44): sites. Route: worker.
+- [x] T12c (S44): sites. Route: worker. Parent reviewed on screen.
 - [ ] T12d (S45): settings and sidebar. Route: worker.
 
 ## Log

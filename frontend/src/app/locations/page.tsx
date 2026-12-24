@@ -4,9 +4,10 @@ import { useState } from "react";
 import { Building2, Plus, Store, Warehouse } from "lucide-react";
 import { DashboardLayout } from "@/components/layout/DashboardLayout";
 import { SiteCard } from "@/components/locations/SiteCard";
+import { SiteTable } from "@/components/locations/SiteTable";
 import { Button } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
-import { CardSkeleton } from "@/components/ui/CardSkeleton";
+import { CollectionSkeleton } from "@/components/ui/CollectionSkeleton";
 import {
   COLLECTION_CONTENT_ENTER_CLASSES,
   COLLECTION_GRID_CLASSES,
@@ -14,7 +15,9 @@ import {
 import { EmptyState } from "@/components/ui/EmptyState";
 import { ErrorState } from "@/components/ui/ErrorState";
 import { PageHeader } from "@/components/ui/PageHeader";
+import { ViewModeToggle } from "@/components/ui/ViewModeToggle";
 import { useCashRegisters } from "@/hooks/useCashRegisters";
+import { useEffectiveViewMode } from "@/hooks/useEffectiveViewMode";
 import { useLocations } from "@/hooks/useLocations";
 import { usePlanLimits } from "@/hooks/usePlanLimits";
 import { cn } from "@/lib/utils";
@@ -35,6 +38,7 @@ export default function LocationsPage() {
   const planLimits = usePlanLimits();
   // S13: registers are managed per site on this page.
   const cashRegisters = useCashRegisters();
+  const [viewMode, setViewMode] = useEffectiveViewMode("locations");
 
   const [isFormOpen, setIsFormOpen] = useState(false);
   const [editing, setEditing] = useState<LocationSite | null>(null);
@@ -93,6 +97,13 @@ export default function LocationsPage() {
 
   const closeForm = () => setIsFormOpen(false);
 
+  const registerProps = (site: LocationSite) => ({
+    registers: registersBySite.get(site.id) ?? [],
+    atRegisterLimit,
+    registersStatus,
+    onRetryRegisters: () => void cashRegisters.refetch(),
+  });
+
   return (
     <DashboardLayout>
       <div className="flex flex-1 flex-col gap-4 lg:gap-5">
@@ -143,7 +154,7 @@ export default function LocationsPage() {
         )}
 
         {rows.length > 0 && (
-          <Card className="flex flex-wrap items-center gap-x-5 gap-y-2 px-4 py-2.5">
+          <Card className="flex flex-wrap items-center gap-x-5 gap-y-2 px-4 py-2">
             {storeCount > 0 && (
               <SiteCount
                 icon={<Store className="h-3.5 w-3.5" aria-hidden="true" />}
@@ -161,14 +172,15 @@ export default function LocationsPage() {
                 label={warehouseCount === 1 ? "bodega" : "bodegas"}
               />
             )}
+            <ViewModeToggle value={viewMode} onChange={setViewMode} />
           </Card>
         )}
 
         {sites.isLoading ? (
-          <CardSkeleton
-            count={6}
+          <CollectionSkeleton
+            viewMode={viewMode}
+            columns={5}
             label="Cargando sedes…"
-            gridClassName={COLLECTION_GRID_CLASSES}
           />
         ) : sites.isError && !sites.data ? (
           <ErrorState
@@ -182,11 +194,18 @@ export default function LocationsPage() {
             title="Sin sedes todavía"
             subtitle="Crea la primera sucursal o bodega de la organización."
           />
+        ) : viewMode === "table" ? (
+          <SiteTable
+            sites={rows}
+            onEdit={openEdit}
+            registerProps={registerProps}
+          />
         ) : (
           <div
             className={cn(
               COLLECTION_GRID_CLASSES,
-              "content-start",
+              // Each card ends at its own content: a warehouse has no registers.
+              "content-start items-start",
               COLLECTION_CONTENT_ENTER_CLASSES,
             )}
           >
@@ -194,11 +213,8 @@ export default function LocationsPage() {
               <SiteCard
                 key={site.id}
                 site={site}
-                registers={registersBySite.get(site.id) ?? []}
-                atRegisterLimit={atRegisterLimit}
-                registersStatus={registersStatus}
-                onRetryRegisters={() => void cashRegisters.refetch()}
                 onEdit={() => openEdit(site)}
+                {...registerProps(site)}
               />
             ))}
           </div>

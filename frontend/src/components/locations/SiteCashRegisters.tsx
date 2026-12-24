@@ -1,12 +1,13 @@
 "use client";
 
 import { useState } from "react";
-import { Pencil, Plus } from "lucide-react";
+import { Pencil, Plus, Power, PowerOff, Star } from "lucide-react";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { ErrorState } from "@/components/ui/ErrorState";
 import { Input } from "@/components/ui/Input";
 import { Modal } from "@/components/ui/Modal";
+import { RowActions } from "@/components/ui/RowActions";
 import { useToast } from "@/contexts/ToastContext";
 import {
   useCreateCashRegister,
@@ -23,6 +24,10 @@ import type { CashRegister, LocationSite } from "@/types";
  * page disables the button when the known limit is already reached. A paused
  * site (A3) renders the same list read-only: no create and no per-register
  * actions, because its registers cannot operate while it is paused.
+ *
+ * The card and the list row both open the site on click, so every control
+ * here sits above the card's stretched target (`z-10`) and keeps its events
+ * from the row — the menu's and the dialog's included.
  */
 export function SiteCashRegisters({
   site,
@@ -31,6 +36,7 @@ export function SiteCashRegisters({
   readOnly = false,
   registersStatus,
   onRetryRegisters,
+  inCell = false,
 }: {
   site: LocationSite;
   registers: CashRegister[];
@@ -39,6 +45,8 @@ export function SiteCashRegisters({
   /** Set while there is no register list to show: it is not an empty one. */
   registersStatus?: "loading" | "failed";
   onRetryRegisters?: () => void;
+  /** The list view's cell: the column header already says "Cajas". */
+  inCell?: boolean;
 }) {
   const toast = useToast();
   const updateRegister = useUpdateCashRegister();
@@ -66,47 +74,60 @@ export function SiteCashRegisters({
     }
   };
 
+  const newRegister = !readOnly && (
+    <Button
+      size="sm"
+      variant="ghost"
+      className={cn("relative z-10", inCell && "-ml-3")}
+      onClick={(event) => {
+        event.stopPropagation();
+        setDialog("create");
+      }}
+      disabled={atRegisterLimit}
+      title={atRegisterLimit ? "Máximo de cajas alcanzado" : undefined}
+    >
+      <Plus className="h-4 w-4" aria-hidden="true" />
+      Nueva caja
+    </Button>
+  );
+
   return (
     <section
       aria-label={`Cajas de ${site.name}`}
-      className="border-t border-border/60 px-4 py-3"
+      className={cn(!inCell && "border-t border-border/60 px-4 py-3")}
     >
-      <div className="flex items-center justify-between gap-2">
-        <h3 className="text-[13px] font-semibold text-foreground">Cajas</h3>
-        {!readOnly && (
-          <Button
-            size="sm"
-            variant="ghost"
-            onClick={() => setDialog("create")}
-            disabled={atRegisterLimit}
-            title={atRegisterLimit ? "Máximo de cajas alcanzado" : undefined}
-          >
-            <Plus className="h-4 w-4" aria-hidden="true" />
-            Nueva caja
-          </Button>
-        )}
-      </div>
+      {!inCell && (
+        <div className="flex items-center justify-between gap-2">
+          <h3 className="text-[13px] font-semibold text-foreground">Cajas</h3>
+          {newRegister}
+        </div>
+      )}
 
       {registersStatus === "loading" ? (
-        <p role="status" className="mt-1.5 text-[13px] text-muted-foreground">
+        <p role="status" className="text-[13px] text-muted-foreground">
           Cargando cajas…
         </p>
       ) : registersStatus === "failed" ? (
-        <ErrorState
-          message="No se pudieron cargar las cajas."
-          retryLabel="Reintentar"
-          onRetry={onRetryRegisters}
-          className="min-h-0 border-0 bg-transparent px-0 py-2 shadow-none"
-        />
+        <div
+          className="relative z-10"
+          onClick={(event) => event.stopPropagation()}
+        >
+          <ErrorState
+            message="No se pudieron cargar las cajas."
+            retryLabel="Reintentar"
+            onRetry={onRetryRegisters}
+            className="min-h-0 border-0 bg-transparent px-0 py-2 shadow-none"
+          />
+        </div>
       ) : registers.length === 0 ? (
-        <p className="mt-1.5 text-[13px] text-muted-foreground">
+        <p className="text-[13px] text-muted-foreground">
           Sin cajas en esta sede.
         </p>
       ) : (
-        <ul className="mt-1.5 divide-y divide-border/60">
+        <ul className="divide-y divide-border/60">
           {registers.map((register) => (
-            <li key={register.id} className="py-2 last:pb-0">
-              <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+            <li key={register.id} className="flex min-h-11 items-center gap-2 py-1">
+              <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-1">
                 <span
                   className={cn(
                     "min-w-0 break-words text-sm text-foreground",
@@ -121,49 +142,51 @@ export function SiteCashRegisters({
                 {!register.active && <Badge variant="warning">Inactiva</Badge>}
               </div>
               {!readOnly && (
-                <div className="-ml-3 mt-1 flex flex-wrap items-center gap-1">
-                  {!register.isDefault && (
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      aria-label={`Hacer principal caja ${register.name}`}
-                      onClick={() =>
-                        void applyUpdate(
-                          register,
-                          { isDefault: true },
-                          "Caja principal de la sede",
-                        )
-                      }
-                      disabled={updateRegister.isPending}
-                    >
-                      Hacer principal
-                    </Button>
-                  )}
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    aria-label={`Activar o desactivar caja ${register.name}`}
-                    onClick={() =>
-                      void applyUpdate(
-                        register,
-                        { active: !register.active },
-                        register.active ? "Caja desactivada" : "Caja activada",
-                      )
-                    }
-                    disabled={updateRegister.isPending}
-                  >
-                    {register.active ? "Desactivar" : "Activar"}
-                  </Button>
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    aria-label={`Renombrar caja ${register.name}`}
-                    onClick={() => setDialog(register)}
-                    disabled={updateRegister.isPending}
-                  >
-                    <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
-                    Renombrar
-                  </Button>
+                <div
+                  className="relative z-10 shrink-0"
+                  onClick={(event) => event.stopPropagation()}
+                >
+                  <RowActions
+                    label={`Acciones de caja ${register.name}`}
+                    items={[
+                      {
+                        label: "Renombrar",
+                        icon: <Pencil className="h-3.5 w-3.5" aria-hidden="true" />,
+                        onSelect: () => setDialog(register),
+                        disabled: updateRegister.isPending,
+                      },
+                      ...(register.isDefault
+                        ? []
+                        : [
+                            {
+                              label: "Hacer principal",
+                              icon: <Star className="h-3.5 w-3.5" aria-hidden="true" />,
+                              onSelect: () =>
+                                void applyUpdate(
+                                  register,
+                                  { isDefault: true },
+                                  "Caja principal de la sede",
+                                ),
+                              disabled: updateRegister.isPending,
+                            },
+                          ]),
+                      {
+                        label: register.active ? "Desactivar" : "Activar",
+                        icon: register.active ? (
+                          <PowerOff className="h-3.5 w-3.5" aria-hidden="true" />
+                        ) : (
+                          <Power className="h-3.5 w-3.5" aria-hidden="true" />
+                        ),
+                        onSelect: () =>
+                          void applyUpdate(
+                            register,
+                            { active: !register.active },
+                            register.active ? "Caja desactivada" : "Caja activada",
+                          ),
+                        disabled: updateRegister.isPending,
+                      },
+                    ]}
+                  />
                 </div>
               )}
             </li>
@@ -171,14 +194,18 @@ export function SiteCashRegisters({
         </ul>
       )}
 
+      {inCell && newRegister}
+
       {dialog !== null && !readOnly && (
-        <CashRegisterDialog
-          site={site}
-          register={dialog === "create" ? null : dialog}
-          onClose={() => setDialog(null)}
-          onUpdateRegister={applyUpdate}
-          isUpdating={updateRegister.isPending}
-        />
+        <div onClick={(event) => event.stopPropagation()}>
+          <CashRegisterDialog
+            site={site}
+            register={dialog === "create" ? null : dialog}
+            onClose={() => setDialog(null)}
+            onUpdateRegister={applyUpdate}
+            isUpdating={updateRegister.isPending}
+          />
+        </div>
       )}
     </section>
   );

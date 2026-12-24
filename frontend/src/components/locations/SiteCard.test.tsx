@@ -56,7 +56,7 @@ describe("site cash registers by site type and state (A3)", () => {
     expect(screen.queryByText("Caja principal")).toBeNull();
     expect(screen.queryByRole("button", { name: /Nueva caja/ })).toBeNull();
     expect(
-      screen.queryByRole("button", { name: /Hacer principal/ }),
+      screen.queryByRole("button", { name: /Acciones de caja/ }),
     ).toBeNull();
   });
 
@@ -71,12 +71,8 @@ describe("site cash registers by site type and state (A3)", () => {
 
     expect(screen.getByText("Caja principal")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /Nueva caja/ })).toBeNull();
-    expect(screen.queryByRole("button", { name: /Hacer principal/ })).toBeNull();
     expect(
-      screen.queryByRole("button", { name: "Activar o desactivar caja Caja principal" }),
-    ).toBeNull();
-    expect(
-      screen.queryByRole("button", { name: "Renombrar caja Caja principal" }),
+      screen.queryByRole("button", { name: "Acciones de caja Caja principal" }),
     ).toBeNull();
   });
 
@@ -92,7 +88,7 @@ describe("site cash registers by site type and state (A3)", () => {
     expect(screen.getByText("Caja principal")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /Nueva caja/ })).toBeNull();
     expect(
-      screen.queryByRole("button", { name: "Renombrar caja Caja principal" }),
+      screen.queryByRole("button", { name: "Acciones de caja Caja principal" }),
     ).toBeNull();
   });
 
@@ -103,9 +99,8 @@ describe("site cash registers by site type and state (A3)", () => {
 
     expect(screen.getByText("Caja principal")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /Nueva caja/ })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /Hacer principal/ })).toBeInTheDocument();
     expect(
-      screen.getByRole("button", { name: "Renombrar caja Caja principal" }),
+      screen.getByRole("button", { name: "Acciones de caja Caja principal" }),
     ).toBeInTheDocument();
   });
 });
