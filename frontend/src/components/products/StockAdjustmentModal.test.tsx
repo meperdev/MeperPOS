@@ -239,4 +239,28 @@ describe("StockAdjustmentModal", () => {
     );
     expect(onClose).not.toHaveBeenCalled();
   });
+
+  it("switches between entry and withdrawal as one segmented control", async () => {
+    const user = userEvent.setup();
+    renderModal();
+    // The dialog takes focus on the next frame; wait so it cannot steal ours.
+    await new Promise((resolve) => window.requestAnimationFrame(resolve));
+
+    const control = within(dialog()).getByRole("group", {
+      name: "Tipo de ajuste",
+    });
+    const entry = within(control).getByRole("button", { name: "Entrada" });
+    const withdrawal = within(control).getByRole("button", { name: "Salida" });
+    expect(entry).toHaveAttribute("aria-pressed", "true");
+    expect(withdrawal).toHaveAttribute("aria-pressed", "false");
+
+    entry.focus();
+    await user.keyboard("{ArrowRight}");
+    expect(withdrawal).toHaveFocus();
+    await user.keyboard("{Enter}");
+
+    expect(withdrawal).toHaveAttribute("aria-pressed", "true");
+    expect(entry).toHaveAttribute("aria-pressed", "false");
+    expect(adjustMutateAsync).not.toHaveBeenCalled();
+  });
 });
