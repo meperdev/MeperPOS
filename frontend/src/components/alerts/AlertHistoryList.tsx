@@ -87,11 +87,11 @@ function AlertHistoryRow({ item }: { item: StockAlertHistoryItem }) {
         <Link
           href={alertProductHref(item.kind)}
           aria-label={`${item.product.name} en inventario`}
-          className="block truncate rounded-sm text-[13px] font-medium text-foreground underline-offset-2 transition-colors duration-150 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 focus-visible:ring-offset-1 focus-visible:ring-offset-background"
+          className="block break-words rounded-sm text-[13px] font-medium text-foreground underline-offset-2 transition-colors duration-150 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 focus-visible:ring-offset-1 focus-visible:ring-offset-background"
         >
           {item.product.name}
         </Link>
-        <p className="mt-0.5 truncate text-[13px] text-muted-foreground">
+        <p className="mt-0.5 break-words text-[13px] text-muted-foreground">
           <span className="id-text tabular-nums">{item.product.sku}</span>
           {" · "}
           <span className="tabular-nums">episodio {item.episode}</span>

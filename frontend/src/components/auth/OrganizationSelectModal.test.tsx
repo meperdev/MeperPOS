@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from "vitest";
-import { render, screen, fireEvent } from "@testing-library/react";
+import { render, screen, fireEvent, waitFor } from "@testing-library/react";
 import { OrganizationSelectModal } from "./OrganizationSelectModal";
 
 describe("OrganizationSelectModal", () => {
@@ -54,4 +54,30 @@ describe("OrganizationSelectModal", () => {
 
     expect(closeButtons).toHaveLength(0);
   });
+
+  it("says the choice failed and lets it be tried again", async () => {
+    const onSelect = vi
+      .fn()
+      .mockRejectedValueOnce(new Error("network"))
+      .mockResolvedValue(undefined);
+    render(
+      <OrganizationSelectModal
+        organizations={organizations}
+        onSelect={onSelect}
+      />
+    );
+    const orgTwoButton = screen.getByText("Org Two").closest("button")!;
+
+    fireEvent.click(orgTwoButton);
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "No se pudo ingresar a la organización. Elige una para reintentar."
+    );
+
+    fireEvent.click(orgTwoButton);
+
+    await waitFor(() => expect(screen.queryByRole("alert")).not.toBeInTheDocument());
+    expect(onSelect).toHaveBeenCalledTimes(2);
+  });
 });
+

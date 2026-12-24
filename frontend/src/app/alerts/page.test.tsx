@@ -137,6 +137,30 @@ describe("AlertHistoryPage", () => {
     render(<AlertHistoryPage />);
 
     expect(screen.getByText("Sin notificaciones todavía")).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        "Cuando un producto llegue a su mínimo, verás el episodio aquí.",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Ver todas" })).not.toBeInTheDocument();
+  });
+
+  it("says an empty result comes from the filter and offers to clear it", async () => {
+    historyMock.mockReturnValue(
+      page({
+        data: { data: [], meta: { total: 0, page: 1, limit: 20, totalPages: 0 } },
+      }),
+    );
+
+    render(<AlertHistoryPage />);
+    await userEvent.click(screen.getByRole("button", { name: "Fallidas" }));
+
+    expect(screen.getByText("Sin eventos con este filtro")).toBeInTheDocument();
+    expect(screen.queryByText("Sin notificaciones todavía")).not.toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole("button", { name: "Ver todas" }));
+    expect(historyMock).toHaveBeenLastCalledWith({ page: 1, limit: 20 });
+    expect(screen.getByText("Sin notificaciones todavía")).toBeInTheDocument();
   });
 
   it("shows the error state with a retry", async () => {

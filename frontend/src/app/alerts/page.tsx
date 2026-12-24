@@ -48,6 +48,11 @@ export default function AlertHistoryPage() {
   const items = history.data?.data ?? [];
   const meta = history.data?.meta;
 
+  const selectKind = (value: StockAlertEventKind | "ALL") => {
+    setKind(value);
+    setPage(1);
+  };
+
   return (
     <DashboardLayout>
       <div className="flex flex-1 flex-col gap-4 lg:gap-5">
@@ -77,10 +82,7 @@ export default function AlertHistoryPage() {
               <FilterOptionButton
                 key={filter.value}
                 active={kind === filter.value}
-                onClick={() => {
-                  setKind(filter.value);
-                  setPage(1);
-                }}
+                onClick={() => selectKind(filter.value)}
               >
                 {filter.label}
               </FilterOptionButton>
@@ -102,11 +104,21 @@ export default function AlertHistoryPage() {
             retryLabel="Reintentar"
             onRetry={() => void history.refetch()}
           />
+        ) : items.length === 0 && kind !== "ALL" ? (
+          <div className="flex flex-col items-center gap-2 pb-6">
+            <EmptyState
+              icon={<BellRing className="h-4 w-4" />}
+              title="Sin eventos con este filtro"
+            />
+            <Button variant="secondary" size="sm" onClick={() => selectKind("ALL")}>
+              Ver todas
+            </Button>
+          </div>
         ) : items.length === 0 ? (
           <EmptyState
             icon={<BellRing className="h-4 w-4" />}
             title="Sin notificaciones todavía"
-            subtitle="Cuando un producto llegue a su mínimo vas a ver el episodio acá."
+            subtitle="Cuando un producto llegue a su mínimo, verás el episodio aquí."
           />
         ) : (
           <AlertHistoryList items={items} />

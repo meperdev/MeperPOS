@@ -109,4 +109,18 @@ describe("AlertHistoryList", () => {
     expect(row).toHaveTextContent("Rechazado por el proveedor");
     expect(row).not.toHaveTextContent("provider_rejected");
   });
+
+  it("keeps a long product name and SKU whole", () => {
+    const name = "Pastillas de freno delanteras cerámicas para moto 150 cc";
+    const sku = "FRE-DEL-CER-150-000123";
+    renderList([event({ id: "1", product: { id: "p9", name, sku } })]);
+
+    const link = screen.getByRole("link", { name: `${name} en inventario` });
+    expect(link).toHaveClass("break-words");
+    expect(link).not.toHaveClass("truncate");
+
+    const skuLine = screen.getByText(sku).closest("p")!;
+    expect(skuLine).toHaveClass("break-words");
+    expect(skuLine).not.toHaveClass("truncate");
+  });
 });
