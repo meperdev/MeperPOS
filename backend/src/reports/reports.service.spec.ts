@@ -28,6 +28,7 @@ describe('ReportsService', () => {
       groupBy: jest.fn(),
     },
     payment: {
+      findMany: jest.fn().mockResolvedValue([]),
       groupBy: jest.fn(),
     },
     expensePayment: {
