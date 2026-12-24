@@ -46,7 +46,7 @@ function SiteEnd({
   return (
     <div className="min-w-0 space-y-0.5">
       <p className="text-[13px] text-muted-foreground">{label}</p>
-      <p className="truncate text-sm font-medium text-foreground">{site.name}</p>
+      <p className="break-words text-sm font-medium text-foreground">{site.name}</p>
       <Badge variant={site.type === "WAREHOUSE" ? "info" : "default"}>
         {TYPE_LABEL[site.type]}
       </Badge>

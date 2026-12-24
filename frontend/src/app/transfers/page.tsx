@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import { ArrowLeftRight, Eye, Plus, XCircle } from "lucide-react";
 import { DashboardLayout } from "@/components/layout/DashboardLayout";
 import { Button } from "@/components/ui/Button";
@@ -30,7 +31,11 @@ import { useEffectiveViewMode } from "@/hooks/useEffectiveViewMode";
 import { useDeferredLoading } from "@/hooks/useDeferredLoading";
 import { useResponsivePageSize } from "@/hooks/useResponsivePageSize";
 import { useLocations } from "@/hooks/useLocations";
-import { useTransferSummary, useTransfers } from "@/hooks/useTransfers";
+import {
+  TRANSFERS_QUERY_KEY,
+  useTransferSummary,
+  useTransfers,
+} from "@/hooks/useTransfers";
 import { useAuth } from "@/contexts/AuthContext";
 import { hasAnyRole } from "@/lib/auth";
 import { activationProps } from "@/lib/activation";
@@ -128,12 +133,16 @@ export default function TransfersPage() {
   // The band counts the whole scope, not the page on screen: one server total
   // per state, read from the same endpoint the list uses.
   const summary = useTransferSummary(siteId || undefined);
+  // The hook reports no error of its own: settled without counts is a failure.
+  const summaryFailed = !summary.isLoading && !summary.data;
+  const queryClient = useQueryClient();
   // Only the first load paints a skeleton, and only after a short grace period.
   const showSkeleton = useDeferredLoading(isLoading);
 
   const transfers = data?.data ?? [];
   const meta = data?.meta;
   const hasFilters = Boolean(status || siteId);
+  const sitesFailed = sites.isError && !sites.data;
 
   const siteOptions: SelectOption[] = [
     { value: "", label: "Todas las sedes" },
@@ -204,26 +213,37 @@ export default function TransfersPage() {
 
         {/* What the current site scope holds in each state. The counts come from
             the server, so a page that is filtered never reports its own slice. */}
-        <div
-          data-testid="transfer-summary"
-          className="grid grid-cols-3 gap-2 sm:gap-3"
-        >
-          <MetricCard
-            label="En tránsito"
-            value={count(summary.data?.inTransit)}
-            helper="Por recibir"
+        {summaryFailed ? (
+          <ErrorState
+            className="min-h-0 py-4"
+            message="No se pudo cargar el resumen de transferencias."
+            retryLabel="Reintentar"
+            onRetry={() =>
+              void queryClient.refetchQueries({ queryKey: TRANSFERS_QUERY_KEY })
+            }
           />
-          <MetricCard
-            label="Recibidas"
-            value={count(summary.data?.received)}
-            helper="En destino"
-          />
-          <MetricCard
-            label="Canceladas"
-            value={count(summary.data?.cancelled)}
-            helper="Al origen"
-          />
-        </div>
+        ) : (
+          <div
+            data-testid="transfer-summary"
+            className="grid grid-cols-3 gap-2 sm:gap-3"
+          >
+            <MetricCard
+              label="En tránsito"
+              value={count(summary.data?.inTransit)}
+              helper="Por recibir"
+            />
+            <MetricCard
+              label="Recibidas"
+              value={count(summary.data?.received)}
+              helper="En destino"
+            />
+            <MetricCard
+              label="Canceladas"
+              value={count(summary.data?.cancelled)}
+              helper="Al origen"
+            />
+          </div>
+        )}
 
         {/* Filter bar. The list endpoint has no text search, so the standard
             shell carries the two filters it can actually apply — state and site
@@ -246,18 +266,19 @@ export default function TransfersPage() {
               ))}
             </FilterGroup>
 
-            <Select
-              value={siteId}
-              onChange={(value) => {
-                setPage(1);
-                setSiteId(value);
-              }}
-              className="w-full sm:w-52"
-              placeholder="Todas las sedes"
-              options={siteOptions}
-            />
-
-            {hasFilters && <FilterClearButton onClick={clearFilters} />}
+            {!sitesFailed && (
+              <Select
+                value={siteId}
+                onChange={(value) => {
+                  setPage(1);
+                  setSiteId(value);
+                }}
+                // Shrinks before the view toggle would wrap alone at 1024px.
+                className="w-full sm:max-w-52 sm:flex-[1_1_11rem]"
+                placeholder="Todas las sedes"
+                options={siteOptions}
+              />
+            )}
 
             <ViewModeToggle
               value={viewMode}
@@ -268,6 +289,15 @@ export default function TransfersPage() {
             />
           </div>
         </div>
+
+        {sitesFailed && (
+          <ErrorState
+            className="min-h-0 py-4"
+            message="No se pudieron cargar las sedes."
+            retryLabel="Reintentar"
+            onRetry={() => void sites.refetch()}
+          />
+        )}
 
         {showSkeleton ? (
           <CollectionSkeleton
@@ -282,20 +312,23 @@ export default function TransfersPage() {
             retryLabel="Reintentar"
             onRetry={() => void refetch()}
           />
+        ) : transfers.length === 0 && hasFilters ? (
+          <div className="flex flex-col items-center gap-2">
+            <EmptyState
+              icon={<ArrowLeftRight className="w-5 h-5 text-muted-foreground" />}
+              title="Sin resultados para los filtros aplicados"
+              subtitle="Prueba cambiando el estado o la sede."
+            />
+            <FilterClearButton label="Limpiar filtros" onClick={clearFilters} />
+          </div>
         ) : transfers.length === 0 ? (
           <EmptyState
             icon={<ArrowLeftRight className="w-5 h-5 text-muted-foreground" />}
-            title={
-              hasFilters
-                ? "Sin resultados para los filtros aplicados"
-                : "Sin transferencias todavía"
-            }
+            title="Sin transferencias todavía"
             subtitle={
-              hasFilters
-                ? "Prueba cambiando el estado o la sede."
-                : canDispatch
-                  ? "Mueve mercancía de una sede a otra desde Nueva transferencia."
-                  : "Cuando otra sede te envíe mercancía, aparecerá aquí para recibirla."
+              canDispatch
+                ? "Mueve mercancía de una sede a otra desde Nueva transferencia."
+                : "Cuando otra sede te envíe mercancía, aparecerá aquí para recibirla."
             }
           />
         ) : (
@@ -303,23 +336,25 @@ export default function TransfersPage() {
             {viewMode === "table" ? (
               <div
                 className={cn(
-                  "w-full rounded-xl border border-border/70 bg-card shadow-2xs overflow-hidden flex-1",
+                  "w-full rounded-xl border border-border/70 bg-card shadow-2xs overflow-hidden",
                   COLLECTION_CONTENT_ENTER_CLASSES,
                   COLLECTION_PENDING_CLASSES,
                   isFetching && COLLECTION_PENDING_OPACITY_CLASS,
                 )}
               >
                 <div ref={tableRef} className="overflow-x-auto">
-                  <Table className="min-w-[720px]">
+                  <Table>
                     <TableHeader>
                       <TableRow>
                         <TableCell as="th">N°</TableCell>
                         <TableCell as="th">Ruta</TableCell>
                         <TableCell as="th">Estado</TableCell>
-                        <TableCell as="th" className="text-right">
+                        <TableCell as="th" numeric>
                           Ítems
                         </TableCell>
-                        <TableCell as="th">Fecha</TableCell>
+                        <TableCell as="th" className="hidden xl:table-cell">
+                          Fecha
+                        </TableCell>
                       </TableRow>
                     </TableHeader>
                     <tbody>
@@ -333,18 +368,25 @@ export default function TransfersPage() {
                           className="cursor-pointer active:bg-muted/40 focus-visible:bg-muted/40 focus-visible:outline-none"
                         >
                           <TableCell>
-                            <span className="id-text text-sm font-semibold text-foreground">
+                            <span className="id-text whitespace-nowrap text-sm font-semibold text-foreground">
                               TR-{transfer.number}
+                            </span>
+                            {/* Below xl the date has no column of its own. */}
+                            <span className="block whitespace-nowrap text-[13px] text-muted-foreground xl:hidden">
+                              {formatDateTime(transfer.createdAt)}
                             </span>
                           </TableCell>
                           <TableCell className="max-w-[320px]">
                             <TransferRoute transfer={transfer} />
                           </TableCell>
                           <TableCell>
-                            <TransferStatusBadge status={transfer.status} />
+                            {/* `flex`, not inline: an inline badge sits above the row's center. */}
+                            <div className="flex items-center">
+                              <TransferStatusBadge status={transfer.status} />
+                            </div>
                           </TableCell>
                           <TableCell numeric>{transfer.items.length}</TableCell>
-                          <TableCell>
+                          <TableCell className="hidden xl:table-cell">
                             <span className="whitespace-nowrap text-sm text-muted-foreground">
                               {formatDateTime(transfer.createdAt)}
                             </span>

@@ -2,7 +2,6 @@
 
 import {
   CalendarDays,
-  CalendarRange,
   Pencil,
   Plus,
   ReceiptText,
@@ -57,21 +56,21 @@ function MoneyFact({
   label,
   value,
   testId,
-  hasValue = true,
+  valueClassName,
 }: {
   label: string;
   value: string;
   testId: string;
-  hasValue?: boolean;
+  valueClassName?: string;
 }) {
   return (
-    <div className="flex items-baseline justify-between gap-3">
+    <div className="flex items-baseline justify-between gap-3 py-1.5">
       <dt className="text-[13px] font-medium text-muted-foreground">{label}</dt>
       <dd
         data-testid={testId}
         className={cn(
-          "whitespace-nowrap text-[13px] font-semibold tabular-nums",
-          hasValue ? "text-foreground" : "text-muted-foreground",
+          "whitespace-nowrap text-[13px] font-semibold text-foreground tabular-nums",
+          valueClassName,
         )}
       >
         {value}
@@ -186,40 +185,32 @@ export function ObligationCard({
           obligation.shiftMemberships.length === 1 ? "jornada" : "jornadas"
         }`;
 
-  const PeriodIcon =
-    obligation.kind === "FIXED_PERIOD" ? CalendarRange : CalendarDays;
-
   return (
     <Card className="flex h-full flex-col">
-      <div className="flex items-start justify-between gap-2 p-4 pb-3">
-        <div className="flex min-w-0 items-center gap-2.5">
-          <span
-            aria-hidden="true"
-            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-border/70 bg-muted/50 text-muted-foreground"
-          >
-            <PeriodIcon className="h-4 w-4" />
-          </span>
-          <div className="min-w-0">
-            <h2 className="truncate text-sm font-semibold leading-tight text-foreground">
-              {employeeName}
-            </h2>
-            <p className="mt-0.5 text-[13px] font-medium text-muted-foreground">
-              {KIND_LABELS[obligation.kind]}
-            </p>
-          </div>
-        </div>
-        <div className="flex shrink-0 items-center gap-1">
-          <StatusBadge
-            domain="payroll"
-            status={completed ? "COMPLETED" : "PENDING"}
-          />
+      {/* The name has the row to itself but for the menu, so it stays whole in
+          the narrowest card. */}
+      <div className="p-4 pb-3">
+        <div className="flex items-start justify-between gap-2">
+          <h2 className="min-w-0 break-words text-sm font-semibold leading-tight text-foreground">
+            {employeeName}
+          </h2>
           {actions.length > 0 && (
             <RowActions
+              className="-mr-2 -mt-2 shrink-0"
               label={`Acciones de ${employeeName}`}
               items={actions}
               menuOffset={6}
             />
           )}
+        </div>
+        <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1">
+          <p className="text-[13px] font-medium text-muted-foreground">
+            {KIND_LABELS[obligation.kind]}
+          </p>
+          <StatusBadge
+            domain="payroll"
+            status={completed ? "COMPLETED" : "PENDING"}
+          />
         </div>
       </div>
 
@@ -261,23 +252,13 @@ export function ObligationCard({
                 style={{ width: `${progress}%` }}
               />
             </div>
-            <div className="mt-1.5 flex items-baseline justify-between gap-2">
-              <span className="text-xs text-muted-foreground tabular-nums">
-                Pagado {progress}%
-              </span>
-              <span
-                className={cn(
-                  "truncate text-xs font-semibold tabular-nums",
-                  hasBalance ? "text-warning-text" : "text-muted-foreground",
-                )}
-              >
-                Saldo {payrollMoney(obligation.summary.balance)}
-              </span>
-            </div>
+            <p className="mt-1.5 text-xs text-muted-foreground tabular-nums">
+              Pagado {progress}%
+            </p>
           </div>
         )}
 
-        <dl className="space-y-1 rounded-lg bg-muted/40 p-2.5">
+        <dl className="divide-y divide-border/50 border-y border-border/50">
           <MoneyFact
             label="Total"
             value={payrollMoney(obligation.summary.total)}
@@ -292,7 +273,9 @@ export function ObligationCard({
             label="Saldo"
             value={payrollMoney(obligation.summary.balance)}
             testId={`summary-balance-${obligation.id}`}
-            hasValue={hasBalance}
+            valueClassName={
+              hasBalance ? "text-warning-text" : "text-muted-foreground"
+            }
           />
         </dl>
 
@@ -301,11 +284,11 @@ export function ObligationCard({
             Abonos
           </h3>
           {obligation.installments.length ? (
-            <ul className="divide-y divide-border/50 overflow-hidden rounded-lg bg-muted/40">
+            <ul className="divide-y divide-border/50">
               {obligation.installments.map((installment) => (
                 <li
                   key={installment.id}
-                  className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 px-2.5 py-1.5"
+                  className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 py-1.5"
                 >
                   <span className="text-[13px] text-foreground tabular-nums">
                     {payrollDate(installment.outflow.date)} ·{" "}

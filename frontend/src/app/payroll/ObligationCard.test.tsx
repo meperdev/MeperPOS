@@ -102,9 +102,9 @@ describe("ObligationCard progress", () => {
     expect(fill.className).not.toContain("bg-success");
     expect(fill.style.width).toBe("25%");
 
-    // Caption line: percentage left, outstanding balance right.
+    // Caption line under the bar; the balance is stated once, in the facts.
     expect(screen.getByText("Pagado 25%")).toBeInTheDocument();
-    const balance = screen.getByText("Saldo $ 1.500.000,00");
+    const balance = screen.getByTestId("summary-balance-ob-period");
     expect(balance.className).toContain("font-semibold");
     expect(balance.className).toContain("text-warning-text");
     expect(balance.className).not.toContain("text-muted-foreground");
@@ -158,5 +158,48 @@ describe("ObligationCard progress", () => {
       "ml-auto",
       "text-muted-foreground",
     );
+  });
+});
+
+describe("ObligationCard layout", () => {
+  it("states the balance once", () => {
+    renderCard(makeObligation());
+
+    expect(screen.getAllByText(/Saldo/)).toHaveLength(1);
+    expect(screen.getAllByText("$ 1.500.000,00")).toHaveLength(1);
+  });
+
+  it("gives the name its own row with the menu, whole, above the kind and the status", () => {
+    renderCard(
+      makeObligation({
+        kind: "SHIFT_GROUP",
+        periodStart: null,
+        periodEnd: null,
+        installments: [],
+      }),
+    );
+
+    const heading = screen.getByRole("heading", { name: "Ana Gómez" });
+    expect(heading.className).not.toMatch(/truncate|line-clamp/);
+    // Only the name and the overflow menu share the row.
+    const row = heading.parentElement!;
+    expect(row.children).toHaveLength(2);
+    expect(row).toContainElement(
+      screen.getByRole("button", { name: "Acciones de Ana Gómez" }),
+    );
+    const kind = screen.getByText("Pago por jornadas");
+    expect(row).not.toContainElement(kind);
+    expect(row).not.toContainElement(screen.getByText("Pendiente"));
+    expect(kind.className).not.toMatch(/truncate|line-clamp/);
+  });
+
+  it("draws no box inside the card around the money or the abonos", () => {
+    renderCard(makeObligation({ installments: [makeInstallment()] }));
+
+    const facts = screen.getByTestId("summary-total-ob-period").closest("dl")!;
+    const abonos = screen.getByRole("list");
+    for (const block of [facts, abonos]) {
+      expect(block.className).not.toMatch(/bg-muted|rounded/);
+    }
   });
 });

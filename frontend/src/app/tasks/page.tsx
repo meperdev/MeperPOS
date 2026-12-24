@@ -17,6 +17,7 @@ import { Button } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
 import {
   FilterBar,
+  FilterClearButton,
   FilterGroup,
   FilterOptionButton,
 } from "@/components/ui/FilterBar";
@@ -42,12 +43,11 @@ import {
   Calendar,
   User as UserIcon,
   Users,
-  Loader2,
   Edit3,
 } from "lucide-react";
-import { cn, formatDateShort, formatDateTime } from "@/lib/utils";
+import { cn, formatDateTime } from "@/lib/utils";
 import type { TaskStatus } from "@/types";
-import { isTaskOverdue } from "./task-due";
+import { formatTaskDueDate, isTaskOverdue } from "./task-due";
 
 function getTaskStatusLabel(status: TaskStatus) {
   switch (status) {
@@ -64,12 +64,12 @@ function getTaskStatusLabel(status: TaskStatus) {
 
 function getTaskStatusVariant(
   status: TaskStatus,
-): "warning" | "primary" | "success" | "danger" {
+): "warning" | "info" | "success" | "danger" {
   switch (status) {
     case "PENDING":
       return "warning";
     case "IN_PROGRESS":
-      return "primary";
+      return "info";
     case "COMPLETED":
       return "success";
     case "CANCELLED":
@@ -404,12 +404,12 @@ export default function TasksPage() {
 
   const selectedTask = visibleTaskList.find((task) => task.id === resolvedSelectedTaskId) ?? null;
 
-  const {
-    data: selectedTaskTimeline = [],
-    isLoading: isTimelineLoading,
-  } = useTaskTimeline(selectedTask?.id ?? "", {
+  const timeline = useTaskTimeline(selectedTask?.id ?? "", {
     enabled: !!selectedTask,
   });
+  // No data yet is not an empty history: it is still loading, or it failed.
+  const timelineEvents = timeline.data;
+  const timelineFailed = timeline.isError && !timelineEvents?.length;
 
   const isTaskEditing = isEditingTask && !!selectedTask;
 
@@ -615,6 +615,13 @@ export default function TasksPage() {
     }
   };
 
+  const clearFilters = () => {
+    setSearchQuery("");
+    setScope("all");
+    setStatusFilter("ALL");
+    setSelectedAssigneeId("ALL");
+  };
+
   if (tasksQuery.isLoading) {
     return (
       <DashboardLayout>
@@ -669,13 +676,9 @@ export default function TasksPage() {
               <span className="text-[13px] font-medium text-muted-foreground">
                 Activas
               </span>
-              <span className="h-1.5 w-1.5 rounded-full bg-foreground/70 shrink-0" />
             </div>
             <p className="mt-2 text-2xl font-semibold tracking-tight text-foreground tabular-nums">
               {pendingTasks + inProgressTasks}
-            </p>
-            <p className="mt-1 text-[13px] text-muted-foreground tabular-nums">
-              {totalTasks} en total
             </p>
           </div>
 
@@ -689,9 +692,6 @@ export default function TasksPage() {
             <p className="mt-2 text-2xl font-semibold tracking-tight text-foreground tabular-nums">
               {pendingTasks}
             </p>
-            <p className="mt-1 text-[13px] text-muted-foreground">
-              Por comenzar
-            </p>
           </div>
 
           <div className="rounded-xl border border-border/70 bg-card p-4 shadow-2xs">
@@ -704,9 +704,6 @@ export default function TasksPage() {
             <p className="mt-2 text-2xl font-semibold tracking-tight text-foreground tabular-nums">
               {inProgressTasks}
             </p>
-            <p className="mt-1 text-[13px] text-muted-foreground">
-              En progreso
-            </p>
           </div>
 
           <div className="rounded-xl border border-border/70 bg-card p-4 shadow-2xs">
@@ -718,9 +715,6 @@ export default function TasksPage() {
             </div>
             <p className="mt-2 text-2xl font-semibold tracking-tight text-foreground tabular-nums">
               {completedTasks}
-            </p>
-            <p className="mt-1 text-[13px] text-muted-foreground">
-              Finalizadas
             </p>
           </div>
         </div>
@@ -820,20 +814,21 @@ export default function TasksPage() {
               </div>
 
               <div className="p-3">
-                {filteredTasks.length === 0 ? (
+                {visibleTaskList.length === 0 ? (
                   <EmptyState
                     icon={<ClipboardList className="h-5 w-5 text-muted-foreground" />}
-                    title={
-                      searchQuery || statusFilter !== "ALL" || scope === "mine"
-                        ? "No se encontraron tareas con los filtros aplicados"
-                        : "No hay tareas creadas aún"
-                    }
-                    subtitle={
-                      searchQuery || statusFilter !== "ALL"
-                        ? "Prueba cambiando o limpiando los filtros de búsqueda."
-                        : "Comienza agregando una tarea para organizar las actividades del local."
-                    }
+                    title="No hay tareas creadas aún"
+                    subtitle="Comienza agregando una tarea para organizar las actividades del local."
                   />
+                ) : filteredTasks.length === 0 ? (
+                  <div className="flex flex-col items-center pb-4">
+                    <EmptyState
+                      icon={<ClipboardList className="h-5 w-5 text-muted-foreground" />}
+                      title="No se encontraron tareas con los filtros aplicados"
+                      subtitle="Prueba cambiando o limpiando los filtros de búsqueda."
+                    />
+                    <FilterClearButton label="Limpiar filtros" onClick={clearFilters} />
+                  </div>
                 ) : (
                   <div className="space-y-1">
                     {orderedTasks.map((task) => {
@@ -885,17 +880,27 @@ export default function TasksPage() {
                             {/* Task Info */}
                             <div className="min-w-0 flex-1">
                               <div className="flex items-start justify-between gap-2">
-                                <span
-                                  data-struck={task.status === "COMPLETED"}
-                                  className={cn(
-                                    "task-title-strike line-clamp-1 text-sm font-semibold",
-                                    task.status === "COMPLETED"
-                                      ? "text-muted-foreground"
-                                      : "text-foreground",
-                                  )}
+                                {/* Its click bubbles to the row, which selects. */}
+                                <button
+                                  type="button"
+                                  aria-label={`Ver detalle de tarea ${task.title}`}
+                                  aria-current={isSelected ? "true" : undefined}
+                                  className="min-w-0 cursor-pointer rounded-sm text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 focus-visible:ring-offset-1 focus-visible:ring-offset-background"
                                 >
-                                  {task.title}
-                                </span>
+                                  <span className="line-clamp-2 sm:line-clamp-1 break-words text-sm font-semibold">
+                                    <span
+                                      data-struck={task.status === "COMPLETED"}
+                                      className={cn(
+                                        "task-title-strike box-decoration-clone",
+                                        task.status === "COMPLETED"
+                                          ? "text-muted-foreground"
+                                          : "text-foreground",
+                                      )}
+                                    >
+                                      {task.title}
+                                    </span>
+                                  </span>
+                                </button>
                                 <Badge
                                   variant={getTaskStatusVariant(task.status)}
                                   dot
@@ -931,7 +936,7 @@ export default function TasksPage() {
                                     className="gap-1 px-2 text-xs font-medium"
                                   >
                                     <Calendar className="h-3 w-3" />
-                                    {formatDateShort(task.dueDate)}
+                                    {formatTaskDueDate(task.dueDate)}
                                     {isOverdue && " (Vencida)"}
                                   </Badge>
                                 )}
@@ -1000,8 +1005,9 @@ export default function TasksPage() {
                             Editar
                           </Button>
                           <Button
-                            variant="danger"
+                            variant="ghost"
                             size="sm"
+                            className="text-danger-text hover:bg-danger/10 hover:text-danger-text"
                             onClick={() => handleDeleteTask(selectedTask.id)}
                             disabled={deleteTask.isPending}
                           >
@@ -1111,38 +1117,36 @@ export default function TasksPage() {
                       </div>
                     </div>
                   ) : (
-                    <div className="space-y-2">
-                      <div>
-                        <span className="text-[13px] font-medium text-muted-foreground block mb-1">
+                    <dl className="divide-y divide-border/60 text-[13px]">
+                      <div className="pb-2">
+                        <dt className="mb-1 font-medium text-muted-foreground">
                           Descripción
-                        </span>
-                        <p className="text-[13px] text-foreground leading-relaxed bg-muted/40 p-3 rounded-lg max-h-24 overflow-y-auto">
+                        </dt>
+                        <dd className="max-h-24 overflow-y-auto break-words leading-relaxed text-foreground">
                           {selectedTask.description?.trim() || "Sin descripción adicional por ahora."}
-                        </p>
+                        </dd>
                       </div>
 
-                      <div className="grid grid-cols-2 gap-2 text-[13px]">
-                        <div className="p-2.5 rounded-lg bg-muted/40 min-w-0">
-                          <span className="flex items-center gap-1.5 text-[13px] font-medium text-muted-foreground">
-                            <UserIcon className="h-3.5 w-3.5 shrink-0" />
-                            <span>Asignado</span>
-                          </span>
-                          <span className="font-semibold text-foreground text-[13px] truncate block mt-1">
-                            {selectedTask.assignedTo?.name ?? "Sin asignar"}
-                          </span>
-                        </div>
-
-                        <div className="p-2.5 rounded-lg bg-muted/40 min-w-0">
-                          <span className="flex items-center gap-1.5 text-[13px] font-medium text-muted-foreground">
-                            <Calendar className="h-3.5 w-3.5 shrink-0" />
-                            <span>Fecha límite</span>
-                          </span>
-                          <span className="font-semibold text-foreground text-[13px] truncate block mt-1">
-                            {selectedTask.dueDate ? formatDateShort(selectedTask.dueDate) : "Sin fecha"}
-                          </span>
-                        </div>
+                      <div className="flex items-start justify-between gap-3 py-2">
+                        <dt className="flex shrink-0 items-center gap-1.5 font-medium text-muted-foreground">
+                          <UserIcon className="h-3.5 w-3.5 shrink-0" />
+                          <span>Asignado</span>
+                        </dt>
+                        <dd className="min-w-0 break-words text-right font-semibold text-foreground">
+                          {selectedTask.assignedTo?.name ?? "Sin asignar"}
+                        </dd>
                       </div>
-                    </div>
+
+                      <div className="flex items-start justify-between gap-3 pt-2">
+                        <dt className="flex shrink-0 items-center gap-1.5 font-medium text-muted-foreground">
+                          <Calendar className="h-3.5 w-3.5 shrink-0" />
+                          <span>Fecha límite</span>
+                        </dt>
+                        <dd className="min-w-0 text-right font-semibold text-foreground">
+                          {selectedTask.dueDate ? formatTaskDueDate(selectedTask.dueDate) : "Sin fecha"}
+                        </dd>
+                      </div>
+                    </dl>
                   )}
                 </div>
 
@@ -1153,25 +1157,35 @@ export default function TasksPage() {
                       <h3 className="text-sm font-semibold text-foreground">
                         Historial
                       </h3>
-                      <span className="inline-flex items-center rounded-md border border-border/70 bg-muted/50 px-1.5 py-0.5 text-xs font-medium text-muted-foreground tabular-nums">
-                        {selectedTaskTimeline.length}
-                      </span>
+                      {timelineEvents && !timelineFailed && (
+                        <span className="inline-flex items-center rounded-md border border-border/70 bg-muted/50 px-1.5 py-0.5 text-xs font-medium text-muted-foreground tabular-nums">
+                          {timelineEvents.length}
+                        </span>
+                      )}
                     </div>
-                    {isTimelineLoading && (
-                      <Loader2 className="h-3.5 w-3.5 animate-spin text-muted-foreground" />
-                    )}
                   </div>
 
-                  {selectedTaskTimeline.length === 0 ? (
-                    <div className="rounded-lg border border-dashed border-border/70 bg-muted/20 p-3 text-center text-[13px] text-muted-foreground">
+                  {timelineFailed ? (
+                    <ErrorState
+                      message={getApiErrorMessage(timeline.error, "No se pudo cargar el historial")}
+                      onRetry={() => timeline.refetch()}
+                      retryLabel="Reintentar"
+                      className="min-h-0 border-0 bg-transparent px-0 py-2 shadow-none"
+                    />
+                  ) : !timelineEvents ? (
+                    <p role="status" className="text-[13px] text-muted-foreground">
+                      Cargando historial…
+                    </p>
+                  ) : timelineEvents.length === 0 ? (
+                    <p className="text-[13px] text-muted-foreground">
                       Todavía no hay eventos registrados para esta tarea.
-                    </div>
+                    </p>
                   ) : (
-                    <div className="space-y-1.5 max-h-40 overflow-y-auto overflow-x-hidden pr-1">
-                      {selectedTaskTimeline.map((event) => (
+                    <div className="divide-y divide-border/60 max-h-40 overflow-y-auto overflow-x-hidden pr-1">
+                      {timelineEvents.map((event) => (
                         <div
                           key={event.id}
-                          className="flex items-start gap-2 rounded-lg bg-muted/40 p-2.5 text-[13px]"
+                          className="flex items-start gap-2 py-2 text-[13px]"
                         >
                           <div className="mt-1.5 h-1.5 w-1.5 rounded-full bg-muted-foreground shrink-0" />
                           <div className="min-w-0 flex-1 space-y-0.5">

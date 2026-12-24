@@ -4,6 +4,7 @@ import { useMemo, useState } from "react";
 import { ArrowRight, Plus, Search, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { EmptyState } from "@/components/ui/EmptyState";
+import { ErrorState } from "@/components/ui/ErrorState";
 import { Input } from "@/components/ui/Input";
 import { Modal } from "@/components/ui/Modal";
 import { Select, type SelectOption } from "@/components/ui/Select";
@@ -62,7 +63,12 @@ export function NewTransferModal({ isOpen, onClose, onCreated }: Props) {
   // come from the origin site, so only what that site can send is offered,
   // with that site's available units.
   const searching = term.trim().length > 0 && form.fromLocationId !== "";
-  const { data: productsData, isFetching } = useProducts({
+  const {
+    data: productsData,
+    isError,
+    isFetching,
+    refetch,
+  } = useProducts({
     limit: 20,
     search: term.trim() || undefined,
     status: "active",
@@ -71,6 +77,8 @@ export function NewTransferModal({ isOpen, onClose, onCreated }: Props) {
     enabled: searching,
   });
   const results = useMemo(() => productsData?.data ?? [], [productsData]);
+  // A search that failed is not a search without matches.
+  const searchFailed = searching && isError && results.length === 0;
 
   const siteOptions: SelectOption[] = (sites.data ?? []).map((site) => ({
     value: site.id,
@@ -198,35 +206,44 @@ export function NewTransferModal({ isOpen, onClose, onCreated }: Props) {
         {/* Sites */}
         <section className="space-y-2">
           <h3 className="text-sm font-semibold text-foreground">Sedes</h3>
-          <div className="grid gap-3 sm:grid-cols-[1fr_auto_1fr] sm:items-end">
-            <Select
-              label="Sede de origen"
-              placeholder="Elige la sede de origen"
-              options={siteOptions}
-              value={form.fromLocationId}
-              onChange={(value) => {
-                setForm((current) => ({ ...current, fromLocationId: value }));
-                // Availability belongs to the origin: its lines start over.
-                setLines([]);
-              }}
+          {sites.isError && !sites.data ? (
+            <ErrorState
+              className="min-h-0 py-4 shadow-none"
+              message="No se pudieron cargar las sedes."
+              retryLabel="Reintentar"
+              onRetry={() => void sites.refetch()}
             />
-            {/* Same height as the selects so the arrow sits on their axis. */}
-            <span
-              aria-hidden="true"
-              className="hidden h-9 w-8 items-center justify-center text-muted-foreground sm:flex"
-            >
-              <ArrowRight className="h-4 w-4" />
-            </span>
-            <Select
-              label="Sede de destino"
-              placeholder="Elige la sede de destino"
-              options={siteOptions}
-              value={form.toLocationId}
-              onChange={(value) =>
-                setForm((current) => ({ ...current, toLocationId: value }))
-              }
-            />
-          </div>
+          ) : (
+            <div className="grid gap-3 sm:grid-cols-[1fr_auto_1fr] sm:items-end">
+              <Select
+                label="Sede de origen"
+                placeholder="Elige la sede de origen"
+                options={siteOptions}
+                value={form.fromLocationId}
+                onChange={(value) => {
+                  setForm((current) => ({ ...current, fromLocationId: value }));
+                  // Availability belongs to the origin: its lines start over.
+                  setLines([]);
+                }}
+              />
+              {/* Same height as the selects so the arrow sits on their axis. */}
+              <span
+                aria-hidden="true"
+                className="hidden h-9 w-8 items-center justify-center text-muted-foreground sm:flex"
+              >
+                <ArrowRight className="h-4 w-4" />
+              </span>
+              <Select
+                label="Sede de destino"
+                placeholder="Elige la sede de destino"
+                options={siteOptions}
+                value={form.toLocationId}
+                onChange={(value) =>
+                  setForm((current) => ({ ...current, toLocationId: value }))
+                }
+              />
+            </div>
+          )}
 
           {sameSite && (
             <p role="alert" className="text-[13px] font-medium text-danger-text">
@@ -265,7 +282,16 @@ export function NewTransferModal({ isOpen, onClose, onCreated }: Props) {
             onChange={(event) => setTerm(event.target.value)}
           />
 
-          {searching && (
+          {searchFailed && (
+            <ErrorState
+              className="min-h-0 py-4 shadow-none"
+              message="No se pudieron cargar los productos."
+              retryLabel="Reintentar"
+              onRetry={() => void refetch()}
+            />
+          )}
+
+          {searching && !searchFailed && (
             <ul
               role="listbox"
               aria-label="Resultados de productos"

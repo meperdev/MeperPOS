@@ -1,5 +1,10 @@
-import { describe, expect, it } from "vitest";
-import { isTaskOverdue } from "./task-due";
+import { describe, expect, it, vi } from "vitest";
+import { formatTaskDueDate, isTaskOverdue } from "./task-due";
+
+// Set before any date formatter is built, so "local day" means Bogotá's.
+vi.hoisted(() => {
+  process.env.TZ = "America/Bogota";
+});
 
 /**
  * `Task.dueDate` carries two shapes: the tasks page stores the picked calendar
@@ -61,5 +66,22 @@ describe("task overdue rule", () => {
   it("defaults to the current instant", () => {
     // A due date in the past stays overdue without an explicit clock.
     expect(isTaskOverdue(new Date("2020-01-01T00:00:00.000Z"))).toBe(true);
+  });
+});
+
+describe("task due day label", () => {
+  it("shows a midnight UTC value as that calendar day", () => {
+    expect(formatTaskDueDate("2026-11-20T00:00:00.000Z")).toBe("20 nov 2026");
+  });
+
+  it.each([
+    // 19:00:00.001 on 19 November in Bogotá: no longer a day-shaped value.
+    ["2026-11-20T00:00:00.001Z", "19 nov 2026"],
+    // 23:59 on 19 November in Bogotá.
+    ["2026-11-20T04:59:00.000Z", "19 nov 2026"],
+    // 00:00 on 20 November in Bogotá.
+    ["2026-11-20T05:00:00.000Z", "20 nov 2026"],
+  ])("keeps the local day of the real time %s", (dueDate, label) => {
+    expect(formatTaskDueDate(dueDate)).toBe(label);
   });
 });

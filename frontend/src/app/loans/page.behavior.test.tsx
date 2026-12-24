@@ -31,7 +31,7 @@ async function settleDialogFocus() {
 vi.mock("@/hooks/useLoans", () => ({
   useLoans: (...args: unknown[]) => loansMock(...args),
   useLoan: (...args: unknown[]) => loanMock(...args),
-  useLoanHistory: (...args: unknown[]) => historyMock(...args),
+  useLoanHistoryNewestFirst: (...args: unknown[]) => historyMock(...args),
   useCollectLoan: () => ({ mutateAsync: collectMock, isPending: false }),
   useCompletePosLoan: () => ({ mutateAsync: completeMock, isPending: false }),
 }));
@@ -132,6 +132,7 @@ const page = (data: unknown[]) => ({
 
 beforeEach(() => {
   vi.clearAllMocks();
+  window.localStorage.clear();
   loansMock.mockReturnValue({
     data: page([makeLoan()]),
     isLoading: false,
@@ -139,7 +140,7 @@ beforeEach(() => {
     refetch: vi.fn(),
   });
   loanMock.mockReturnValue({ data: makeLoan(), isLoading: false, isError: false });
-  historyMock.mockReturnValue({ data: page([makeEvent()]), isLoading: false });
+  historyMock.mockReturnValue({ data: [makeEvent()], isLoading: false });
   collectMock.mockResolvedValue({});
   completeMock.mockResolvedValue({});
 });
@@ -208,8 +209,11 @@ describe("Loans page", () => {
     // server's (amount/collected/balance arrive already computed).
     const progress = card.getByRole("progressbar");
     expect(progress.getAttribute("aria-valuenow")).toBe("33");
-    expect(card.getByText(/Abonado 33%/)).toBeTruthy();
-    expect(card.getByText("Saldo COP 100")).toBeTruthy();
+    expect(card.getByText("33%")).toBeTruthy();
+    expect(card.getAllByText("Saldo")).toHaveLength(1);
+    expect(card.getAllByText("Abonado")).toHaveLength(1);
+    expect(card.getAllByText(/COP 100/)).toHaveLength(1);
+    expect(card.getAllByText(/COP 50$/)).toHaveLength(1);
     expect(card.getByTestId("loan-progress-fill").className).toContain("bg-primary");
   });
 
@@ -236,7 +240,7 @@ describe("Loans page", () => {
     const strip = card.getByTestId("loan-settled-line");
     expect(strip.textContent).toBe("Saldado");
     expect(strip).toHaveClass("h-7", "w-full", "bg-muted/40");
-    // The money triple below still states the zero balance.
+    // The card still states the zero balance.
     expect(card.getByText("COP 0")).toBeTruthy();
   });
 
@@ -277,11 +281,11 @@ describe("Loans page", () => {
     const card = within(screen.getAllByTestId("loan-card")[0]);
     expect(card.queryByTestId("loan-settled-line")).toBeNull();
 
-    // It keeps the bar and the caption it always carried: 50 of 150 collected.
+    // It keeps its bar: 50 of 150 collected.
     const progress = card.getByRole("progressbar");
     expect(progress.getAttribute("aria-valuenow")).toBe("33");
-    expect(card.getByText("Abonado 33%")).toBeTruthy();
-    expect(card.getByText("Saldo COP 0")).toBeTruthy();
+    expect(card.getByText("33%")).toBeTruthy();
+    expect(card.getByText("COP 0")).toBeTruthy();
     expect(card.getByTestId("loan-progress-fill").className).toContain(
       "bg-primary",
     );
@@ -441,7 +445,7 @@ describe("Loans page", () => {
     await userEvent.click(screen.getByText("Ana Perez"));
 
     expect(screen.getByTestId("loan-due-at").textContent).toBe(
-      "DT 2026-04-01T00:00:00.000Z",
+      "D 2026-04-01T00:00:00.000Z",
     );
   });
 
@@ -528,7 +532,7 @@ describe("Loans page", () => {
   });
 
   it("shows each history row with its date and author", async () => {
-    historyMock.mockReturnValue({ data: page([makeEvent()]), isLoading: false });
+    historyMock.mockReturnValue({ data: [makeEvent()], isLoading: false });
     render(<LoansPage />);
     await userEvent.click(screen.getByText("Ana Perez"));
 
@@ -643,5 +647,267 @@ describe("Loans page", () => {
 
     await userEvent.click(screen.getByRole("button", { name: /Siguiente/ }));
     expect(loansMock).toHaveBeenLastCalledWith({ page: 2, limit: 10 });
+  });
+});
+
+const listOf = (data: unknown[], extra: Record<string, unknown> = {}) => ({
+  data: { ...page(data), ...extra },
+  isLoading: false,
+  isError: false,
+  refetch: vi.fn(),
+});
+
+const detailOf = (loan: unknown) => ({
+  data: loan,
+  isLoading: false,
+  isError: false,
+});
+
+const LONG_NAME = "Distribuidora Central de Repuestos del Norte S.A.S.";
+const longLoan = () =>
+  makeLoan({ customer: { id: "customer-1", name: LONG_NAME } });
+
+async function showTable() {
+  await userEvent.click(screen.getByRole("button", { name: "Vista en lista" }));
+  return screen.getByRole("table");
+}
+
+async function filterByStatus(value: string) {
+  await userEvent.selectOptions(
+    screen
+      .getByRole("button", { name: /Todos los estados/ })
+      .parentElement!.querySelector("select")!,
+    value,
+  );
+}
+
+describe("Loans page: whole figures and names", () => {
+  it("never truncates a name or an amount in a card, a row or the detail", async () => {
+    loansMock.mockReturnValue(listOf([longLoan()]));
+    loanMock.mockReturnValue(detailOf(longLoan()));
+    render(<LoansPage />);
+
+    const card = within(screen.getByTestId("loan-card"));
+    for (const text of [LONG_NAME, "COP 150", "COP 50", "COP 100"]) {
+      expect(card.getByText(text).closest(".truncate")).toBeNull();
+    }
+
+    const table = within(await showTable());
+    for (const text of [LONG_NAME, "COP 150", "COP 50", "COP 100"]) {
+      expect(table.getByText(text).closest(".truncate")).toBeNull();
+    }
+
+    await userEvent.click(table.getByText(LONG_NAME));
+    expect(screen.getByTestId("loan-counterparty").className).not.toContain(
+      "truncate",
+    );
+  });
+
+  it("folds the type under the name so the table fits without a minimum width", async () => {
+    render(<LoansPage />);
+    const table = await showTable();
+
+    expect(table.className).not.toContain("min-w-");
+    const headers = within(table).getAllByRole("columnheader");
+    expect(headers.map((header) => header.textContent)).toEqual([
+      "Contraparte",
+      "Estado",
+      "Monto",
+      "Abonado",
+      "Saldo",
+    ]);
+    for (const header of headers) expect(header).toHaveAttribute("scope", "col");
+    const nameCell = within(table).getByText("Ana Perez").closest("td")!;
+    expect(within(nameCell).getByText("Efectivo")).toBeTruthy();
+    // The table card ends at its last row.
+    expect(table.parentElement!.parentElement!.className).not.toContain("flex-1");
+  });
+
+  it("counts one record in the singular", () => {
+    render(<LoansPage />);
+    expect(screen.getByText("1 registro")).toBeTruthy();
+  });
+});
+
+describe("Loans page: balance color", () => {
+  const cancelled = () => makeLoan({ status: "CANCELLED" });
+
+  it("keeps an ordinary balance neutral: every open loan owes something", async () => {
+    const onTime = makeLoan({ dueAt: "2999-01-01T00:00:00.000Z" });
+    loansMock.mockReturnValue(listOf([onTime]));
+    render(<LoansPage />);
+    const card = within(screen.getByTestId("loan-card"));
+    expect(card.getByText("COP 100").className).not.toContain("warning");
+
+    const table = within(await showTable());
+    expect(table.getByText("COP 100").className).not.toContain("warning");
+  });
+
+  it("warns about the balance of an overdue loan", async () => {
+    loansMock.mockReturnValue(listOf([makeLoan({ dueAt: "2020-01-01T00:00:00.000Z" })]));
+    render(<LoansPage />);
+    const card = within(screen.getByTestId("loan-card"));
+    expect(card.getByText("COP 100").className).toContain("text-warning-text");
+
+    const table = within(await showTable());
+    expect(table.getByText("COP 100").className).toContain("text-warning-text");
+  });
+
+  it("drops the warning color once nothing is left to collect", async () => {
+    loansMock.mockReturnValue(listOf([cancelled()]));
+    loanMock.mockReturnValue(detailOf(cancelled()));
+    render(<LoansPage />);
+    const card = within(screen.getByTestId("loan-card"));
+    expect(card.getByText("COP 100").className).not.toContain("warning");
+
+    const table = within(await showTable());
+    expect(table.getByText("COP 100").className).not.toContain("warning");
+
+    await userEvent.click(table.getByText("Ana Perez"));
+    const detail = within(screen.getByTestId("loan-detail"));
+    expect(detail.getByText("COP 100").className).not.toContain("warning");
+  });
+
+  it("states the motive as a plain fact, without a second status on it", async () => {
+    render(<LoansPage />);
+    await userEvent.click(screen.getByText("Ana Perez"));
+
+    const motive = screen.getByTestId("loan-reason");
+    expect(motive.textContent).toBe("Venta financiada");
+    expect(motive.parentElement!.className).not.toMatch(/warning|success|danger/);
+    expect(screen.queryByText("Con saldo")).toBeNull();
+  });
+});
+
+describe("Loans page: keyboard", () => {
+  it.each(["{Enter}", " "])("opens a card with %j", async (key) => {
+    const user = userEvent.setup();
+    render(<LoansPage />);
+
+    screen.getByRole("button", { name: "Ver préstamo de Ana Perez" }).focus();
+    await user.keyboard(key);
+
+    expect(loanMock).toHaveBeenLastCalledWith("loan-1");
+    expect(screen.getByRole("dialog")).toBeTruthy();
+  });
+
+  it("opens a table row with the keyboard", async () => {
+    const user = userEvent.setup();
+    render(<LoansPage />);
+    const table = await showTable();
+
+    within(table)
+      .getByRole("button", { name: "Ver préstamo de Ana Perez" })
+      .focus();
+    await user.keyboard("{Enter}");
+
+    expect(screen.getByRole("dialog")).toBeTruthy();
+  });
+});
+
+describe("Loans page: filters that only see the current page", () => {
+  const scope = /solo revisan los préstamos de esta página/i;
+
+  it("says the search covers this page only, with and without matches", async () => {
+    const user = userEvent.setup();
+    render(<LoansPage />);
+    expect(screen.queryByText(scope)).toBeNull();
+    const search = screen.getByPlaceholderText(/Buscar por contraparte/);
+
+    await user.type(search, "ana");
+    expect(screen.getByTestId("loan-card")).toBeTruthy();
+    expect(screen.getByText(scope)).toBeTruthy();
+
+    await user.clear(search);
+    await user.type(search, "zzz");
+    expect(screen.getByText("Sin coincidencias en esta página")).toBeTruthy();
+    expect(screen.getByText(scope)).toBeTruthy();
+    expect(screen.queryByText("Sin préstamos registrados")).toBeNull();
+
+    await user.click(screen.getByRole("button", { name: "Limpiar filtros" }));
+    expect(screen.getByTestId("loan-card")).toBeTruthy();
+    expect(screen.queryByText(scope)).toBeNull();
+  });
+
+  it("does not claim there are no loans when the status hides the page", async () => {
+    render(<LoansPage />);
+    await filterByStatus("CLOSED");
+
+    expect(screen.getByText("Sin coincidencias en esta página")).toBeTruthy();
+    expect(screen.queryByText("Sin préstamos registrados")).toBeNull();
+
+    await userEvent.click(screen.getByRole("button", { name: "Limpiar filtros" }));
+    expect(screen.getByTestId("loan-card")).toBeTruthy();
+  });
+
+  it("offers to clear a type filter that returns nothing", async () => {
+    loansMock.mockImplementation((params: { type?: string }) =>
+      listOf(params.type ? [] : [makeLoan()]),
+    );
+    render(<LoansPage />);
+    await userEvent.click(screen.getByRole("button", { name: "Servicios" }));
+
+    expect(screen.getByText("Sin préstamos de este tipo")).toBeTruthy();
+    expect(screen.queryByText("Sin préstamos registrados")).toBeNull();
+
+    await userEvent.click(screen.getByRole("button", { name: "Limpiar filtros" }));
+    expect(loansMock).toHaveBeenLastCalledWith({ page: 1, limit: 10 });
+    expect(screen.getByTestId("loan-card")).toBeTruthy();
+  });
+});
+
+describe("Loans page: history", () => {
+  const events = () => [
+    { ...makeEvent(), id: "event-2", type: "CLOSED", amount: null, reason: "Cierre" },
+    makeEvent(),
+  ];
+
+  async function openDetail(history: Record<string, unknown>) {
+    historyMock.mockReturnValue({ isLoading: false, ...history });
+    render(<LoansPage />);
+    await userEvent.click(screen.getByText("Ana Perez"));
+  }
+
+  it("lists the events in the newest-first order it receives", async () => {
+    await openDetail({ data: events() });
+
+    const rows = screen.getAllByTestId("loan-history-row");
+    expect(within(rows[0]).getByText("Cerrado")).toBeTruthy();
+    expect(within(rows[1]).getByText("Abono")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Ver anteriores" })).toBeNull();
+  });
+
+  it("loads the older events on demand", async () => {
+    const fetchNextPage = vi.fn();
+    await openDetail({ data: events(), hasNextPage: true, fetchNextPage });
+
+    await userEvent.click(screen.getByRole("button", { name: "Ver anteriores" }));
+    expect(fetchNextPage).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps the loaded events and says so when the older ones fail", async () => {
+    await openDetail({
+      data: events(),
+      hasNextPage: true,
+      isError: true,
+      isFetchNextPageError: true,
+      fetchNextPage: vi.fn(),
+    });
+
+    expect(screen.getAllByTestId("loan-history-row")).toHaveLength(2);
+    expect(screen.getByText("No se pudieron cargar los anteriores.")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Ver anteriores" })).toBeTruthy();
+  });
+
+  it("offers a retry when the history itself fails", async () => {
+    const refetch = vi.fn();
+    await openDetail({ isError: true, refetch });
+
+    await userEvent.click(
+      within(screen.getByTestId("loan-history-error")).getByRole("button", {
+        name: "Reintentar",
+      }),
+    );
+    expect(refetch).toHaveBeenCalled();
   });
 });

@@ -15,7 +15,12 @@ const state = vi.hoisted(() => ({
     isError: false,
     refetch: () => undefined as unknown,
   },
-  employees: { data: [] as unknown[] },
+  employees: {
+    data: [] as unknown[] | undefined,
+    isLoading: false,
+    isError: false,
+    refetch: () => undefined as unknown,
+  },
   shifts: { data: [] as unknown[], isLoading: false, isError: false },
   createPeriod: (() => undefined) as unknown,
   createGroup: (() => undefined) as unknown,
@@ -128,7 +133,7 @@ beforeEach(() => {
   state.role = "ADMIN";
   state.obligationsEnabled = null;
   state.obligations = { data: [], isLoading: false, isError: false, refetch: vi.fn() };
-  state.employees = { data: employees };
+  state.employees = { data: employees, isLoading: false, isError: false, refetch: vi.fn() };
   state.shifts = { data: shifts, isLoading: false, isError: false };
   state.createPeriod = vi.fn().mockResolvedValue({});
   state.createGroup = vi.fn().mockResolvedValue({});
@@ -139,7 +144,11 @@ beforeEach(() => {
   state.createReplacement = vi.fn().mockResolvedValue({});
 });
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+  window.localStorage.clear();
+});
 
 // The card hosts one overflow menu per payment; opening it is the only access
 // path to the actions the payment allows in its current state.
@@ -877,4 +886,172 @@ it("keeps the server refusal of a replacement visible with the dialog open", asy
   // selection corrected.
   expect(screen.getByRole("dialog", { name: "Reemplazar pago completado" })).toBeInTheDocument();
   expect(screen.queryByText(/Pago de reemplazo creado/)).not.toBeInTheDocument();
+});
+
+// S28: what the list may claim while it cannot name anybody.
+it("waits for the employee names instead of printing payments without them", () => {
+  state.obligations.data = [periodObligation];
+  state.employees = { data: undefined, isLoading: true, isError: false, refetch: vi.fn() };
+  render(<PayrollPage />);
+
+  expect(screen.getByText("Cargando pagos de nómina…")).toBeInTheDocument();
+  expect(screen.queryByText("Empleado sin nombre")).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: /^Acciones de/ })).not.toBeInTheDocument();
+});
+
+it("says the employees failed to load and retries, never naming them as unnamed", async () => {
+  const user = userEvent.setup();
+  const refetch = vi.fn();
+  state.obligations.data = [periodObligation];
+  state.employees = { data: undefined, isLoading: false, isError: true, refetch };
+  render(<PayrollPage />);
+
+  expect(screen.getByRole("alert")).toHaveTextContent("No se pudieron cargar los empleados");
+  expect(screen.queryByText("Empleado sin nombre")).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: /^Acciones de/ })).not.toBeInTheDocument();
+
+  await user.click(screen.getByRole("button", { name: "Reintentar" }));
+  expect(refetch).toHaveBeenCalledTimes(1);
+});
+
+it("keeps the names it already has when only a refresh of the employees fails", () => {
+  state.obligations.data = [periodObligation];
+  state.employees = { data: employees, isLoading: false, isError: true, refetch: vi.fn() };
+  render(<PayrollPage />);
+
+  expect(screen.getByRole("heading", { name: "Ana Gómez" })).toBeInTheDocument();
+  expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+});
+
+// S12.5: an empty search or filter offers the way back.
+it("offers to clear the search and the filter that left the list empty", async () => {
+  const user = userEvent.setup();
+  state.obligations.data = [periodObligation];
+  render(<PayrollPage />);
+
+  await user.click(screen.getByRole("button", { name: "Completados" }));
+  await user.type(screen.getByPlaceholderText("Buscar por empleado…"), "zzz");
+  expect(screen.getByText("Sin resultados")).toBeInTheDocument();
+
+  await user.click(screen.getByRole("button", { name: "Limpiar filtros" }));
+
+  expect(screen.getByRole("heading", { name: "Ana Gómez" })).toBeInTheDocument();
+  expect(screen.getByPlaceholderText("Buscar por empleado…")).toHaveValue("");
+});
+
+// S28: three columns leave about 229px per card at 1024px and cut the money.
+it("gives the money metrics two columns until there is room for three", () => {
+  state.obligations.data = [periodObligation];
+  render(<PayrollPage />);
+
+  const count = screen.getByText("En pagos abiertos").closest("[data-tone]")!;
+  const strip = count.parentElement!;
+  expect(strip).toHaveClass("grid-cols-1", "sm:grid-cols-2", "xl:grid-cols-3");
+  expect(strip).not.toHaveClass("sm:grid-cols-3");
+  // The page title already counts the payments: no row of its own for that.
+  expect(screen.getByText("Fijos y por jornadas").closest("[data-tone]")!.parentElement).toHaveClass("hidden", "xl:grid");
+});
+
+// S12.1 / S28: the table fits 704px by folding the kind and the period.
+it("folds the kind and the period under the name below xl", async () => {
+  const user = userEvent.setup();
+  state.obligations.data = [periodObligation];
+  render(<PayrollPage />);
+  await user.click(screen.getByRole("button", { name: "Vista en lista" }));
+
+  const table = screen.getByRole("table");
+  for (const header of ["Tipo", "Período"]) {
+    expect(within(table).getByRole("columnheader", { name: header })).toHaveClass(
+      "hidden",
+      "xl:table-cell",
+    );
+  }
+
+  const [nameCell, , , , balanceCell] = within(within(table).getAllByRole("row")[1]).getAllByRole("cell");
+  const folded = within(nameCell).getByText(/Pago fijo/).parentElement!;
+  expect(folded).toHaveClass("xl:hidden");
+  expect(folded).toHaveTextContent("01/01/2025 – 31/01/2025");
+  expect(nameCell.innerHTML).not.toContain("truncate");
+  // Money is a numeric cell that never wraps nor is cut.
+  expect(balanceCell).toHaveTextContent("$ 1.500.000,00");
+  expect(balanceCell).toHaveClass("text-right", "tabular-nums", "whitespace-nowrap");
+});
+
+function manyObligations(count: number) {
+  return Array.from({ length: count }, (_, index) => ({
+    ...periodObligation,
+    id: `ob-${index}`,
+  }));
+}
+
+/** jsdom has no layout: a 1120px grid holds 4 columns, and 768px of height 3 rows. */
+function measureGrid() {
+  vi.spyOn(Element.prototype, "clientWidth", "get").mockReturnValue(1120);
+}
+
+// S13: a page of cards is whole rows.
+it("fills whole rows of cards instead of stopping at nine", () => {
+  measureGrid();
+  state.obligations.data = manyObligations(13);
+  render(<PayrollPage />);
+
+  expect(screen.getAllByRole("heading", { name: "Ana Gómez" })).toHaveLength(12);
+});
+
+// Payroll cards grow with their abonos, and the list is cut in the client:
+// measuring the first card of each page would resize the page as it turns.
+it("does not resize the page after the height of its first card", () => {
+  measureGrid();
+  vi.spyOn(Element.prototype, "getBoundingClientRect").mockReturnValue({
+    x: 0, y: 0, top: 0, left: 0, right: 0, bottom: 0, width: 0, height: 100,
+    toJSON: () => ({}),
+  });
+  state.obligations.data = manyObligations(30);
+  render(<PayrollPage />);
+
+  // 4 columns over the fallback row height, not over a 100px card.
+  expect(screen.getAllByRole("heading", { name: "Ana Gómez" })).toHaveLength(12);
+});
+
+it("keeps the reader on a page that exists when more cards fit", async () => {
+  const user = userEvent.setup();
+  const height = window.innerHeight;
+  measureGrid();
+  state.obligations.data = manyObligations(20);
+  render(<PayrollPage />);
+  await user.click(screen.getByRole("button", { name: /Siguiente/ }));
+  expect(screen.getAllByRole("heading", { name: "Ana Gómez" })).toHaveLength(8);
+
+  try {
+    window.innerHeight = 2000;
+    window.dispatchEvent(new Event("resize"));
+    await waitFor(() =>
+      expect(screen.getAllByRole("heading", { name: "Ana Gómez" })).toHaveLength(20),
+    );
+  } finally {
+    window.innerHeight = height;
+  }
+});
+
+it("keeps ten rows per page in the table", async () => {
+  const user = userEvent.setup();
+  measureGrid();
+  state.obligations.data = manyObligations(13);
+  render(<PayrollPage />);
+  await user.click(screen.getByRole("button", { name: "Vista en lista" }));
+
+  // The header row plus one page.
+  expect(within(screen.getByRole("table")).getAllByRole("row")).toHaveLength(11);
+});
+
+// S12.2: money in a dialog is never cut with an ellipsis.
+it("prints the dialog figures whole", async () => {
+  const user = userEvent.setup();
+  state.obligations.data = [periodObligation];
+  render(<PayrollPage />);
+
+  await openActions(user, "Ana Gómez");
+  await user.click(screen.getByRole("menuitem", { name: "Corregir abono" }));
+
+  expect(screen.getByTestId("correction-current-amount")).not.toHaveClass("truncate");
 });
