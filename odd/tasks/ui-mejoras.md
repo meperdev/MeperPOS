@@ -168,7 +168,7 @@ Constraints (project rules, they win over any skill default):
 - [x] T15 (S49): change in mixed payments. Risk item 1. Commits a776fa8a, 38036e16.
 - [x] T16 (S52): writes tied to the user who started them. Risk items 2 and 3. Commit: fix(session).
 - [x] T17 (S51): cost and profit hidden from cashiers. Risk items 2 and 3. Commit: feat(security).
-- [ ] T18 (S50): notifications kept on the server. Risk item 1 (migration).
+- [x] T18 (S50): notifications kept on the server. Risk item 1 (migration). Commit: feat(alerts): record every notice.
 
 ## Log
 
