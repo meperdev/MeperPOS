@@ -56,6 +56,15 @@ interface AccessTokenClaims {
 
 const UNKNOWN_ERROR_CODE = "UNKNOWN_ERROR";
 
+/**
+ * No answer, throttling or a server fault says nothing about whether the
+ * session is still good, so none of them may end it.
+ */
+export function isTransientFailure(error: AxiosError): boolean {
+  const status = error.response?.status;
+  return status === undefined || status === 429 || status >= 500;
+}
+
 function safeMessage(value: unknown): string | undefined {
   if (typeof value === "string" && value.trim()) return value.trim();
   if (Array.isArray(value)) {
@@ -179,7 +188,7 @@ export class ApiClient {
   private client: AxiosInstance;
 
   /** Promise shared by concurrent 401s so only ONE /auth/refresh runs at a time. */
-  private refreshInProgress: Promise<string | null> | null = null;
+  private refreshInProgress: Promise<string | null | undefined> | null = null;
 
   constructor(
     private readonly onSessionExpired: () => void = defaultOnSessionExpired
@@ -260,8 +269,11 @@ export class ApiClient {
         }
 
         return this.refreshSession().then((newToken) => {
-          if (!newToken) {
-            // Refresh failed — the session is definitively dead. Tear the whole
+          // The refresh got no verdict: keep the session, and let the caller
+          // handle its own refusal. The next 401 tries again.
+          if (newToken === undefined) return Promise.reject(error);
+          if (newToken === null) {
+            // Refresh refused — the session is definitively dead. Tear the whole
             // session down rather than only the user cache: the organization
             // scope is identity-scoped state that the next login would inherit
             // and send as X-Organization-Id.
@@ -281,9 +293,10 @@ export class ApiClient {
   /**
    * POST /auth/refresh using the httpOnly refresh_token cookie.
    * Concurrent callers share a single in-flight promise (dedupe).
-   * Resolves with the new access token, or null when the refresh failed.
+   * Resolves with the new access token, null when the server refused the
+   * session, or undefined when the failure was transient.
    */
-  private refreshSession(): Promise<string | null> {
+  private refreshSession(): Promise<string | null | undefined> {
     if (!this.refreshInProgress) {
       const refreshPromise = this.client
         .post<AuthTokenResponse>(
@@ -303,7 +316,10 @@ export class ApiClient {
           clearAccessToken();
           return null;
         })
-        .catch(() => {
+        .catch((error: unknown) => {
+          if (axios.isAxiosError(error) && isTransientFailure(error)) {
+            return undefined;
+          }
           clearAccessToken();
           return null;
         })
