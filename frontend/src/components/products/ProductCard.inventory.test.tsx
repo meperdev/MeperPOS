@@ -1235,16 +1235,17 @@ describe("ProductCard — compact POS card on phones (S3.3)", () => {
 describe("ProductCard — POS tile lines survive the tighter desktop grid", () => {
   const longSku = "CAMISA-LINO-NATURAL-EXTRA-LARGA-SKU-000001";
 
-  it("lets the SKU ellipsize only after the stock pill has taken its whole width", () => {
+  it("keeps a long SKU whole and lets the units drop under it", () => {
     render(<ProductCard product={{ ...baseProduct, sku: longSku, stock: 1240 }} mode="pos" onClick={vi.fn()} />);
 
     const sku = screen.getByTestId("product-sku");
     const stock = screen.getByTestId("product-stock");
 
-    // One flexible identifier, one fixed pill, on the same line: the overflow has
-    // to land on the SKU, never on the count.
+    // Neither is cut: the line wraps, and only an identifier wider than the tile breaks.
     expect(stock.parentElement).toBe(sku.parentElement);
-    expect(sku).toHaveClass("min-w-0", "truncate");
+    expect(sku).toHaveClass("min-w-0", "[overflow-wrap:anywhere]");
+    expect(sku).not.toHaveClass("truncate");
+    expect(sku.parentElement).toHaveClass("flex-wrap");
     expect(sku).not.toHaveClass("shrink-0");
     expect(stock).toHaveClass("shrink-0", "whitespace-nowrap");
     // The pill is the line's right-hand fact: its count sits after the SKU.
@@ -1344,6 +1345,54 @@ describe("ProductCard inventory mode — S24 hierarchy and tones", () => {
   });
 });
 
+describe("ProductCard POS mode — S34 narrow tile", () => {
+  it("writes normal units as quiet text", () => {
+    render(<ProductCard product={baseProduct} mode="pos" />);
+
+    const stock = screen.getByTestId("product-stock");
+    expect(stock).toHaveClass("border-transparent", "px-0", "text-muted-foreground");
+    expect(stock.className).not.toMatch(/(?:success|warning|danger)|(?:^|\s)bg-/);
+  });
+
+  it.each([
+    { label: "low", stock: 3, tone: "text-warning-text" },
+    { label: "depleted", stock: 0, tone: "text-danger-text" },
+  ])("keeps the colour of $label stock", ({ stock, tone }) => {
+    render(<ProductCard product={{ ...baseProduct, stock, isLowStock: true }} mode="pos" />);
+
+    expect(screen.getByTestId("product-stock")).toHaveClass(tone, "px-2");
+  });
+
+  it("holds the marks inside their chips and short of the favorite button", () => {
+    render(
+      <ProductCard
+        product={{ ...promoProduct, stock: 3, isLowStock: true }}
+        mode="pos"
+        onToggleFavorite={vi.fn()}
+      />,
+    );
+
+    const status = screen.getByTestId("stock-alert-icon");
+    // 0.375rem of inset plus the chips stops where the 44px button (and its 0.375rem) starts.
+    expect(status.parentElement).toHaveClass("left-1.5", "max-w-[calc(100%-3.5rem)]");
+    for (const chip of [status, screen.getByText(/Oferta -/)]) {
+      // A label wider than the tile wraps inside the chip instead of running out of it.
+      expect(chip).toHaveClass("max-w-full", "whitespace-normal", "px-1.5", "sm:text-xs");
+      expect(chip).not.toHaveClass("whitespace-nowrap", "sm:text-[13px]");
+    }
+  });
+
+  it("leaves the inventory chips as they were", () => {
+    render(<ProductCard product={{ ...promoProduct, stock: 3, isLowStock: true }} mode="inventory" />);
+
+    const status = screen.getByTestId("stock-alert-icon");
+    expect(status.parentElement).toHaveClass("left-2", "max-w-[calc(100%-3.75rem)]");
+    for (const chip of [status, screen.getByText(/Oferta -/)]) {
+      expect(chip).toHaveClass("whitespace-nowrap", "px-2", "sm:text-[13px]");
+    }
+  });
+});
+
 // /pos draws this same component and S24 is inventory-only, so these pin its whole markup.
 describe("ProductCard — POS markup is pinned", () => {
   const posMarkup = (product: CardProduct) =>
@@ -1386,9 +1435,9 @@ describe("ProductCard — POS markup is pinned", () => {
       </div>
       <div data-testid="product-sheet" class="relative mt-auto flex w-full min-w-0 flex-col border-t border-border bg-card px-3 text-foreground pb-3 pt-3 max-sm:px-2 max-sm:pb-1.5 max-sm:pt-1.5 max-sm:mt-0 max-sm:h-full max-sm:justify-between max-sm:border-t-0">
       <h3 class="line-clamp-2 min-h-[2.25rem] min-w-0 break-words text-sm font-semibold leading-snug text-foreground sm:text-[15px] max-sm:min-h-0 max-sm:text-[13px]">Camisa de lino natural</h3>
-      <div class="mt-1 flex min-w-0 items-center justify-between gap-2 max-sm:mt-0.5 max-sm:flex-wrap">
-      <span data-testid="product-sku" class="min-w-0 truncate id-text text-xs text-muted-foreground max-sm:hidden">SKU-0001</span>
-      <span data-testid="product-stock" class="ml-auto shrink-0 whitespace-nowrap rounded-md border px-2 py-0.5 text-xs font-medium leading-none tabular-nums max-sm:ml-0 border-success/30 bg-success/15 text-success-text">20 uds.</span>
+      <div class="mt-1 flex min-w-0 items-center justify-between gap-2 max-sm:mt-0.5 max-sm:flex-wrap flex-wrap gap-y-0.5">
+      <span data-testid="product-sku" class="min-w-0 [overflow-wrap:anywhere] id-text text-xs text-muted-foreground max-sm:hidden">SKU-0001</span>
+      <span data-testid="product-stock" class="ml-auto shrink-0 whitespace-nowrap rounded-md border py-0.5 text-xs font-medium leading-none tabular-nums max-sm:ml-0 border-transparent px-0 text-muted-foreground">20 uds.</span>
       </div>
       <div data-testid="product-price-panel" class="min-w-0 mt-2 max-sm:mt-1">
       <span data-testid="product-category" class="block w-fit max-w-full truncate rounded-md border border-primary/40 bg-primary/15 px-2 py-1 text-xs font-semibold leading-none text-primary-text max-sm:hidden">Ropa</span>
@@ -1424,8 +1473,8 @@ describe("ProductCard — POS markup is pinned", () => {
       </div>
       <button type="button" aria-label="Agregar al carrito: Camisa de lino natural" aria-disabled="false" class="absolute inset-0 z-10 rounded-[inherit] transition-colors duration-150 active:bg-muted/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary/40">
       </button>
-      <div class="pointer-events-none absolute left-2 top-2 z-20 flex max-w-[calc(100%-3.75rem)] flex-col items-start gap-1 max-sm:hidden">
-      <span data-testid="stock-alert-icon" class="inline-flex max-w-full items-center gap-1 whitespace-nowrap rounded-md border px-2 py-1 text-xs font-medium leading-none sm:text-[13px] border-warning/30 bg-card/90 text-warning-text">
+      <div class="pointer-events-none absolute top-2 z-20 flex flex-col items-start gap-1 left-1.5 max-w-[calc(100%-3.5rem)] max-sm:hidden">
+      <span data-testid="stock-alert-icon" class="inline-flex max-w-full items-center gap-1 rounded-md border py-1 text-xs font-medium border-warning/30 bg-card/90 text-warning-text whitespace-normal px-1.5 leading-tight sm:text-xs">
       <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-triangle-alert h-2.5 w-2.5 shrink-0" aria-hidden="true">
       <path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3">
       </path>
@@ -1447,8 +1496,8 @@ describe("ProductCard — POS markup is pinned", () => {
       </div>
       <div data-testid="product-sheet" class="relative mt-auto flex w-full min-w-0 flex-col border-t border-border bg-card px-3 text-foreground pb-3 pt-3 max-sm:px-2 max-sm:pb-1.5 max-sm:pt-1.5 max-sm:mt-0 max-sm:h-full max-sm:justify-between max-sm:border-t-0">
       <h3 class="line-clamp-2 min-h-[2.25rem] min-w-0 break-words text-sm font-semibold leading-snug text-foreground sm:text-[15px] max-sm:min-h-0 max-sm:text-[13px]">Camisa de lino natural</h3>
-      <div class="mt-1 flex min-w-0 items-center justify-between gap-2 max-sm:mt-0.5 max-sm:flex-wrap">
-      <span data-testid="product-sku" class="min-w-0 truncate id-text text-xs text-muted-foreground max-sm:hidden">SKU-0001</span>
+      <div class="mt-1 flex min-w-0 items-center justify-between gap-2 max-sm:mt-0.5 max-sm:flex-wrap flex-wrap gap-y-0.5">
+      <span data-testid="product-sku" class="min-w-0 [overflow-wrap:anywhere] id-text text-xs text-muted-foreground max-sm:hidden">SKU-0001</span>
       <span data-testid="product-stock" class="ml-auto shrink-0 whitespace-nowrap rounded-md border px-2 py-0.5 text-xs font-medium leading-none tabular-nums max-sm:ml-0 border-warning/35 bg-warning/15 text-warning-text">3 uds.</span>
       </div>
       <div data-testid="product-price-panel" class="min-w-0 mt-2 max-sm:mt-1">
@@ -1485,8 +1534,8 @@ describe("ProductCard — POS markup is pinned", () => {
       </div>
       <button type="button" aria-label="Agregar al carrito: Camisa de lino natural" aria-disabled="false" class="absolute inset-0 z-10 rounded-[inherit] transition-colors duration-150 active:bg-muted/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary/40">
       </button>
-      <div class="pointer-events-none absolute left-2 top-2 z-20 flex max-w-[calc(100%-3.75rem)] flex-col items-start gap-1 max-sm:hidden">
-      <span data-testid="service-chip" class="inline-flex max-w-full items-center gap-1 whitespace-nowrap rounded-md border px-2 py-1 text-xs font-medium leading-none sm:text-[13px] border-info/30 bg-card/90 text-info-text">
+      <div class="pointer-events-none absolute top-2 z-20 flex flex-col items-start gap-1 left-1.5 max-w-[calc(100%-3.5rem)] max-sm:hidden">
+      <span data-testid="service-chip" class="inline-flex max-w-full items-center gap-1 rounded-md border py-1 text-xs font-medium border-info/30 bg-card/90 text-info-text whitespace-normal px-1.5 leading-tight sm:text-xs">
       <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-wrench h-2.5 w-2.5 shrink-0" aria-hidden="true">
       <path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.106-3.105c.32-.322.863-.22.983.218a6 6 0 0 1-8.259 7.057l-7.91 7.91a1 1 0 0 1-2.999-3l7.91-7.91a6 6 0 0 1 7.057-8.259c.438.12.54.662.219.984z">
       </path>
@@ -1504,8 +1553,8 @@ describe("ProductCard — POS markup is pinned", () => {
       </div>
       <div data-testid="product-sheet" class="relative mt-auto flex w-full min-w-0 flex-col border-t border-border bg-card px-3 text-foreground pb-3 pt-3 max-sm:px-2 max-sm:pb-1.5 max-sm:pt-1.5 max-sm:mt-0 max-sm:h-full max-sm:justify-between max-sm:border-t-0">
       <h3 class="line-clamp-2 min-h-[2.25rem] min-w-0 break-words text-sm font-semibold leading-snug text-foreground sm:text-[15px] max-sm:min-h-0 max-sm:text-[13px]">Camisa de lino natural</h3>
-      <div class="mt-1 flex min-w-0 items-center justify-between gap-2 max-sm:mt-0.5 max-sm:flex-wrap">
-      <span data-testid="product-sku" class="min-w-0 truncate id-text text-xs text-muted-foreground max-sm:hidden">SKU-0001</span>
+      <div class="mt-1 flex min-w-0 items-center justify-between gap-2 max-sm:mt-0.5 max-sm:flex-wrap flex-wrap gap-y-0.5">
+      <span data-testid="product-sku" class="min-w-0 [overflow-wrap:anywhere] id-text text-xs text-muted-foreground max-sm:hidden">SKU-0001</span>
       </div>
       <div data-testid="product-price-panel" class="min-w-0 mt-2 max-sm:mt-1">
       <span data-testid="product-category" class="block w-fit max-w-full truncate rounded-md border border-primary/40 bg-primary/15 px-2 py-1 text-xs font-semibold leading-none text-primary-text max-sm:hidden">Ropa</span>
@@ -1541,8 +1590,8 @@ describe("ProductCard — POS markup is pinned", () => {
       </div>
       <button type="button" aria-label="Agregar al carrito: Camisa de lino natural" aria-disabled="false" class="absolute inset-0 z-10 rounded-[inherit] transition-colors duration-150 active:bg-muted/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary/40">
       </button>
-      <div class="pointer-events-none absolute left-2 top-2 z-20 flex max-w-[calc(100%-3.75rem)] flex-col items-start gap-1 max-sm:hidden">
-      <span class="inline-flex max-w-full items-center whitespace-nowrap rounded-md border border-danger/30 bg-card/90 px-2 py-1 text-xs font-medium leading-none tabular-nums text-danger-text sm:text-[13px]">Oferta -20%</span>
+      <div class="pointer-events-none absolute top-2 z-20 flex flex-col items-start gap-1 left-1.5 max-w-[calc(100%-3.5rem)] max-sm:hidden">
+      <span class="inline-flex max-w-full items-center rounded-md border border-danger/30 bg-card/90 py-1 text-xs font-medium tabular-nums text-danger-text whitespace-normal px-1.5 leading-tight sm:text-xs">Oferta -20%</span>
       </div>
       <div class="absolute right-1.5 top-1.5 z-20 flex flex-col items-center max-sm:top-auto max-sm:bottom-1.5 max-sm:right-1">
       <button type="button" title="Agregar a favoritos" aria-label="Agregar a favoritos" class="group/rail flex h-11 w-11 shrink-0 items-center justify-center rounded-full transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 focus-visible:ring-offset-1 focus-visible:ring-offset-background disabled:cursor-not-allowed disabled:opacity-40">
@@ -1556,9 +1605,9 @@ describe("ProductCard — POS markup is pinned", () => {
       </div>
       <div data-testid="product-sheet" class="relative mt-auto flex w-full min-w-0 flex-col border-t border-border bg-card px-3 text-foreground pb-3 pt-3 max-sm:px-2 max-sm:pb-1.5 max-sm:pt-1.5 max-sm:mt-0 max-sm:h-full max-sm:justify-between max-sm:border-t-0">
       <h3 class="line-clamp-2 min-h-[2.25rem] min-w-0 break-words text-sm font-semibold leading-snug text-foreground sm:text-[15px] max-sm:min-h-0 max-sm:text-[13px]">Camisa de lino natural</h3>
-      <div class="mt-1 flex min-w-0 items-center justify-between gap-2 max-sm:mt-0.5 max-sm:flex-wrap">
-      <span data-testid="product-sku" class="min-w-0 truncate id-text text-xs text-muted-foreground max-sm:hidden">SKU-0001</span>
-      <span data-testid="product-stock" class="ml-auto shrink-0 whitespace-nowrap rounded-md border px-2 py-0.5 text-xs font-medium leading-none tabular-nums max-sm:ml-0 border-success/30 bg-success/15 text-success-text">20 uds.</span>
+      <div class="mt-1 flex min-w-0 items-center justify-between gap-2 max-sm:mt-0.5 max-sm:flex-wrap flex-wrap gap-y-0.5">
+      <span data-testid="product-sku" class="min-w-0 [overflow-wrap:anywhere] id-text text-xs text-muted-foreground max-sm:hidden">SKU-0001</span>
+      <span data-testid="product-stock" class="ml-auto shrink-0 whitespace-nowrap rounded-md border py-0.5 text-xs font-medium leading-none tabular-nums max-sm:ml-0 border-transparent px-0 text-muted-foreground">20 uds.</span>
       <span data-testid="offer-compact" class="ml-auto hidden shrink-0 items-center rounded-md border border-danger/30 bg-danger/10 px-1.5 py-0.5 text-xs font-semibold leading-none tabular-nums text-danger-text max-sm:inline-flex">-20%</span>
       </div>
       <div data-testid="product-price-panel" class="min-w-0 mt-2 max-sm:mt-1">

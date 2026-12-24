@@ -304,4 +304,91 @@ describe("ImportDataSettingsPage", () => {
     await waitFor(() => expect(exportDataMock).toHaveBeenCalledOnce());
     await waitFor(() => expect(toastError).toHaveBeenCalledWith("No se pudo generar la exportación"));
   });
+
+  it("never shows a failed import with the success badge", () => {
+    useImportMock.mockReturnValue(
+      makeImportResult(makeFullStatus({ status: "FAILED", sheets: [], errors: [] })),
+    );
+
+    render(<ImportDataSettingsPage />);
+
+    const badge = screen.getByText("Falló");
+    expect(badge.className).toContain("text-danger-text");
+    expect(badge.className).not.toContain("text-success-text");
+  });
+
+  it("keeps a count without news neutral", () => {
+    useImportMock.mockReturnValue(
+      makeImportResult(
+        makeFullStatus({
+          importedCount: 0,
+          skippedCount: 0,
+          errorCount: 0,
+          sheets: [],
+          errors: [],
+        }),
+      ),
+    );
+
+    render(<ImportDataSettingsPage />);
+
+    for (const label of ["Importados: 0", "Omitidos: 0", "Errores: 0"]) {
+      expect(screen.getByText(label).className).not.toMatch(
+        /text-(success|warning|danger)-text/,
+      );
+    }
+  });
+
+  it("colors a count that has news", () => {
+    useImportMock.mockReturnValue(
+      makeImportResult(
+        makeFullStatus({
+          importedCount: 18,
+          skippedCount: 2,
+          errorCount: 1,
+          sheets: [],
+          errors: [],
+        }),
+      ),
+    );
+
+    render(<ImportDataSettingsPage />);
+
+    expect(screen.getByText("Importados: 18").className).toContain("text-success-text");
+    expect(screen.getByText("Omitidos: 2").className).toContain("text-warning-text");
+    expect(screen.getByText("Errores: 1").className).toContain("text-danger-text");
+  });
+
+  it("says the status request failed and retries, without claiming anything about the file", () => {
+    const result = makeImportResult(undefined);
+    const refetch = vi.fn();
+    useImportMock.mockReturnValue({
+      ...result,
+      startData: { jobId: "job-1", totalRows: 20 },
+      statusQuery: { data: undefined, isLoading: false, isError: true, refetch },
+    });
+
+    render(<ImportDataSettingsPage />);
+
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "No se pudo consultar el estado de la importación.",
+    );
+    expect(screen.queryByText(/Ninguna hoja reconocida/)).toBeNull();
+    expect(screen.queryByText("Analizando archivo")).toBeNull();
+    expect(screen.queryByText("Procesados: 0")).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "Reintentar" }));
+    expect(refetch).toHaveBeenCalledTimes(1);
+  });
+
+  it("lists the exports as divided rows, not boxes inside the card", () => {
+    useImportMock.mockReturnValue(makeImportResult(undefined));
+
+    render(<ImportDataSettingsPage />);
+    fireEvent.click(screen.getByRole("button", { name: /Exportar datos/ }));
+
+    const tile = screen.getByTestId("export-tile-products");
+    expect(tile.className).not.toMatch(/\b(rounded|bg-|border)/);
+    expect(tile.parentElement!.className).toContain("divide-y");
+  });
 });

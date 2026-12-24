@@ -2,6 +2,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 
+// Report days are midnight UTC: the mistake only shows west of UTC. Set before
+// the module-level formatters are built.
+vi.hoisted(() => {
+  process.env.TZ = "America/Bogota";
+});
+
 /**
  * The screen is judged by what the operator can see and do: the three panels, a QR
  * that is never fetched unasked, two deliveries that read differently, and a
@@ -626,5 +632,59 @@ describe("WhatsApp settings page", () => {
       () => expect(screen.queryByTestId("whatsapp-link-code")).toBeNull(),
       { timeout: 3000 },
     );
+  });
+
+  it("shows a report date as its calendar day", () => {
+    mocks.deliveries.mockReturnValue(
+      emptyQuery([
+        {
+          id: "delivery-1",
+          kind: "SCHEDULED",
+          reportDate: "2026-02-10T00:00:00.000Z",
+          status: "SENT",
+          failureReason: null,
+          sentAt: "2026-02-11T12:30:00.000Z",
+          attempts: 1,
+        },
+      ]),
+    );
+
+    render(<WhatsAppSettingsPage />);
+
+    // The table cell and the "Último envío" figure.
+    expect(screen.getAllByText("10 feb 2026")).toHaveLength(2);
+    expect(screen.queryByText("9 feb 2026")).toBeNull();
+  });
+
+  const primaryButtons = () =>
+    screen
+      .getAllByRole("button")
+      .filter((button) => button.className.includes("bg-primary"))
+      .map((button) => button.textContent);
+
+  it("offers asking for a code as the one primary action while no number is verified", () => {
+    mocks.status.mockReturnValue(statusState("STOPPED"));
+
+    render(<WhatsAppSettingsPage />);
+
+    expect(primaryButtons()).toEqual(["Solicitar código"]);
+  });
+
+  it("offers sending the report as the one primary action once a number is verified", () => {
+    mocks.identities.mockReturnValue(
+      emptyQuery([
+        {
+          id: "identity-1",
+          phone: "+573001234567",
+          status: "VERIFIED",
+          verifiedAt: "2026-02-10T12:00:00.000Z",
+          organizationId: null,
+        },
+      ]),
+    );
+
+    render(<WhatsAppSettingsPage />);
+
+    expect(primaryButtons()).toEqual(["Enviar reporte ahora"]);
   });
 });

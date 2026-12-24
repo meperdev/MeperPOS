@@ -15,6 +15,7 @@ import { Card, CardContent, CardHeader } from "@/components/ui/Card";
 import { Button } from "@/components/ui/Button";
 import { StatusBadge } from "@/components/ui/StatusBadge";
 import { LoadingState } from "@/components/ui/LoadingState";
+import { PageHeader } from "@/components/ui/PageHeader";
 import { ErrorState } from "@/components/ui/ErrorState";
 import { useToast } from "@/contexts/ToastContext";
 import { formatDateTime } from "@/lib/utils";
@@ -67,7 +68,7 @@ export default function AdminWhatsAppPage() {
     try {
       await connect.mutateAsync();
       setQrRequested(true);
-      toast.success("Sesión iniciada. Escaneá el código desde el teléfono central.");
+      toast.success("Sesión iniciada. Escanea el código desde el teléfono central.");
     } catch (error) {
       report(error, "No se pudo iniciar la sesión central");
     }
@@ -78,7 +79,7 @@ export default function AdminWhatsAppPage() {
     try {
       await relink.mutateAsync();
       setQrRequested(true);
-      toast.success("Número desvinculado. Escaneá el código nuevo desde el teléfono central.");
+      toast.success("Número desvinculado. Escanea el código nuevo desde el teléfono central.");
     } catch (error) {
       report(error, "No se pudo re-vincular el número central");
     }
@@ -126,14 +127,11 @@ export default function AdminWhatsAppPage() {
   }
 
   return (
-    <div className="mx-auto w-full max-w-7xl px-4 py-6">
-      <header className="mb-6">
-        <h2 className="text-lg font-semibold text-foreground">WhatsApp central</h2>
-        <p className="mt-1 text-sm text-muted-foreground">
-          El número administrativo de MeperPOS Intelligence. Es uno solo para toda
-          la plataforma y no pertenece a ninguna organización.
-        </p>
-      </header>
+    <div className="space-y-4">
+      <PageHeader
+        title="WhatsApp central"
+        subtitle="El número administrativo de MeperPOS Intelligence. Es uno solo para toda la plataforma y no pertenece a ninguna organización."
+      />
 
       <div className="grid gap-4 lg:grid-cols-5">
         <Card className="lg:col-span-3">
@@ -158,7 +156,7 @@ export default function AdminWhatsAppPage() {
               </div>
               <div>
                 <dt className="text-[13px] text-muted-foreground">Sesión del proveedor</dt>
-                <dd className="mt-0.5 truncate id-text text-sm text-foreground">
+                <dd className="mt-0.5 break-all id-text text-sm text-foreground">
                   {session.data?.sessionName ?? "—"}
                 </dd>
               </div>
@@ -266,11 +264,11 @@ export default function AdminWhatsAppPage() {
             {isWorking ? (
               <p className="text-sm text-muted-foreground">
                 El número está vinculado y el canal responde. Para vincular otro
-                teléfono, usá Re-vincular.
+                teléfono, usa Re-vincular.
               </p>
             ) : !canShowQr ? (
               <p className="text-sm text-muted-foreground">
-                Pedí el código y escanealo desde el teléfono central con WhatsApp
+                Pide el código y escanéalo desde el teléfono central con WhatsApp
                 abierto.
               </p>
             ) : qr.isError ? (

@@ -15,7 +15,13 @@ import { Badge } from "@/components/ui/Badge";
 import { SettingsCard } from "../../_components/SettingsCard";
 import { LoadingState } from "@/components/ui/LoadingState";
 import { ErrorState } from "@/components/ui/ErrorState";
-import { cn, formatCurrency, formatDate, formatDateShort } from "@/lib/utils";
+import {
+  cn,
+  formatCalendarDayShort,
+  formatCurrency,
+  formatDate,
+  getBogotaDateInputValue,
+} from "@/lib/utils";
 import { useToast } from "@/contexts/ToastContext";
 import { getApiErrorMessage } from "@/lib/api";
 import {
@@ -68,8 +74,6 @@ const planConfig: Record<string, { label: string; color: string }> = {
 
 const toDateInputValue = (value: string) => value.slice(0, 10);
 
-const todayDateInputValue = () => new Date().toISOString().split("T")[0];
-
 const addOneMonth = (dateInput: string) => {
   const [year, month, day] = dateInput.split("-").map(Number);
   const lastDayOfNextMonth = new Date(year, month + 1, 0).getDate();
@@ -82,7 +86,7 @@ const addOneMonth = (dateInput: string) => {
 // Covered period prefill (S3): starts today, or at paidUntil when the
 // organization already paid past today, and ends one month later.
 const defaultCoveredPeriod = (paidUntil?: string | null) => {
-  const today = todayDateInputValue();
+  const today = getBogotaDateInputValue();
   const periodStart =
     paidUntil && toDateInputValue(paidUntil) > today
       ? toDateInputValue(paidUntil)
@@ -121,7 +125,7 @@ export default function BillingSettingsPage() {
   const [paymentForm, setPaymentForm] = useState({
     amount: "",
     method: "CASH" as "CASH" | "CARD" | "TRANSFER",
-    date: new Date().toISOString().split("T")[0],
+    date: getBogotaDateInputValue(),
     ...defaultCoveredPeriod(null),
   });
   // One idempotency key per submitted payload: reused only when the exact
@@ -133,7 +137,6 @@ export default function BillingSettingsPage() {
   } | null>(null);
 
   const isSuperAdmin = user?.role === "SUPER_ADMIN";
-  const isLoading = limitsLoading || statusLoading;
 
   const downgradeFlags = billingStatus?.settings?.downgradeFlags as
     | {
@@ -205,7 +208,7 @@ export default function BillingSettingsPage() {
       setPaymentForm({
         amount: "",
         method: "CASH",
-        date: new Date().toISOString().split("T")[0],
+        date: getBogotaDateInputValue(),
         ...defaultCoveredPeriod(billingStatus.paidUntil),
       });
     } catch (error) {
@@ -216,7 +219,9 @@ export default function BillingSettingsPage() {
     }
   };
 
-  if (isLoading) {
+  // Only the subscription holds the page back: plan limits are shared with the
+  // layout banner and load inside their own card.
+  if (statusLoading) {
     return (
       <LoadingState icon={<CreditCard className="w-4 h-4 text-muted-foreground" />} message="Cargando información de suscripción…" />
     );
@@ -327,7 +332,9 @@ export default function BillingSettingsPage() {
       {/* Limits Card */}
       <SettingsCard title="Uso y límites" icon={<TrendingUp className="w-4 h-4" />}>
         <div className="space-y-3">
-          {isLimitsError && !planLimits ? (
+          {limitsLoading && !planLimits ? (
+            <p className="text-[13px] text-muted-foreground">Cargando límites…</p>
+          ) : isLimitsError && !planLimits ? (
             <ErrorState
               message="No se pudo cargar los límites del plan."
               retryLabel="Reintentar"
@@ -501,24 +508,19 @@ export default function BillingSettingsPage() {
             No hay pagos registrados.
           </p>
         ) : (
-          <div className="space-y-2">
+          <ul className="divide-y divide-border/60">
             {payments.map((payment) => (
-              <div
+              <li
                 key={payment.id}
-                className="flex items-center justify-between gap-3 rounded-lg bg-muted/40 px-3.5 py-2.5"
+                className="flex items-center justify-between gap-3 py-2.5 first:pt-0 last:pb-0"
               >
-                <div className="flex items-center gap-3">
-                  <div className="w-8 h-8 rounded-lg bg-card border border-border/70 flex items-center justify-center shrink-0">
-                    <CreditCard className="w-3.5 h-3.5 text-muted-foreground" />
-                  </div>
-                  <div>
-                    <p className="text-[13px] font-semibold text-foreground tabular-nums">
-                      {formatCurrency(Number(payment.amount))}
-                    </p>
-                    <p className="text-[13px] text-muted-foreground">
-                      {formatDateShort(payment.date)}
-                    </p>
-                  </div>
+                <div>
+                  <p className="text-[13px] font-semibold text-foreground tabular-nums">
+                    {formatCurrency(Number(payment.amount))}
+                  </p>
+                  <p className="text-[13px] text-muted-foreground">
+                    {formatCalendarDayShort(payment.date)}
+                  </p>
                 </div>
                 <Badge
                   dot
@@ -536,9 +538,9 @@ export default function BillingSettingsPage() {
                     ? "Pendiente"
                     : "Fallido"}
                 </Badge>
-              </div>
+              </li>
             ))}
-          </div>
+          </ul>
         )}
       </SettingsCard>
     </div>

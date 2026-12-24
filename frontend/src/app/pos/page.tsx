@@ -201,6 +201,19 @@ function addCartLine(
   };
 }
 
+const PAYMENT_METHOD_LABELS = {
+  CASH: "Efectivo",
+  CARD: "Tarjeta",
+  TRANSFER: "Transferencia",
+} as const;
+
+/** A sale with nothing collected has no method to name. */
+function receiptMethodLabel(sale: Sale): string {
+  const [first, ...rest] = sale.payments ?? [];
+  if (!first) return "Sin pago";
+  return rest.length > 0 ? "Mixto" : PAYMENT_METHOD_LABELS[first.method];
+}
+
 interface PaymentMethod {
   type: "CASH" | "CARD" | "TRANSFER";
   amount: number;
@@ -334,6 +347,10 @@ function POSWorkspace({
   });
   const [selectedCustomer, setSelectedCustomer] = useState<string>("");
   const [customerSearch, setCustomerSearch] = useState("");
+  // What the server is asked for: the typed text once the typing pauses.
+  const [customerQuery, setCustomerQuery] = useState("");
+  // Kept apart from the list: a later search (or the newest page) may not list them.
+  const [pickedCustomer, setPickedCustomer] = useState<{ id: string; name: string } | null>(null);
   const [discountAmount, setDiscountAmount] = useState(0);
   const [selectedPaymentMethod, setSelectedPaymentMethod] = useState<
     "CASH" | "CARD" | "TRANSFER"
@@ -405,8 +422,27 @@ function POSWorkspace({
     available: true,
     locationId: activeSiteId,
   });
-  const { data: categoriesData } = useCategories({ limit: 100 });
-  const { data: customersData } = useCustomers();
+  const {
+    data: categoriesData,
+    isError: categoriesFailed,
+    refetch: refetchCategories,
+  } = useCategories({ limit: 100 });
+  useEffect(() => {
+    const timer = setTimeout(() => setCustomerQuery(customerSearch.trim()), 300);
+    return () => clearTimeout(timer);
+  }, [customerSearch]);
+  // Only the open picker searches; an emptied field drops the search at once.
+  const appliedCustomerSearch = showCustomerModal && customerSearch.trim() ? customerQuery : "";
+  const {
+    data: customersData,
+    isLoading: customersLoading,
+    isPlaceholderData: customersStale,
+    isError: customersFailed,
+    error: customersError,
+    refetch: refetchCustomers,
+  } = useCustomers(appliedCustomerSearch ? { search: appliedCustomerSearch } : undefined);
+  const customersPending =
+    customersLoading || customersStale || customerSearch.trim() !== appliedCustomerSearch;
   const { pausedSales, pauseSale, getPausedSale, deletePausedSale } =
     usePausedSales(scope);
   const resumingRef = useRef(false);
@@ -569,15 +605,6 @@ function POSWorkspace({
     () => customersData?.data ?? [],
     [customersData?.data],
   );
-  const filteredCustomers = useMemo(() => {
-    const query = customerSearch.trim().toLowerCase();
-    if (!query) return customers;
-    return customers.filter(
-      (customer) =>
-        customer.name.toLowerCase().includes(query) ||
-        (customer.documentNumber ?? "").toLowerCase().includes(query),
-    );
-  }, [customers, customerSearch]);
   const totalPages = Math.max(productsData?.meta?.totalPages ?? 1, 1);
   const totalProducts = productsData?.meta?.total ?? 0;
   const products = useMemo(
@@ -964,6 +991,34 @@ function POSWorkspace({
   const storedSubtotal = toCheckoutCents(subtotal) / 100;
   const totalCents = toCheckoutCents(storedSubtotal - clampedSaleDiscount) + taxCents;
   const total = totalCents / 100;
+  // Printed figures only: list prices less every discount plus tax is the total.
+  const subtotalBeforeDiscounts =
+    toCheckoutCents(subtotal + cart.reduce((sum, item) => sum + item.discountAmount, 0)) / 100;
+  const discountTotal =
+    (toCheckoutCents(subtotalBeforeDiscounts) - (totalCents - taxCents)) / 100;
+  // The cart footer prints whole pesos, so its rows add up in whole pesos.
+  const footerDiscount =
+    Math.round(subtotalBeforeDiscounts) + Math.round(taxAmount) - Math.round(total);
+
+  // The empty grid names what is narrowing it and offers to take it back.
+  const emptyTitle = showFavoritesOnly
+    ? "No tienes favoritos"
+    : debouncedSearch
+      ? "No se encontraron productos"
+      : totalProducts > 0
+        ? "No hay productos en esta página"
+        : selectedFilter === SERVICE_FILTER_VALUE
+          ? "No hay servicios disponibles"
+          : selectedFilter
+            ? "No hay productos en esta categoría"
+            : "No hay productos disponibles";
+  const clearProductFilters = () => {
+    clearSearchInput();
+    setScanFeedback(DEFAULT_SCAN_FEEDBACK);
+    setSelectedFilter("");
+    setShowFavoritesOnly(false);
+    setCurrentPage(1);
+  };
 
   const toggleFavoriteProduct = useCallback((productId: string) => {
     setFavoriteProductIds((current) =>
@@ -1263,7 +1318,7 @@ function POSWorkspace({
     }
     try {
       const customerName = selectedCustomer
-        ? customers.find((c) => c.id === selectedCustomer)?.name
+        ? (selectedCustomerName ?? undefined)
         : "Sin cliente";
       pauseSale(cart, selectedCustomer, discountAmount, customerName);
       setCart([]);
@@ -1368,6 +1423,11 @@ function POSWorkspace({
       // restores nothing leaves the cashier's own offer untouched.
       cartUndo.clearUndo();
       setSelectedCustomer(resumedSale.customerId);
+      setPickedCustomer(
+        resumedSale.customerId && resumedSale.customerName
+          ? { id: resumedSale.customerId, name: resumedSale.customerName }
+          : null,
+      );
       setDiscountAmount(resumedSale.discountAmount);
       setShowPausedSalesModal(false);
       // The stored quantities are kept as they were: the cashier reviews the
@@ -1453,8 +1513,33 @@ function POSWorkspace({
   };
 
   const selectedCustomerName = selectedCustomer
-    ? customers.find((c) => c.id === selectedCustomer)?.name
+    ? pickedCustomer?.id === selectedCustomer
+      ? pickedCustomer.name
+      : customers.find((c) => c.id === selectedCustomer)?.name
     : null;
+
+  const closeCustomerModal = () => {
+    setShowCustomerModal(false);
+    setCustomerSearch("");
+    if (openedFromMobileCart) {
+      setIsMobileCartOpen(true);
+      setOpenedFromMobileCart(false);
+    }
+  };
+  const pickCustomer = (customer: { id: string; name: string } | null) => {
+    if (cartIsLocked()) return;
+    setSelectedCustomer(customer?.id ?? "");
+    setPickedCustomer(customer && { id: customer.id, name: customer.name });
+    closeCustomerModal();
+  };
+  const customerOptionClass = (selected: boolean) =>
+    cn(
+      "flex w-full items-center justify-between gap-3 px-3.5 py-2.5 rounded-lg text-left cursor-pointer transition-colors duration-150 border",
+      "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary/40",
+      selected
+        ? "border-primary/40 bg-primary/10 text-foreground"
+        : "border-border/70 bg-muted/20 dark:bg-background/40 hover:border-foreground/25 hover:bg-muted/50",
+    );
 
   if (!site.available) return null;
 
@@ -1481,82 +1566,92 @@ function POSWorkspace({
             data-testid="pos-products-panel"
             className="flex h-full min-h-0 flex-col rounded-2xl border border-border/70 bg-card max-lg:rounded-none max-lg:border-0 max-lg:bg-transparent"
           >
-            {/* Products Header — desktop only: on a phone the top bar already says
-                POS and the floating cart bar already carries the count. */}
-            <div className="flex shrink-0 items-center justify-between px-4 py-3 border-b border-border/60 max-lg:hidden">
-              <h2 className="text-sm font-semibold tracking-tight text-foreground">
+            {/* Title, site and register share one row. On a phone the top bar
+                already says POS, so only the two controls stay. */}
+            <div className="@container flex shrink-0 flex-wrap items-center gap-2 border-b border-border/60 px-4 py-2 max-lg:border-b-0 max-lg:px-0 max-lg:pb-0 max-lg:pt-4">
+              <h2 className="shrink-0 text-sm font-semibold tracking-tight text-foreground max-lg:hidden">
                 Productos
               </h2>
-              <div className="flex items-center gap-2">
-                {cart.length > 0 && (
-                  <span className="text-[13px] text-muted-foreground tabular-nums">
-                    {cart.length} en carrito
+              {/* The active store is the context of every price, stock figure and
+                  sale on this screen, so it reads as a control, not a footnote. */}
+              {site.change ? (
+                <button
+                  type="button"
+                  onClick={site.change}
+                  disabled={cart.length > 0 || cartLocked}
+                  title={site.name}
+                  className={cn(
+                    "inline-flex min-h-9 min-w-0 items-center gap-2 rounded-lg border border-border/70 bg-card px-3 text-[13px] shadow-xs transition-colors",
+                    "hover:border-primary/40 hover:bg-primary-light/40",
+                    "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40",
+                    "disabled:cursor-not-allowed disabled:opacity-60 disabled:hover:border-border/70 disabled:hover:bg-card",
+                  )}
+                >
+                  <Store className="h-4 w-4 shrink-0 text-primary-text" aria-hidden="true" />
+                  <span className="max-w-[12rem] truncate font-semibold text-foreground">{site.name}</span>
+                  <span className="h-4 w-px shrink-0 bg-border" aria-hidden="true" />
+                  <span className="inline-flex shrink-0 items-center gap-1 font-medium text-primary-text">
+                    <ArrowLeftRight className="h-3.5 w-3.5" aria-hidden="true" />
+                    {/* The words give way to the icon when the row is short; a
+                        cart disables the button and the note says why. */}
+                    <span className={cart.length > 0 ? "@max-[48rem]:sr-only" : "@max-[30rem]:sr-only"}>
+                      Cambiar sede
+                    </span>
                   </span>
-                )}
-              </div>
+                </button>
+              ) : (
+                <span
+                  title={site.name}
+                  className="inline-flex min-h-9 min-w-0 items-center gap-2 rounded-lg border border-border/60 bg-muted/30 px-3 text-[13px]"
+                >
+                  <Store className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+                  <span className="max-w-[12rem] truncate font-semibold text-foreground">{site.name}</span>
+                </span>
+              )}
+              {siteCashRegisters.length === 1 && (
+                <span
+                  className="inline-flex min-h-9 min-w-0 items-center gap-2 rounded-lg border border-border/60 bg-muted/30 px-3 text-[13px]"
+                  title={`Caja: ${siteCashRegisters[0].name}`}
+                >
+                  <Wallet className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+                  <span className="truncate text-foreground">
+                    {siteCashRegisters[0].name}
+                  </span>
+                </span>
+              )}
+              {siteCashRegisters.length > 1 && (
+                <Select
+                  value={selectedCashRegisterId ?? ""}
+                  onChange={selectCashRegister}
+                  placeholder="Caja"
+                  disabled={cartLocked}
+                  options={siteCashRegisters.map((register) => ({
+                    value: register.id,
+                    label: register.name,
+                  }))}
+                  className="min-w-[7rem] max-w-[14rem] flex-1"
+                />
+              )}
+              {site.change && cart.length > 0 && (
+                <span className="w-40 text-xs leading-4 text-muted-foreground @max-[30rem]:w-full">
+                  Pausa o termina la venta para cambiar de sede
+                </span>
+              )}
+              {cart.length > 0 && (
+                <span
+                  className={cn(
+                    "ml-auto shrink-0 text-[13px] text-muted-foreground tabular-nums max-lg:hidden @max-[30rem]:hidden",
+                    // The note takes this room; the cart header keeps the count.
+                    site.change && "hidden",
+                  )}
+                >
+                  {cart.length} en carrito
+                </span>
+              )}
             </div>
 
             {/* Unified search & scanner — types to filter the grid, Enter scans/adds */}
-            <div className="@container flex shrink-0 flex-col gap-2 p-4 border-b border-border/60 bg-muted/15 max-lg:px-0 max-lg:bg-transparent">
-              {/* The active store is the context of every price, stock figure and
-                  sale on this screen, so it reads as a control, not a footnote. */}
-              <div className="flex flex-wrap items-center gap-2">
-                {site.change ? (
-                  <button
-                    type="button"
-                    onClick={site.change}
-                    disabled={cart.length > 0 || cartLocked}
-                    className={cn(
-                      "inline-flex min-h-9 max-w-full items-center gap-2 rounded-lg border border-border/70 bg-card px-3 text-[13px] shadow-xs transition-colors",
-                      "hover:border-primary/40 hover:bg-primary-light/40",
-                      "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40",
-                      "disabled:cursor-not-allowed disabled:opacity-60 disabled:hover:border-border/70 disabled:hover:bg-card",
-                    )}
-                  >
-                    <Store className="h-4 w-4 shrink-0 text-primary-text" aria-hidden="true" />
-                    <span className="truncate font-semibold text-foreground">{site.name}</span>
-                    <span className="h-4 w-px shrink-0 bg-border" aria-hidden="true" />
-                    <span className="inline-flex shrink-0 items-center gap-1 font-medium text-primary-text">
-                      <ArrowLeftRight className="h-3.5 w-3.5" aria-hidden="true" />
-                      Cambiar sede
-                    </span>
-                  </button>
-                ) : (
-                  <span className="inline-flex min-h-9 items-center gap-2 rounded-lg border border-border/60 bg-muted/30 px-3 text-[13px]">
-                    <Store className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" />
-                    <span className="truncate font-semibold text-foreground">{site.name}</span>
-                  </span>
-                )}
-                {site.change && cart.length > 0 && (
-                  <span className="text-xs text-muted-foreground">
-                    Pausa o termina la venta para cambiar de sede
-                  </span>
-                )}
-                {siteCashRegisters.length === 1 && (
-                  <span
-                    className="inline-flex min-h-9 items-center gap-2 rounded-lg border border-border/60 bg-muted/30 px-3 text-[13px]"
-                    title={`Caja: ${siteCashRegisters[0].name}`}
-                  >
-                    <Wallet className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" />
-                    <span className="truncate text-foreground">
-                      {siteCashRegisters[0].name}
-                    </span>
-                  </span>
-                )}
-                {siteCashRegisters.length > 1 && (
-                  <Select
-                    value={selectedCashRegisterId ?? ""}
-                    onChange={selectCashRegister}
-                    placeholder="Caja"
-                    disabled={cartLocked}
-                    options={siteCashRegisters.map((register) => ({
-                      value: register.id,
-                      label: register.name,
-                    }))}
-                    className="min-w-[10rem] flex-none"
-                  />
-                )}
-              </div>
+            <div className="@container flex shrink-0 flex-col gap-2 p-4 border-b border-border/60 bg-muted/15 max-lg:px-0 max-lg:pt-2 max-lg:bg-transparent">
               {/* Intrinsic wrap, like FilterBar: Favoritos and the category select share a row under the search when narrow. */}
               <div className="flex flex-wrap items-center gap-2">
                 <div className="relative min-w-[14rem] flex-[999_1_16rem]">
@@ -1588,7 +1683,7 @@ function POSWorkspace({
                   className={cn(
                     "shrink-0 rounded-lg",
                     showFavoritesOnly &&
-                      "border-success/30 bg-success/10 text-foreground hover:border-success/40 hover:bg-success/15 hover:text-foreground",
+                      "border-primary/40 bg-primary/10 text-foreground hover:border-primary/50 hover:bg-primary/15 hover:text-foreground",
                   )}
                 >
                   <Star
@@ -1614,6 +1709,14 @@ function POSWorkspace({
                   options={filterOptions}
                 />
               </div>
+              {categoriesFailed && (
+                <div role="alert" className="flex flex-wrap items-center gap-2 text-[13px] text-danger-text">
+                  <span>No se pudieron cargar las categorías.</span>
+                  <Button type="button" variant="secondary" size="sm" onClick={() => void refetchCategories()}>
+                    Reintentar
+                  </Button>
+                </div>
+              )}
               {scanFeedback.message && (
                 <p
                   role="status"
@@ -1666,18 +1769,20 @@ function POSWorkspace({
                     />
                   ))
                 ) : (
-                  <EmptyState
-                    icon={<Package className="w-6 h-6 text-muted-foreground/30" />}
-                    title={
-                      showFavoritesOnly
-                        ? "No tienes favoritos"
-                        : debouncedSearch
-                          ? "No se encontraron productos"
-                          : totalProducts > 0
-                            ? "No hay productos en esta página"
-                            : "No hay productos disponibles"
-                    }
-                  />
+                  <div className="col-span-full flex min-h-[200px] flex-col items-center justify-center gap-3">
+                    <EmptyState
+                      className="min-h-0"
+                      icon={<Package className="w-6 h-6 text-muted-foreground/30" />}
+                      title={emptyTitle}
+                    />
+                    {(showFavoritesOnly || debouncedSearch || selectedFilter) && (
+                      <Button type="button" variant="secondary" size="sm" onClick={clearProductFilters}>
+                        {debouncedSearch && !showFavoritesOnly && !selectedFilter
+                          ? "Limpiar búsqueda"
+                          : "Quitar filtros"}
+                      </Button>
+                    )}
+                  </div>
                 )}
               </div>
 
@@ -1709,7 +1814,7 @@ function POSWorkspace({
           <div className="@container h-auto min-h-0 overflow-hidden rounded-2xl border border-border/70 bg-card lg:h-full flex flex-col">
             {/* Cart Header */}
             <div className="flex items-center justify-between gap-2 px-4 py-2.5 border-b border-border/60">
-              <div className="flex items-center gap-1.5 min-w-0">
+              <div className="flex items-center gap-1.5 shrink-0">
                 <h2 className="text-sm font-semibold tracking-tight text-foreground">
                   Carrito
                 </h2>
@@ -1726,7 +1831,7 @@ function POSWorkspace({
                   onClick={() => setShowPausedSalesModal(true)}
                   className="h-8 px-2.5 text-xs font-medium tabular-nums"
                 >
-                  <Play className="w-3.5 h-3.5" aria-hidden="true" />
+                  <Play className="w-3.5 h-3.5 @max-[20rem]:hidden" aria-hidden="true" />
                   Reanudar ({pausedSales.length})
                 </Button>
                 <Button
@@ -1736,7 +1841,7 @@ function POSWorkspace({
                   disabled={cart.length === 0 || cartLocked}
                   className="h-8 px-2.5 text-xs font-medium"
                 >
-                  <Pause className="w-3.5 h-3.5" aria-hidden="true" />
+                  <Pause className="w-3.5 h-3.5 @max-[20rem]:hidden" aria-hidden="true" />
                   Pausar
                 </Button>
               </div>
@@ -1813,11 +1918,21 @@ function POSWorkspace({
               {/* Totals Breakdown */}
               <div className="rounded-lg bg-muted/25 px-3.5 py-2.5 border border-border/60">
                 {discountAmount > 0 && (
-                  <div className="flex justify-between text-[13px] text-success-text mb-1.5 pb-1.5 border-b border-border/40 tabular-nums">
-                    <span>Descuento</span>
-                    <span className="font-medium">
-                      -{formatCurrency(discountAmount)}
-                    </span>
+                  <div className="mb-1.5 space-y-0.5 border-b border-border/40 pb-1.5 text-[13px] tabular-nums">
+                    <div className="flex justify-between text-muted-foreground">
+                      <span>Subtotal</span>
+                      <span>{formatCurrency(subtotalBeforeDiscounts)}</span>
+                    </div>
+                    <div className="flex justify-between text-success-text">
+                      <span>Descuento</span>
+                      <span className="font-medium">-{formatCurrency(footerDiscount)}</span>
+                    </div>
+                    {Math.round(taxAmount) !== 0 && (
+                      <div className="flex justify-between text-muted-foreground">
+                        <span>Impuestos</span>
+                        <span>{formatCurrency(taxAmount)}</span>
+                      </div>
+                    )}
                   </div>
                 )}
                 <div className="flex justify-between items-center">
@@ -1933,14 +2048,7 @@ function POSWorkspace({
       {/* Customer Modal */}
       <Modal
         isOpen={showCustomerModal}
-        onClose={() => {
-          setShowCustomerModal(false);
-          setCustomerSearch("");
-          if (openedFromMobileCart) {
-            setIsMobileCartOpen(true);
-            setOpenedFromMobileCart(false);
-          }
-        }}
+        onClose={closeCustomerModal}
         title="Seleccionar cliente"
         size="md"
       >
@@ -1952,78 +2060,80 @@ function POSWorkspace({
             inputClassName="h-9 text-sm"
           />
           <div className="scrollbar-app max-h-[26rem] overflow-y-auto space-y-1.5 pr-1">
-            <div
-              className={cn(
-                "flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-lg cursor-pointer transition-colors duration-150 border",
-                selectedCustomer === ""
-                  ? "border-success/30 bg-success/10 text-foreground"
-                  : "border-border/70 bg-muted/20 dark:bg-background/40 hover:border-foreground/25 hover:bg-muted/50",
-              )}
-              onClick={() => {
-                if (cartIsLocked()) return;
-                setSelectedCustomer("");
-                setShowCustomerModal(false);
-                setCustomerSearch("");
-                if (openedFromMobileCart) {
-                  setIsMobileCartOpen(true);
-                  setOpenedFromMobileCart(false);
-                }
-              }}
+            <button
+              type="button"
+              aria-pressed={selectedCustomer === ""}
+              className={customerOptionClass(selectedCustomer === "")}
+              onClick={() => pickCustomer(null)}
             >
-              <div className="flex items-center gap-2 min-w-0">
-                <p className="text-sm font-medium text-foreground truncate">
+              <span className="flex items-center gap-2 min-w-0">
+                <span className="text-sm font-medium text-foreground truncate">
                   Sin cliente
-                </p>
+                </span>
                 {selectedCustomer === "" && (
                   <span
                     aria-hidden="true"
-                    className="h-1.5 w-1.5 shrink-0 rounded-full bg-success"
+                    className="h-1.5 w-1.5 shrink-0 rounded-full bg-primary"
                   />
                 )}
-              </div>
-              <p className="text-[13px] text-muted-foreground shrink-0">
+              </span>
+              <span className="text-[13px] text-muted-foreground shrink-0">
                 Sin cliente asignado
+              </span>
+            </button>
+            {customersFailed ? (
+              <ErrorState
+                className="min-h-0 py-4"
+                message={getApiErrorMessage(customersError, "No se pudieron cargar los clientes.")}
+                retryLabel="Reintentar"
+                onRetry={() => void refetchCustomers()}
+              />
+            ) : customersPending ? (
+              <p role="status" className="py-6 text-center text-[13px] text-muted-foreground">
+                Buscando clientes…
               </p>
-            </div>
-            {filteredCustomers.map((customer) => {
-              const isSelected = selectedCustomer === customer.id;
-              return (
-                <div
-                  key={customer.id}
-                  className={cn(
-                    "flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-lg cursor-pointer transition-colors duration-150 border",
-                    isSelected
-                      ? "border-success/30 bg-success/10 text-foreground"
-                      : "border-border/70 bg-muted/20 dark:bg-background/40 hover:border-foreground/25 hover:bg-muted/50",
-                  )}
-                  onClick={() => {
-                    if (cartIsLocked()) return;
-                    setSelectedCustomer(customer.id);
-                    setShowCustomerModal(false);
-                    setCustomerSearch("");
-                    if (openedFromMobileCart) {
-                      setIsMobileCartOpen(true);
-                      setOpenedFromMobileCart(false);
-                    }
-                  }}
-                >
-                  <div className="flex items-center gap-2 min-w-0">
-                    <p className="text-sm font-medium text-foreground truncate">
-                      {customer.name}
-                    </p>
-                    {isSelected && (
-                      <span
-                        aria-hidden="true"
-                        className="h-1.5 w-1.5 shrink-0 rounded-full bg-success"
-                      />
-                    )}
-                  </div>
-                  <p className="text-[13px] text-muted-foreground tabular-nums shrink-0">
-                    {customer.documentNumber}
-                  </p>
-                </div>
-              );
-            })}
+            ) : customers.length > 0 ? (
+              customers.map((customer) => {
+                const isSelected = selectedCustomer === customer.id;
+                return (
+                  <button
+                    key={customer.id}
+                    type="button"
+                    aria-pressed={isSelected}
+                    className={customerOptionClass(isSelected)}
+                    onClick={() => pickCustomer(customer)}
+                  >
+                    <span className="flex items-center gap-2 min-w-0">
+                      <span className="text-sm font-medium text-foreground truncate">
+                        {customer.name}
+                      </span>
+                      {isSelected && (
+                        <span
+                          aria-hidden="true"
+                          className="h-1.5 w-1.5 shrink-0 rounded-full bg-primary"
+                        />
+                      )}
+                    </span>
+                    <span className="text-[13px] text-muted-foreground tabular-nums shrink-0">
+                      {customer.documentNumber}
+                    </span>
+                  </button>
+                );
+              })
+            ) : appliedCustomerSearch ? (
+              <div className="flex flex-col items-center gap-3 py-6 text-center">
+                <p className="text-[13px] text-muted-foreground">
+                  No encontramos clientes con «{appliedCustomerSearch}»
+                </p>
+                <Button type="button" variant="secondary" size="sm" onClick={() => setCustomerSearch("")}>
+                  Ver todos los clientes
+                </Button>
+              </div>
+            ) : (
+              <p className="py-6 text-center text-[13px] text-muted-foreground">
+                No hay clientes registrados
+              </p>
+            )}
           </div>
         </div>
       </Modal>
@@ -2040,7 +2150,8 @@ function POSWorkspace({
           }}
           onConfirm={handleCheckout}
           cart={cart}
-          subtotal={subtotal}
+          subtotal={subtotalBeforeDiscounts}
+          discountTotal={discountTotal}
           taxAmount={taxAmount}
           total={total}
           selectedMethod={selectedPaymentMethod}
@@ -2050,9 +2161,7 @@ function POSWorkspace({
           }}
           loading={checkingOut || createSale.isPending}
           customerName={
-            selectedCustomer
-              ? customers.find((c) => c.id === selectedCustomer)?.name
-              : "Sin cliente"
+            selectedCustomer ? (selectedCustomerName ?? undefined) : "Sin cliente"
           }
           saleNumber={lastSale?.saleNumber}
         />
@@ -2076,65 +2185,42 @@ function POSWorkspace({
               </p>
             </div>
 
-            <div className="grid grid-cols-2 gap-3">
+            <dl className="divide-y divide-border/60">
               {[
                 {
                   label: "Cliente",
                   value: lastSale.customer?.name || "Sin cliente",
                 },
-                {
-                  label: "Método",
-                  value:
-                    (lastSale.payments?.length ?? 0) > 1
-                      ? "Mixto"
-                      : lastSale.payments?.[0]?.method === "CASH"
-                        ? "Efectivo"
-                        : lastSale.payments?.[0]?.method === "CARD"
-                          ? "Tarjeta"
-                          : "Transferencia",
-                },
+                { label: "Método", value: receiptMethodLabel(lastSale) },
                 {
                   label: "Productos",
                   value: `${lastSale.items.length} producto(s)`,
                 },
-              ].map(({ label, value }) => (
-                <div key={label} className="p-3 rounded-lg bg-muted/40">
-                  <p className="text-[13px] text-muted-foreground mb-1">
-                    {label}
-                  </p>
-                  <p className="text-sm font-semibold text-foreground tabular-nums">
+                { label: "Total", value: formatCurrency(lastSale.total), strong: true },
+                ...(lastSale.amountPaid != null && lastSale.amountPaid > 0
+                  ? [
+                      { label: "Pagado", value: formatCurrency(lastSale.amountPaid) },
+                      ...(lastSale.change != null && Number(lastSale.change) !== 0
+                        ? [{ label: "Cambio", value: formatCurrency(lastSale.change), strong: true }]
+                        : []),
+                    ]
+                  : []),
+              ].map(({ label, value, strong }) => (
+                <div key={label} className="flex items-baseline justify-between gap-4 py-2 text-sm">
+                  <dt className="text-muted-foreground">{label}</dt>
+                  <dd
+                    className={cn(
+                      "min-w-0 text-right tabular-nums [overflow-wrap:anywhere]",
+                      strong
+                        ? "stat-number text-lg font-semibold text-primary-text"
+                        : "font-medium text-foreground",
+                    )}
+                  >
                     {value}
-                  </p>
+                  </dd>
                 </div>
               ))}
-              <div className="p-3 rounded-lg bg-primary/10">
-                <p className="text-[13px] text-muted-foreground mb-1">
-                  Total
-                </p>
-                <p className="stat-number text-lg font-semibold tabular-nums text-primary-text">
-                  {formatCurrency(lastSale.total)}
-                </p>
-              </div>
-            </div>
-
-            {lastSale.amountPaid != null && lastSale.amountPaid > 0 ? (
-              <div className="p-3 rounded-lg bg-muted/40 space-y-1.5">
-                <div className="flex justify-between text-sm">
-                  <span className="text-muted-foreground">Pagado:</span>
-                  <span className="font-medium text-foreground tabular-nums">
-                    {formatCurrency(lastSale.amountPaid)}
-                  </span>
-                </div>
-                {lastSale.change !== null ? (
-                  <div className="flex justify-between text-sm">
-                    <span className="text-muted-foreground">Cambio:</span>
-                    <span className="stat-number font-semibold text-accent tabular-nums">
-                      {formatCurrency(lastSale.change)}
-                    </span>
-                  </div>
-                ) : null}
-              </div>
-            ) : null}
+            </dl>
 
             <div className="flex flex-col sm:flex-row gap-3 justify-end pt-2 border-t border-primary/20">
               <Button

@@ -83,7 +83,7 @@ Checks, in `frontend/`: `npx vitest run <files>`, `npm run test`, `npm run lint:
 - S31 (T9, all): S12.2, S12.4, S12.5 and S26 apply. A page whose request fails says so with retry and never loads forever. One primary action per view. Copy uses "tú". Raw enum values are never printed.
 - S32 POS screen (user, earlier: "al menos de 4 columnas" for products, "que no parezcan chubbys"): site and register share one compact row with the title, not two full rows; at 1440px with the sidebar open products show 4 columns and at least 8 products at 1000px of height, with whole prices. At 1024px the cart title and its buttons do not overlap. The customer picker searches every customer through the server (today it only looks at the 10 newest) and works with the keyboard. A category or service filter without products says so and offers to clear it.
 - S33 POS payment: the summary adds up line by line: subtotal before discounts, minus every discount (per line and for the sale), plus taxes, equals the total. Today the subtotal is already net and the same discount is printed again. A line that is zero is not printed. The amounts charged and sent do not change. The receipt dialog uses divided rows and names a sale without payments correctly.
-- S34 POS cart: names readable on two lines, amounts never cut, percentages with es-CO decimals. Sizes, controls and the approved segmented payment control stay.
+- S34 POS cart: names readable on two lines, amounts never cut, percentages with es-CO decimals. Sizes, controls and the approved segmented payment control stay. In the four-column POS the product card keeps its SKU whole and its marks inside (parent review): normal units are quiet text, as approved in inventory, and only low stock or none has color.
 - S35 sites: each register shows its name; its actions fit the card at every width (today the name is invisible and the buttons cover the next card). A failed or pending registers request is not "Sin cajas". Empty address and phone are not printed. Site names whole.
 - S36 settings: general, invoicing and purchase orders stop loading forever when their request fails. A failed import is never shown as a success and an import without news is neutral. Billing payment dates and WhatsApp report dates show their calendar day, and "today" is the day in Bogotá. Team is a section of settings, not a page inside a page; names and emails whole; "Inactivo" is neutral. A failed team request is not "No hay usuarios".
 - S37 admin: plan and billing status in Spanish and once per view; no sideways scroll at 390px; a failed change of status, plan, role or data says so; a failed request is not "no encontrada"; counters do not show 0 while loading or failed.
@@ -119,13 +119,13 @@ Constraints (project rules, they win over any skill default):
 - [x] T8c (S12, S26, S29): loans. Route: worker. Commit 9916c77c.
 - [x] T8d (S12, S26, S30): employees. Route: worker. Commit df8dcb07.
 - [x] T8e (S12, S30): transfers. Route: worker. Commit a3205807.
-- [ ] T9a (S31-S33): POS screen and dialogs. Route: worker. Status: in progress.
-- [ ] T9b (S34): POS cart pieces. Route: worker. Status: in progress.
-- [ ] T9c (S31, S35): sites. Route: worker. Status: in progress.
-- [ ] T9d (S31, S36): settings forms, data and WhatsApp. Route: worker. Status: in progress.
-- [ ] T9e (S31, S36): team and billing. Route: worker. Status: in progress.
-- [ ] T9f (S31, S37): admin. Route: worker. Status: in progress.
-- [ ] T9g (S31, S38): sale detail, alerts, profile, access pages. Route: worker. Status: in progress.
+- [x] T9a (S31-S33): POS screen and dialogs. Route: worker. Parent reviewed on screen.
+- [x] T9b (S34): POS cart pieces. Route: worker. Parent reviewed on screen.
+- [x] T9c (S31, S35): sites. Route: worker. Parent reviewed on screen.
+- [x] T9d (S31, S36): settings forms, data and WhatsApp. Route: worker. Parent reviewed on screen.
+- [x] T9e (S31, S36): team and billing. Route: worker. Parent reviewed on screen.
+- [x] T9f (S31, S37): admin. Route: worker. Parent reviewed on screen.
+- [x] T9g (S31, S38): sale detail, alerts, profile, access pages. Route: worker. Parent reviewed on screen.
 
 ## Log
 
@@ -162,3 +162,6 @@ Constraints (project rules, they win over any skill default):
 - L31 (delivery plan for this branch): chained PRs by section, cut at commit boundaries: dashboard ..a8d4c5c8; shared scroll lock and page sizing ..2009af56 plus 36d9c413; sales, customers, suppliers and categories ..6bdb2cfa; purchase orders, expenses and reports ..bbbcc9ae; inventory ..41367c4b; tasks, payroll, loans, employees and transfers to the tip. Held until CI can run and the user has looked at the screens.
 - L32 (user, verbatim): "Mergealo y continúa". PRs #435 and #436 cannot be merged yet: master requires four checks, enforced for admins too, and GitHub starts no job because of billing. The protection is not bypassed. T9 no longer waits for the merge of `feat/suscripciones-cierre`: this branch, `feat/ui-mejoras-operacion`, joins it with `feat/ui-mejoras` locally (c718e3aa, no conflicts).
 - L33 (evidence for S31-S38): `/tmp/ui-mejoras/shots/op-antes`, preview on ports 3300 and 3301 with its own database (55435).
+- L34 (2026-12-24, crashes explained): the host ran out of memory at 21:53 and 01:42 (11 GB, no swap) because too many workers, the suite, two previews and a browser ran at once. Now two workers at a time, no suite beside them, and previews in their own capped units (`/tmp/ui-mejoras/preview.sh`).
+- L35 (T9, parent review on screen at 1440, 1280, 1024 and 390): no overflow. POS with a line discount: 94.700 - 10 + 17.991,1 = 112.681,1, equal to the total. Found and fixed: the profile form never loaded the account (older than this branch). Not covered: `StatusBadge` has no Spanish label for `OPEN` and `CLOSED` sales.
+- L36 (final check on f954d5d6, all sections joined with `feat/suscripciones-cierre`): tsc and lint clean, suite 2893 passed, e2e smoke 7 of 7 on a production build.

@@ -156,6 +156,14 @@ describe("CartLine", () => {
     ).toBeTruthy();
   });
 
+  it("writes the discount percentage with an es-CO decimal comma", () => {
+    renderLine({ discountAmount: 6250, discountPercent: 12.5 });
+
+    expect(screen.getByTestId("line-discount").textContent).toBe(
+      `Ahorro ${formatCurrency(6250)} · 12,5%`,
+    );
+  });
+
   it("keeps the saving off the money row so a tile-heavy column never wraps it", () => {
     renderLine({ quantity: 2, unitPrice: 25000, discountAmount: 5000 });
 
@@ -263,11 +271,12 @@ describe("CartLine", () => {
     );
   });
 
-  it("keeps the compact variant to one name line for the mobile drawer", () => {
+  it("gives the name two lines in the compact variant of the mobile drawer", () => {
     renderLine({}, { variant: "compact" });
 
     const name = screen.getByText("Bujía NGK Racing");
-    expect(name.className).toContain("line-clamp-1");
+    expect(name.className).toContain("line-clamp-2");
+    expect(name.className).not.toContain("line-clamp-1");
     expect(screen.getByTestId("cart-line-image").className).toContain("w-14");
     // Thumb-sized targets: the drawer's delete action sits beside the stepper.
     expect(

@@ -10,6 +10,8 @@ import { PasswordInput } from "@/components/ui/PasswordInput";
 import { Button } from "@/components/ui/Button";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { CardSkeleton } from "@/components/ui/CardSkeleton";
+import { Card } from "@/components/ui/Card";
+import { ErrorState } from "@/components/ui/ErrorState";
 import { User as UserIcon, Lock, Mail, Shield } from "lucide-react";
 import { useToast } from "@/contexts/ToastContext";
 import { getApiErrorMessage } from "@/lib/api";
@@ -17,16 +19,19 @@ import { getApiErrorMessage } from "@/lib/api";
 export default function ProfilePage() {
   const toast = useToast();
   const { user } = useAuth();
-  const { data: profile, isLoading } = useProfile();
+  const { data: profile, isLoading, isError, refetch } = useProfile();
   const updateProfile = useUpdateProfile();
   const changePassword = useChangePassword();
 
   const currentUser = profile || user;
 
-  const [formData, setFormData] = useState({
-    name: currentUser?.name || "",
-    email: currentUser?.email || "",
-  });
+  // Only what the person typed: the account may arrive after the first render,
+  // so the untouched fields read it instead of a copy taken too early.
+  const [edits, setEdits] = useState<{ name?: string; email?: string }>({});
+  const formData = {
+    name: edits.name ?? currentUser?.name ?? "",
+    email: edits.email ?? currentUser?.email ?? "",
+  };
 
   const [passwordData, setPasswordData] = useState({
     currentPassword: "",
@@ -118,8 +123,16 @@ export default function ProfilePage() {
           subtitle="Gestiona tu información personal y credenciales de acceso"
         />
 
+        {isError && !profile && (
+          <ErrorState
+            message="No se pudo cargar tu perfil."
+            retryLabel="Reintentar"
+            onRetry={() => void refetch()}
+          />
+        )}
+
         {/* Top Summary Card */}
-        <div className="rounded-xl border border-border/70 bg-card p-4 shadow-2xs flex items-center justify-between flex-wrap gap-3">
+        <Card className="p-4 flex items-center justify-between flex-wrap gap-3">
           <div className="flex items-center gap-3 min-w-0">
             <div className="w-11 h-11 rounded-lg bg-muted/60 border border-border/70 text-foreground flex items-center justify-center font-semibold text-sm shrink-0">
               {initials}
@@ -139,16 +152,18 @@ export default function ProfilePage() {
               <Shield className="mr-1 w-3 h-3 text-muted-foreground" />
               {roleLabel[currentUser?.role || ""] || currentUser?.role}
             </Badge>
-            <Badge variant="success" dot>
-              Activo
-            </Badge>
+            {currentUser?.active && (
+              <Badge variant="success" dot>
+                Activo
+              </Badge>
+            )}
           </div>
-        </div>
+        </Card>
 
         {/* 2-Column Grid */}
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 lg:gap-5">
           {/* Column 1: Datos Personales */}
-          <div className="rounded-xl border border-border/70 bg-card p-4 sm:p-5 shadow-2xs space-y-4 flex flex-col justify-between">
+          <Card className="p-4 sm:p-5 space-y-4 flex flex-col justify-between">
             <div className="space-y-4">
               <div className="pb-3 border-b border-border/60">
                 <div className="flex items-center gap-2">
@@ -166,7 +181,7 @@ export default function ProfilePage() {
                 <Input
                   label="Nombre completo"
                   value={formData.name}
-                  onChange={(e) => setFormData({ ...formData, name: e.target.value })}
+                  onChange={(e) => setEdits({ ...edits, name: e.target.value })}
                   placeholder="Tu nombre completo"
                   icon={<UserIcon className="w-4 h-4" />}
                   required
@@ -175,7 +190,7 @@ export default function ProfilePage() {
                 <Input
                   label="Correo electrónico"
                   value={formData.email}
-                  onChange={(e) => setFormData({ ...formData, email: e.target.value })}
+                  onChange={(e) => setEdits({ ...edits, email: e.target.value })}
                   placeholder="correo@empresa.com.co"
                   icon={<Mail className="w-4 h-4" />}
                   type="email"
@@ -194,10 +209,10 @@ export default function ProfilePage() {
                 Guardar cambios
               </Button>
             </div>
-          </div>
+          </Card>
 
           {/* Column 2: Seguridad y Contraseña */}
-          <div className="rounded-xl border border-border/70 bg-card p-4 sm:p-5 shadow-2xs space-y-4 flex flex-col justify-between">
+          <Card className="p-4 sm:p-5 space-y-4 flex flex-col justify-between">
             <div className="space-y-4">
               <div className="pb-3 border-b border-border/60">
                 <div className="flex items-center gap-2">
@@ -262,7 +277,7 @@ export default function ProfilePage() {
                 Actualizar contraseña
               </Button>
             </div>
-          </div>
+          </Card>
         </div>
       </div>
     </DashboardLayout>

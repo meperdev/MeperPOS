@@ -50,7 +50,9 @@ interface PaymentConfirmationModalProps {
   onClose: () => void;
   onConfirm: () => void;
   cart: CartItem[];
+  /** Display figures: list prices before any discount, and every discount taken off them. */
   subtotal: number;
+  discountTotal: number;
   taxAmount: number;
   total: number;
   selectedMethod: PaymentType;
@@ -67,6 +69,7 @@ export function PaymentConfirmationModal({
   onConfirm,
   cart,
   subtotal,
+  discountTotal,
   taxAmount,
   total,
   selectedMethod,
@@ -202,7 +205,7 @@ export function PaymentConfirmationModal({
                     )}
                   </div>
                   <div className="flex-1 min-w-0">
-                    <h4 className="font-medium text-foreground text-sm truncate">
+                    <h4 className="font-medium text-foreground text-sm break-words">
                       {item.product.name}
                     </h4>
                     <div className="flex items-center gap-2 mt-1">
@@ -212,7 +215,7 @@ export function PaymentConfirmationModal({
                       {item.discountAmount > 0 && (
                         <Badge variant="success" className="text-[13px]">
                           -{formatCurrency(item.discountAmount)}
-                          {item.discountPercent ? ` (${item.discountPercent}%)` : ""}
+                          {item.discountPercent ? ` (${item.discountPercent.toLocaleString("es-CO")}%)` : ""}
                         </Badge>
                       )}
                     </div>
@@ -326,7 +329,7 @@ export function PaymentConfirmationModal({
                 Atajos de efectivo
               </h3>
               <Button
-                variant="primary"
+                variant="secondary"
                 size="lg"
                 onClick={applyExactToCash}
                 className="mb-3 w-full font-semibold"
@@ -359,37 +362,42 @@ export function PaymentConfirmationModal({
           )}
 
           <div className="space-y-2 pt-4 border-t border-border bg-background rounded-lg p-4">
-            <div className="flex justify-between text-sm">
-              <span className="text-muted-foreground">Subtotal</span>
-              <span className="font-medium text-foreground tabular-nums">
-                {formatCheckoutAmount(subtotal)}
-              </span>
-            </div>
-            <div className="flex justify-between text-sm">
-              <span className="text-muted-foreground">Impuestos</span>
-              <span className="font-medium text-foreground tabular-nums">
-                {formatCheckoutAmount(taxAmount)}
-              </span>
-            </div>
-            <div className="flex justify-between text-sm text-success-text">
-              <span>Descuentos</span>
-              <span className="font-medium tabular-nums">
-                -
-                {formatCurrency(
-                  cart.reduce((sum, item) => sum + item.discountAmount, 0),
-                )}
-              </span>
-            </div>
+            {subtotal !== 0 && (
+              <div className="flex justify-between text-sm">
+                <span className="text-muted-foreground">Subtotal</span>
+                <span className="font-medium text-foreground tabular-nums">
+                  {formatCheckoutAmount(subtotal)}
+                </span>
+              </div>
+            )}
+            {discountTotal !== 0 && (
+              <div className="flex justify-between text-sm text-success-text">
+                <span>Descuentos</span>
+                <span className="font-medium tabular-nums">
+                  -{formatCheckoutAmount(discountTotal)}
+                </span>
+              </div>
+            )}
+            {taxAmount !== 0 && (
+              <div className="flex justify-between text-sm">
+                <span className="text-muted-foreground">Impuestos</span>
+                <span className="font-medium text-foreground tabular-nums">
+                  {formatCheckoutAmount(taxAmount)}
+                </span>
+              </div>
+            )}
             <div className="flex justify-between text-lg font-semibold pt-2 border-t border-border">
               <span className="text-foreground">Total</span>
               <span className="text-primary-text tabular-nums">{formatCheckoutAmount(total)}</span>
             </div>
-            <div className="flex justify-between text-sm">
-              <span className="text-muted-foreground">Pagado</span>
-              <span className="font-medium text-foreground tabular-nums">
-                {formatCheckoutAmount(paidCents / 100)}
-              </span>
-            </div>
+            {paidCents !== 0 && (
+              <div className="flex justify-between text-sm">
+                <span className="text-muted-foreground">Pagado</span>
+                <span className="font-medium text-foreground tabular-nums">
+                  {formatCheckoutAmount(paidCents / 100)}
+                </span>
+              </div>
+            )}
             {remaining > 0 && (
               <div className="flex justify-between text-sm text-warning-text">
                 <span>Faltante</span>

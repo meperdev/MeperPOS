@@ -11,7 +11,7 @@ import { PasswordInput } from "@/components/ui/PasswordInput";
 import { Select } from "@/components/ui/Select";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { ErrorState } from "@/components/ui/ErrorState";
-import { FilterBar } from "@/components/ui/FilterBar";
+import { FilterBar, FilterClearButton } from "@/components/ui/FilterBar";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { Pagination } from "@/components/ui/Pagination";
 import { RowActions } from "@/components/ui/RowActions";
@@ -26,6 +26,7 @@ import {
 } from "@/hooks/useAdmin";
 import type { Organization } from "@/hooks/useAdmin";
 import { applyOrganizationScope } from "@/lib/organizationScope";
+import { getApiErrorMessage } from "@/lib/api";
 import { formatDate } from "@/lib/utils";
 import { Building2, Copy, ExternalLink, Eye, Settings2 } from "lucide-react";
 import {
@@ -174,6 +175,13 @@ export default function OrganizationsPage() {
     }
   };
 
+  const clearFilters = () => {
+    setSearch("");
+    setStatusFilter("ALL");
+    setPlanFilter("ALL");
+    setPage(1);
+  };
+
   const openEdit = (organization: Organization) => {
     setEditing(organization);
     setStatusDraft(organization.status);
@@ -185,11 +193,18 @@ export default function OrganizationsPage() {
       return;
     }
 
+    const reportFailure = (what: string) => ({
+      onError: (error: unknown) =>
+        toast.error(
+          getApiErrorMessage(error, `No se pudo cambiar ${what} de ${editing.name}`),
+        ),
+    });
+
     if (statusDraft !== editing.status) {
-      updateStatus.mutate({ id: editing.id, status: statusDraft });
+      updateStatus.mutate({ id: editing.id, status: statusDraft }, reportFailure("el estado"));
     }
     if (planDraft !== editing.plan) {
-      updatePlan.mutate({ id: editing.id, plan: planDraft });
+      updatePlan.mutate({ id: editing.id, plan: planDraft }, reportFailure("el plan"));
     }
     setEditing(null);
   };
@@ -302,30 +317,33 @@ export default function OrganizationsPage() {
               subtitle="Crea la primera con el botón Crear organización."
             />
           ) : sorted.length === 0 ? (
-            <EmptyState
-              icon={<Building2 className="h-4 w-4" />}
-              title="Ninguna organización coincide con los filtros"
-              subtitle="Ajustá la búsqueda o limpiá los filtros."
-            />
+            <div className="flex flex-col items-center pb-6">
+              <EmptyState
+                icon={<Building2 className="h-4 w-4" />}
+                title="Ninguna organización coincide con los filtros"
+                subtitle="Ajusta la búsqueda o cambia los filtros."
+              />
+              <FilterClearButton label="Limpiar filtros" onClick={clearFilters} />
+            </div>
           ) : (
             <div className="overflow-x-auto">
-              <Table className="min-w-[860px]">
+              <Table>
                 <TableHeader>
                   <TableRow>
-                    <TableCell as="th">Organización</TableCell>
-                    <TableCell as="th">Estado</TableCell>
-                    <TableCell as="th">Plan</TableCell>
-                    <TableCell as="th">Trial</TableCell>
+                    <TableCell as="th" className="max-sm:px-3">Organización</TableCell>
+                    <TableCell as="th" className="max-sm:px-3">Estado</TableCell>
+                    <TableCell as="th" className="hidden md:table-cell">Plan</TableCell>
+                    <TableCell as="th" className="hidden md:table-cell">Trial</TableCell>
                     <TableCell as="th" className="hidden lg:table-cell">
                       Facturación
                     </TableCell>
-                    <TableCell as="th" className="text-right">
+                    <TableCell as="th" numeric className="hidden md:table-cell">
                       Usuarios
                     </TableCell>
                     <TableCell as="th" className="hidden text-right xl:table-cell">
                       Creada
                     </TableCell>
-                    <TableCell as="th" className="text-right">
+                    <TableCell as="th" className="text-right max-sm:px-3">
                       Acciones
                     </TableCell>
                   </TableRow>
@@ -333,20 +351,38 @@ export default function OrganizationsPage() {
                 <tbody>
                   {pageData.items.map((org) => {
                     const trial = trialInfo(org.trialEndsAt);
+                    const plan = planLabels[org.plan] ?? org.plan;
+                    const users =
+                      org.userCount === undefined
+                        ? ""
+                        : ` · ${org.userCount} ${org.userCount === 1 ? "usuario" : "usuarios"}`;
 
                     return (
                       <TableRow key={org.id}>
-                        <TableCell>
+                        <TableCell className="max-sm:px-3">
                           <div className="min-w-0">
-                            <p className="truncate text-sm font-medium text-foreground">
+                            <p className="break-words text-sm font-medium text-foreground">
                               {org.name}
                             </p>
-                            <p className="mt-0.5 truncate id-text text-[13px] text-muted-foreground">
+                            <p className="mt-0.5 break-all id-text text-[13px] text-muted-foreground">
                               {org.slug}
                             </p>
+                            <p className="mt-0.5 text-[13px] text-muted-foreground tabular-nums md:hidden">
+                              {`${plan}${users}`}
+                            </p>
+                            {org.trialEndsAt && (
+                              <p className={`text-[13px] tabular-nums md:hidden ${trialToneClass[trial.tone]}`}>
+                                {`Trial: ${trial.label}`}
+                              </p>
+                            )}
+                            {org.billingStatus && (
+                              <p className="text-[13px] text-muted-foreground lg:hidden">
+                                {`Facturación: ${billingLabel(org.billingStatus)}`}
+                              </p>
+                            )}
                           </div>
                         </TableCell>
-                        <TableCell>
+                        <TableCell className="max-sm:px-3">
                           <span className="inline-flex items-center gap-1.5 text-[13px] text-foreground">
                             <span
                               aria-hidden="true"
@@ -356,10 +392,10 @@ export default function OrganizationsPage() {
                             {statusLabel(org.status)}
                           </span>
                         </TableCell>
-                        <TableCell className="text-sm text-foreground">
-                          {planLabels[org.plan] ?? org.plan}
+                        <TableCell className="hidden text-sm text-foreground md:table-cell">
+                          {plan}
                         </TableCell>
-                        <TableCell className={`text-sm tabular-nums ${trialToneClass[trial.tone]}`}>
+                        <TableCell className={`hidden text-sm tabular-nums md:table-cell ${trialToneClass[trial.tone]}`}>
                           <span title={org.trialEndsAt ? formatDate(org.trialEndsAt) : undefined}>
                             {trial.label}
                           </span>
@@ -378,13 +414,13 @@ export default function OrganizationsPage() {
                             {billingLabel(org.billingStatus)}
                           </span>
                         </TableCell>
-                        <TableCell className="text-right text-foreground tabular-nums">
+                        <TableCell numeric className="hidden text-foreground md:table-cell">
                           {org.userCount ?? "—"}
                         </TableCell>
                         <TableCell className="hidden text-right text-muted-foreground xl:table-cell">
                           {formatDate(org.createdAt)}
                         </TableCell>
-                        <TableCell className="text-right">
+                        <TableCell className="text-right max-sm:px-3">
                           <div className="flex justify-end">
                             <RowActions
                               label={`Acciones de ${org.name}`}

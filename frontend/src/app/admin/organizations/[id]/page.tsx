@@ -4,10 +4,10 @@ import { use, useRef, useState } from "react";
 import { OrganizationModulesCard } from "./organization-modules-card";
 import { useRouter } from "next/navigation";
 import { Card, CardContent, CardHeader } from "@/components/ui/Card";
-import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { EmptyState } from "@/components/ui/EmptyState";
+import { ErrorState } from "@/components/ui/ErrorState";
 import { Input } from "@/components/ui/Input";
 import { Select } from "@/components/ui/Select";
 import { LoadingState } from "@/components/ui/LoadingState";
@@ -29,13 +29,7 @@ import type { Organization } from "@/hooks/useAdmin";
 import { formatDate } from "@/lib/utils";
 import { getApiErrorMessage } from "@/lib/api";
 import { useToast } from "@/contexts/ToastContext";
-import {
-  planLabels,
-  planOptions,
-  statusLabel,
-  statusOptions,
-  statusTone,
-} from "../labels";
+import { billingLabel, planOptions, statusOptions } from "../labels";
 import {
   ArrowLeft,
   Building2,
@@ -57,7 +51,7 @@ const roleOptions = [
 export default function OrganizationDetailPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = use(params);
   const router = useRouter();
-  const { data: org, isLoading } = useOrganization(id);
+  const { data: org, isLoading, isError, error, refetch } = useOrganization(id);
   const updateStatus = useUpdateOrganizationStatus();
   const updatePlan = useUpdateOrganizationPlan();
   const updateOrg = useUpdateOrganization();
@@ -87,9 +81,21 @@ export default function OrganizationDetailPage({ params }: { params: Promise<{ i
   }
 
   if (!org) {
+    const failed =
+      isError && (error as { response?: { status?: number } } | null)?.response?.status !== 404;
+
     return (
-      <div className="flex h-64 flex-col items-center justify-center gap-4">
-        <p className="text-sm text-muted-foreground">Organización no encontrada</p>
+      <div className="flex min-h-64 flex-col items-center justify-center gap-4">
+        {failed ? (
+          <ErrorState
+            message="No se pudo cargar la organización."
+            retryLabel="Reintentar"
+            onRetry={() => void refetch()}
+            className="w-full"
+          />
+        ) : (
+          <p className="text-sm text-muted-foreground">Organización no encontrada</p>
+        )}
         <Button variant="secondary" onClick={() => router.push("/admin/organizations")}>
           <ArrowLeft className="h-4 w-4" />
           Volver
@@ -101,16 +107,19 @@ export default function OrganizationDetailPage({ params }: { params: Promise<{ i
   const members = org.users ?? [];
   type OrgMember = (typeof members)[number];
 
+  const reportFailure = (fallback: string) => ({
+    onError: (err: unknown) => toast.error(getApiErrorMessage(err, fallback)),
+  });
+
   const renderRole = (ou: OrgMember) => (
     <Select
       value={ou.role}
       options={roleOptions}
       onChange={(value) =>
-        updateMemberRole.mutate({
-          orgId: org.id,
-          userId: ou.user.id,
-          role: value,
-        })
+        updateMemberRole.mutate(
+          { orgId: org.id, userId: ou.user.id, role: value },
+          reportFailure(`No se pudo cambiar el rol de ${ou.user.name}`),
+        )
       }
       className="w-40 [&>button]:h-8"
     />
@@ -167,17 +176,7 @@ export default function OrganizationDetailPage({ params }: { params: Promise<{ i
         >
           <ArrowLeft className="h-4 w-4" />
         </Button>
-        <PageHeader
-          className="min-w-0 flex-1"
-          title={org.name}
-          count={org.plan}
-          subtitle={org.slug}
-          actions={
-            <Badge variant={statusTone[org.status] ?? "default"} dot>
-              {statusLabel(org.status)}
-            </Badge>
-          }
-        />
+        <PageHeader className="min-w-0 flex-1" title={org.name} subtitle={org.slug} />
       </div>
 
       <div className="grid gap-4 lg:grid-cols-3">
@@ -185,7 +184,12 @@ export default function OrganizationDetailPage({ params }: { params: Promise<{ i
           key={org.updatedAt}
           organization={org}
           saving={updateOrg.isPending}
-          onSave={(values) => updateOrg.mutate({ id: org.id, ...values })}
+          onSave={(values) =>
+            updateOrg.mutate(
+              { id: org.id, ...values },
+              reportFailure("No se pudieron guardar los cambios"),
+            )
+          }
         />
 
         <Card>
@@ -200,7 +204,12 @@ export default function OrganizationDetailPage({ params }: { params: Promise<{ i
               <Select
                 value={org.status}
                 options={statusOptions}
-                onChange={(value) => updateStatus.mutate({ id: org.id, status: value })}
+                onChange={(value) =>
+                  updateStatus.mutate(
+                    { id: org.id, status: value },
+                    reportFailure("No se pudo cambiar el estado"),
+                  )
+                }
                 className="[&>button]:h-8"
               />
             </div>
@@ -211,7 +220,12 @@ export default function OrganizationDetailPage({ params }: { params: Promise<{ i
               <Select
                 value={org.plan}
                 options={planOptions}
-                onChange={(value) => updatePlan.mutate({ id: org.id, plan: value })}
+                onChange={(value) =>
+                  updatePlan.mutate(
+                    { id: org.id, plan: value },
+                    reportFailure("No se pudo cambiar el plan"),
+                  )
+                }
                 className="[&>button]:h-8"
               />
             </div>
@@ -505,10 +519,9 @@ function OrganizationGeneralCard({
   const update = (key: keyof OrganizationFormValues, value: string) =>
     setForm((previous) => ({ ...previous, [key]: value }));
 
+  // Status and plan are not repeated here: their selects already show them.
   const metadata = [
-    { label: "Estado", value: statusLabel(organization.status) },
-    { label: "Plan", value: planLabels[organization.plan] ?? organization.plan },
-    { label: "Facturación", value: organization.billingStatus ?? "—" },
+    { label: "Facturación", value: billingLabel(organization.billingStatus) },
     { label: "Creada", value: formatDate(organization.createdAt) },
   ];
 
@@ -539,11 +552,11 @@ function OrganizationGeneralCard({
           )}
         </div>
 
-        <dl className="grid grid-cols-2 gap-x-4 gap-y-3 border-t border-border/70 pt-4 sm:grid-cols-4">
+        <dl className="grid grid-cols-2 gap-x-4 gap-y-3 border-t border-border/70 pt-4">
           {metadata.map((item) => (
             <div key={item.label}>
               <dt className="text-[13px] text-muted-foreground">{item.label}</dt>
-              <dd className="mt-0.5 truncate text-[13px] text-foreground tabular-nums">
+              <dd className="mt-0.5 text-[13px] text-foreground">
                 {item.value}
               </dd>
             </div>

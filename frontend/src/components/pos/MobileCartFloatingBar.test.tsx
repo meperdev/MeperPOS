@@ -63,6 +63,20 @@ describe("MobileCartFloatingBar", () => {
     expect(handleClick).toHaveBeenCalledTimes(1);
   });
 
+  it("never cuts the amount", () => {
+    render(
+      <MobileCartFloatingBar
+        cart={[mockCartItem]}
+        total={12345678}
+        onClick={vi.fn()}
+      />,
+    );
+
+    const amount = screen.getByText(/12\.345\.678/);
+    expect(amount).not.toHaveClass("truncate");
+    expect(amount).toHaveClass("whitespace-nowrap", "tabular-nums");
+  });
+
   // S1.3: the tab bar owns the bottom edge below lg, so the cart bar parks on
   // top of it. Its offset is derived from the same token the tab bar uses.
   it("sits above the mobile tab bar instead of behind it", async () => {

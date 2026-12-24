@@ -363,7 +363,7 @@ describe("ModuleDetailPage", () => {
     expect(search).toHaveValue("zzz");
     expect(screen.getByText("0 de 2")).toBeInTheDocument();
 
-    // "Todos" already restores the state filter, so the only reset is the search's own clear.
+    // No bare "Limpiar" in the filter bar; the empty result has its own "Limpiar filtros".
     expect(screen.queryByRole("button", { name: "Limpiar" })).toBeNull();
     await user.click(screen.getByRole("button", { name: "Limpiar búsqueda" }));
     expect(search).toHaveValue("");
@@ -521,5 +521,40 @@ describe("ModuleDetailPage", () => {
     expect(
       screen.getByRole("button", { name: "Activar Vehículos en Tienda Norte" }),
     ).toBeEnabled();
+  });
+
+  it("offers to clear the search and the state filter when nothing matches", async () => {
+    const user = userEvent.setup();
+    await renderPage();
+
+    await user.click(screen.getByRole("button", { name: "Todos" }));
+    await user.click(screen.getByText("Desactivados"));
+    await user.type(screen.getByRole("searchbox"), "cafe");
+    await user.click(screen.getByRole("button", { name: "Limpiar filtros" }));
+
+    expect(screen.getByRole("searchbox")).toHaveValue("");
+    expect(screen.getByRole("button", { name: "Todos" })).toBeInTheDocument();
+    expect(screen.getByText("Cafetería Demo")).toBeInTheDocument();
+  });
+
+  it("folds state columns under a whole name instead of scrolling sideways", async () => {
+    await renderPage();
+
+    expect(screen.getByRole("table").className).not.toMatch(/min-w-/);
+    for (const name of ["Estado", "Módulo"]) {
+      expect(screen.getByRole("columnheader", { name })).toHaveClass("hidden", "md:table-cell");
+    }
+    expect(screen.getByText("Estado: Activa · Módulo: Activo")).toHaveClass("md:hidden");
+    expect(screen.getByText("Cafetería Demo")).not.toHaveClass("truncate");
+    expect(screen.getByText("cafeteria-demo")).not.toHaveClass("truncate");
+  });
+
+  it("keeps the row actions quiet, with no primary button per row", async () => {
+    setupOrganizations([org({ name: "Tienda Norte", enabledModules: [] })]);
+    await renderPage();
+
+    expect(
+      screen.getByRole("button", { name: "Activar Vehículos en Tienda Norte" }),
+    ).not.toHaveClass("bg-primary");
   });
 });

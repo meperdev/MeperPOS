@@ -12,6 +12,7 @@ import { Input } from "@/components/ui/Input";
 import { Button } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
 import { LoadingState } from "@/components/ui/LoadingState";
+import { ErrorState } from "@/components/ui/ErrorState";
 import { SettingsCard } from "../../_components/SettingsCard";
 import { useToast } from "@/contexts/ToastContext";
 import { getApiErrorMessage } from "@/lib/api";
@@ -189,7 +190,7 @@ function ReceiptPreview({
 
 export default function InvoicingSettingsPage() {
   const toast = useToast();
-  const { data: settings, isLoading } = useSettings();
+  const { data: settings, isLoading, isError, refetch } = useSettings();
   const { data: billingStatus } = useBillingStatus();
   // Spec S10: electronic invoicing (DIAN) is PRO-only. On BASIC the page
   // says so; the print settings keep working either way (display only —
@@ -210,6 +211,16 @@ export default function InvoicingSettingsPage() {
     setPrintHeader(settings.invoicing.printHeader ?? "");
     setPrintFooter(settings.invoicing.printFooter ?? "");
     setPrefix(settings.receipt.prefix ?? "");
+  }
+
+  if (isError && !settings) {
+    return (
+      <ErrorState
+        message="No se pudo cargar la configuración."
+        retryLabel="Reintentar"
+        onRetry={() => void refetch()}
+      />
+    );
   }
 
   if (isLoading || !settings) {
@@ -313,7 +324,11 @@ export default function InvoicingSettingsPage() {
                 />
 
                 <div className="flex justify-end pt-2">
-                  <Button type="submit" loading={updateReceiptPrefix.isPending}>
+                  <Button
+                    type="submit"
+                    variant="secondary"
+                    loading={updateReceiptPrefix.isPending}
+                  >
                     Guardar prefijo
                   </Button>
                 </div>

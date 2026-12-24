@@ -62,9 +62,8 @@ const STATUS_TONE: Record<ChipStatus, string> = {
   low: "border-warning/30 bg-card/90 text-warning-text",
 };
 
-/** The stock count sits on the dark scrim with a subtle semantic tint. */
+/** Only low or no stock has colour, a subtle semantic tint; any other count is quiet text. */
 const STOCK_TONE: Partial<Record<StatusKey, string>> = {
-  healthy: "border-success/30 bg-success/15 text-success-text",
   low: "border-warning/35 bg-warning/15 text-warning-text",
   depleted: "border-danger/35 bg-danger/15 text-danger-text",
 };
@@ -84,6 +83,12 @@ function resolveStatus(product: ProductCardData, isInactive: boolean): StatusKey
   return product.isLowStock === true ? "low" : "healthy";
 }
 
+/**
+ * The POS tile is as narrow as 144px: its chips take the 12px step, and a label that
+ * still does not fit wraps inside the chip instead of running under the favourite.
+ */
+const POS_CHIP = "whitespace-normal px-1.5 leading-tight sm:text-xs";
+
 function statusTestId(status: StatusKey): string | undefined {
   if (status === "service") return "service-chip";
   if (status === "untracked") return "untracked-chip";
@@ -91,13 +96,14 @@ function statusTestId(status: StatusKey): string | undefined {
   return undefined;
 }
 
-function StatusChip({ status, neutral }: { status: ChipStatus; neutral: boolean }) {
+function StatusChip({ status, neutral, pos }: { status: ChipStatus; neutral: boolean; pos: boolean }) {
   return (
     <span
       data-testid={statusTestId(status)}
       className={cn(
         "inline-flex max-w-full items-center gap-1 whitespace-nowrap rounded-md border px-2 py-1 text-xs font-medium leading-none sm:text-[13px]",
         neutral ? NEUTRAL_CHIP_TONE : STATUS_TONE[status],
+        pos && POS_CHIP,
       )}
     >
       {status === "service" ? (
@@ -112,9 +118,14 @@ function StatusChip({ status, neutral }: { status: ChipStatus; neutral: boolean 
   );
 }
 
-function OfferBadge({ discount }: { discount: number }) {
+function OfferBadge({ discount, pos }: { discount: number; pos: boolean }) {
   return (
-    <span className="inline-flex max-w-full items-center whitespace-nowrap rounded-md border border-danger/30 bg-card/90 px-2 py-1 text-xs font-medium leading-none tabular-nums text-danger-text sm:text-[13px]">
+    <span
+      className={cn(
+        "inline-flex max-w-full items-center whitespace-nowrap rounded-md border border-danger/30 bg-card/90 px-2 py-1 text-xs font-medium leading-none tabular-nums text-danger-text sm:text-[13px]",
+        pos && POS_CHIP,
+      )}
+    >
       Oferta{discount > 0 ? ` -${discount}%` : ""}
     </span>
   );
@@ -294,14 +305,19 @@ export function ProductCard({ product, mode, onClick, onDelete, onReactivate, is
         <div
           className={cn(
             "pointer-events-none absolute left-2 top-2 z-20 flex max-w-[calc(100%-3.75rem)] flex-col items-start gap-1",
-            compactPos && "max-sm:hidden",
+            // The inset plus this width stops exactly where the favourite's button starts.
+            compactPos && "left-1.5 max-w-[calc(100%-3.5rem)] max-sm:hidden",
           )}
         >
           {showStatusChip && (
             // In inventory colour means a status, and a kind of product is not one.
-            <StatusChip status={status} neutral={isInventory && (status === "service" || status === "untracked")} />
+            <StatusChip
+              status={status}
+              neutral={isInventory && (status === "service" || status === "untracked")}
+              pos={compactPos}
+            />
           )}
-          {hasPromo && <OfferBadge discount={discount} />}
+          {hasPromo && <OfferBadge discount={discount} pos={compactPos} />}
         </div>
       )}
 
@@ -390,15 +406,19 @@ export function ProductCard({ product, mode, onClick, onDelete, onReactivate, is
         </h3>
 
         {(product.sku || showStock || (compactPos && hasPromo)) && (
-          <div className="mt-1 flex min-w-0 items-center justify-between gap-2 max-sm:mt-0.5 max-sm:flex-wrap">
+          <div
+            className={cn(
+              "mt-1 flex min-w-0 items-center justify-between gap-2 max-sm:mt-0.5 max-sm:flex-wrap",
+              // In POS a code too long to share the line sends the count below it.
+              compactPos && "flex-wrap gap-y-0.5",
+            )}
+          >
             {product.sku && (
               <span
                 data-testid="product-sku"
                 className={cn(
-                  // An identifier is never cut: inventory wraps it, the POS tile keeps its one line.
-                  isInventory
-                    ? "min-w-0 [overflow-wrap:anywhere] id-text text-xs text-muted-foreground"
-                    : "min-w-0 truncate id-text text-xs text-muted-foreground",
+                  // An identifier is never cut.
+                  "min-w-0 [overflow-wrap:anywhere] id-text text-xs text-muted-foreground",
                   // The tile has room for the name, the price and the stock — not the SKU.
                   compactPos && "max-sm:hidden",
                 )}
@@ -410,16 +430,12 @@ export function ProductCard({ product, mode, onClick, onDelete, onReactivate, is
               <span
                 data-testid="product-stock"
                 className={cn(
-                  // The pill is the line's fixed fact: it never shrinks and its
-                  // count never breaks, so a long identifier ellipsizes instead.
+                  // The count never shrinks or breaks.
                   "ml-auto shrink-0 whitespace-nowrap rounded-md border px-2 py-0.5 text-xs font-medium leading-none tabular-nums",
                   // On a phone tile the count is its own line, reading from the left.
                   compactPos && "max-sm:ml-0",
-                  // Inventory colours only low or no stock; any other count is plain text. The
-                  // transparent border keeps the pill's height, so cards of a row stay level.
-                  isInventory && status !== "low" && status !== "depleted"
-                    ? "border-transparent px-0 text-muted-foreground"
-                    : (STOCK_TONE[status] ?? "border-border bg-muted text-foreground"),
+                  // The transparent border keeps the pill's height, so cards of a row stay level.
+                  STOCK_TONE[status] ?? "border-transparent px-0 text-muted-foreground",
                 )}
               >
                 {product.stock} uds.
