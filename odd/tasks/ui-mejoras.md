@@ -153,7 +153,7 @@ Constraints (project rules, they win over any skill default):
 - [x] T12b (S41-S43): customer, product and expense dialogs, one counter. Route: worker. Parent reviewed on screen.
 - [x] T12c (S44): sites. Route: worker. Parent reviewed on screen.
 - [x] T12d (S45): settings and sidebar. Route: worker. Parent reviewed on screen.
-- [ ] T13 (S46, S47): notifications, bell and page. Route: worker, then verification.
+- [x] T13 (S46, S47): notifications, bell and page. Route: worker. Parent ran nine steps on the running app.
 - [x] T14 (S48): payment dialog. Route: parent. On screen: no scroll with three methods and four products at 1440x900, 1280x720 and 1024x768.
 
 ## Log
@@ -203,3 +203,4 @@ Constraints (project rules, they win over any skill default):
 - L43 (user, 2026-12-24, with a screenshot of "Confirmar pago"): "ESta modal se puede ajustar para evitar el scroll dejando una seccion arroba de dos aprtes para los metodos de pago y la otra desde atajos de efectivo para darle el esapcio a los metodos de crecer al menos hasta 3 y en la parte de abajo de ambas secciones dejar todo el carrito con los prducots y el cliente y si el pago va siendo efectivo o mixta (que ahi hay una desincronizacion porque si, yo puedo marcar un pago por efectivo y si luego le añado otro, ya no es efectivo no? ahora es mixto, pero bueno si se complica mucho mejor dejar otro chip o no se)".
 - L44 (user): "Tambien una cosa, dame mejor experiencia a la hora de rellenar pagos mixtos".
 - L45 (parent, on the running app, 2026-12-24): opening does not mark, "marcar todas" reaches the other tab at once and survives a reload, selling one more of a low product is silent, one that reaches its minimum shows at once. Found: restocking one product made the notice unread; the dots of the stock history look like unread marks; its times are 24h while the app uses 12h.
+- L46 (parent, after the refinements): a product solved elsewhere is silent when the person comes back to the tab, the same one falling again is unread. The marks of two users were checked by tests, not on screen.
