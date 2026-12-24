@@ -52,3 +52,33 @@ export function clearSessionState(): void {
   safeRemoveItem(SELECTED_ORGANIZATION_KEY);
   clearSessionPageCache();
 }
+
+/**
+ * Set when the cookies of this browser turned out to belong to somebody else
+ * (S52). The tab keeps the user it started with, so only a page load, which
+ * adopts whoever is signed in now, leaves this state.
+ */
+let sessionChanged = false;
+const sessionChangeListeners = new Set<() => void>();
+
+export function hasSessionChanged(): boolean {
+  return sessionChanged;
+}
+
+export function markSessionChanged(): void {
+  if (sessionChanged) return;
+  sessionChanged = true;
+  sessionChangeListeners.forEach((listener) => listener());
+}
+
+/** What a page load does; only tests have another reason to call it. */
+export function resetSessionChanged(): void {
+  sessionChanged = false;
+}
+
+export function subscribeSessionChange(listener: () => void): () => void {
+  sessionChangeListeners.add(listener);
+  return () => {
+    sessionChangeListeners.delete(listener);
+  };
+}

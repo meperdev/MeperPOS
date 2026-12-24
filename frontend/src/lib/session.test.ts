@@ -3,7 +3,11 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   clearSessionState,
   getAccessToken,
+  hasSessionChanged,
+  markSessionChanged,
+  resetSessionChanged,
   setAccessToken,
+  subscribeSessionChange,
   SELECTED_ORGANIZATION_KEY,
   USER_DISPLAY_CACHE_KEY,
 } from "@/lib/session";
@@ -73,5 +77,23 @@ describe("clearSessionState", () => {
     // operator signed in with no explanation.
     expect(() => clearSessionState()).not.toThrow();
     await vi.waitFor(() => expect(getAccessToken()).toBeNull());
+  });
+});
+
+describe("changed session (S52)", () => {
+  afterEach(() => resetSessionChanged());
+
+  it("tells its subscribers once, and stays until the page loads again", () => {
+    const listener = vi.fn();
+    const unsubscribe = subscribeSessionChange(listener);
+    expect(hasSessionChanged()).toBe(false);
+
+    markSessionChanged();
+    markSessionChanged();
+    clearSessionState();
+
+    expect(hasSessionChanged()).toBe(true);
+    expect(listener).toHaveBeenCalledTimes(1);
+    unsubscribe();
   });
 });
