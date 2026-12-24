@@ -142,6 +142,18 @@ describe("PaymentMethodsCard (Recharts donut)", () => {
     expect(amount.className).toContain("@[26rem]:text-right");
   });
 
+  it("is a picture only: no slice can be selected or tabbed to (S39)", () => {
+    render(<PaymentMethodsCard startDate="2026-08-16" endDate="2026-08-22" />);
+
+    for (const id of ["payment-methods-chart", "payment-methods-chart-wide"]) {
+      const donut = screen.getByTestId(id);
+      // `inert` refuses both the click and the keyboard, sectors included.
+      expect(donut).toHaveAttribute("inert");
+      expect(donut.querySelector('[tabindex="0"]')).toBeNull();
+      expect(donut.querySelector('[role="application"]')).toBeNull();
+    }
+  });
+
   it("shrinks the donut to 96px in the compact composition", () => {
     render(<PaymentMethodsCard startDate="2026-08-16" endDate="2026-08-22" />);
 
