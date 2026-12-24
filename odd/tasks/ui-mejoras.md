@@ -55,6 +55,17 @@ Checks, in `frontend/`: `npx vitest run <files>`, `npm run test`, `npm run lint:
 - S15 suppliers: S12.5 for the failed request, which today reads "No hay proveedores registrados". The bank chip sits above, and account type, number and copy button share one line. Phone and email take one line each. In cards the status shows only for an inactive supplier, so names have room.
 - S16 categories: one neutral icon treatment for all. In the table the product count and the tax are plain figures; the count still opens the products dialog. The tax does not repeat the percent sign with an icon.
 - S17 one scroll lock for the app: `Modal`, `BottomSheet`, the mobile drawer and the receipt sheet share it. The page behind never shifts, and closing them in any order never unlocks early nor leaves the page locked.
+- S19 purchase orders list (S12 applies): in cards the order total is never cut and leads; supplier name whole on up to two lines, the badge beside the order number, no truck icon tile. Units appear once (the progress line has them). A date without a value is not printed. The two date filters have visible "Desde" and "Hasta" labels. The table ends at its last row.
+- S20 purchase order detail and form: one primary action at a time (after a partial receipt it is "Recibir pendientes"). The facts (supplier, dates, author) are one divided definition list, not boxes inside a card, two columns on a wide screen and compact on a phone. A failed order or product search says so with retry instead of "Sin resultados". Copy uses "tú" ("No tienes", never "No tenes").
+- S21 expenses (S12 applies): the row fits at 704px and at 960px; the description folds under the label and "Saldo" stays on one line under the total. A settled card says it is paid once and prints its date once; a missing supplier is not printed. The summary carousel stays as it is (the user likes it: "Me gustan como se ven las cards de la informacion general de cada categoria de salia") but a failed summary shows an error with retry instead of loading forever.
+- S22 reports, same sections in the same order ("Me sirve") and cards beside cards of their own size:
+  1. The period is stated by its filter; the header badge and the chip that repeat it go. If the server adjusts the range, that stays visible.
+  2. A fall in expenses is not red and a rise is not green. Percentages use es-CO decimals ("45,3%").
+  3. No box inside a box inside a card: inner groups are divided rows or columns without their own border. The low stock and pending order chips keep their marks.
+  4. The three tables fit at 1280px and at 390px without sideways scroll.
+  5. A failed request never reads as "Sin ganancia por producto" nor as zero.
+  6. Category and payment bars follow the approved chart: 2px gaps between segments, soft corners, and hover or focus on a legend row highlights its segment. Costs in the breakdown use neutral ink; only the result has color.
+  7. Figures inside the comparison bars reach screen readers.
 
 Constraints (project rules, they win over any skill default):
 - `AGENTS.md` and `docs/design-system/POLISH_DECISIONS_2026_11.md`: palette tokens, 12px type floor, proportional dates, tabular money, sentence case Spanish copy, no gradients, no hover scale, no `transition-all`, no backdrop blur.
@@ -74,7 +85,10 @@ Constraints (project rules, they win over any skill default):
 - [x] T5b (S12, S13): sales. Route: worker. Commits 02690b8e.
 - [x] T5c (S12, S14): customers. Route: worker. Commits 4b8a4176.
 - [x] T5d (S12, S15, S16): suppliers and categories. Route: worker. Commits 0d63dd98.
-- [ ] T6 (S2): purchase orders, expenses, reports. Status: pending.
+- [ ] T6a (S12, S19): purchase orders list. Route: worker. Status: in progress.
+- [ ] T6b (S12, S20): purchase order detail and form. Route: worker. Status: in progress.
+- [ ] T6c (S12, S21): expenses. Route: worker. Status: in progress.
+- [ ] T6d (S22): reports. Route: worker. Status: in progress.
 - [ ] T7 (S2): inventory. Status: pending.
 - [ ] T8 (S2): tasks, payroll, loans, employees, transfers. Status: pending.
 - [ ] T9 (S2): POS, locations, settings, admin. Status: blocked until `feat/suscripciones-cierre` is merged into master.
@@ -99,3 +113,6 @@ Constraints (project rules, they win over any skill default):
 - L16 (follow-up, out of scope): a 429 or a dropped connection on `/auth/refresh` closes the session, because `lib/api.ts` treats every refresh failure as a dead session.
 - L17 (parent review on screen, 1920 to 390): no table overflows at 1440, 1280 or 1024. Fixed after the workers: sales columns fold below 1400px, "Sin sede" is not printed on cards, customers' email has room, and table mode no longer scrolls the page (the row count ignored the 32px page padding). Full suite 2562 passed. Pending: independent verification and native review of the shared units (T5a), and the user's answer on opening sales as a table on desktop.
 - L18 (user, verbatim): "Si, continua", answering: open sales as a table on desktop (added as S18, done with its loading shape), approve the four list pages, continue with purchase orders, expenses and reports, and prepare the session fix as a separate change (branch `fix/session-transient-refresh`, worktree `MeperPOS-worktrees/sesion-refresh`).
+- L19 (verification of T5a): counting, order and release of the scroll lock met; `Table` scope met. Known and older than this branch: below 1024px with a classic scrollbar the fixed top and tab bars still widen 15px behind a dialog, and going back leaves an open receipt on the new page. Found and fixed: "Siguiente" could get stuck in table view when rows differ in height (36d9c413).
+- L20 (bug in production, fixed): purchase order lines joined `subtotal` and `taxAmount` as text ($ 91.200 read $ 912.000). Own commit here and own branch `fix/purchase-order-line-total` from master.
+- L21 (evidence for S19-S22): `/tmp/ui-mejoras/shots/compras-antes` and `/tmp/ui-mejoras/shots/t6-antes`.
