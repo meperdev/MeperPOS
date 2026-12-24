@@ -80,11 +80,7 @@ const plural = (count: number, one: string, many: string): string =>
  */
 function namedProducts(items: AlertSignals['lowStock']): string {
   const names = [...items]
-    .sort(
-      (a, b) =>
-        Number(b.stock === 0) - Number(a.stock === 0) ||
-        a.name.localeCompare(b.name, 'es'),
-    )
+    .sort((a, b) => a.name.localeCompare(b.name, 'es'))
     .map((item) => cleanCatalogText(item.name, STOCK_ALERT_NAME_LIMIT));
   if (names.length === 1) return names[0];
   if (names.length === 2) return `${names[0]} y ${names[1]}`;
@@ -217,7 +213,9 @@ export function buildAlerts(signals: AlertSignals): OrgAlert[] {
 
   if (visible.stock && signals.lowStock.length > 0) {
     const items = signals.lowStock;
-    const depleted = items.filter((item) => item.stock === 0).length;
+    const depletedItems = items.filter((item) => item.stock === 0);
+    const depleted = depletedItems.length;
+    const stillLow = items.length - depleted;
     alerts.push({
       // The id names the condition, not the event: a product crossing to zero
       // flips severity and title but must not look like a new alert.
@@ -228,7 +226,13 @@ export function buildAlerts(signals: AlertSignals): OrgAlert[] {
         depleted > 0
           ? `${depleted} ${plural(depleted, 'producto', 'productos')} ${plural(depleted, 'agotado', 'agotados')}`
           : 'Stock bajo',
-      detail: namedProducts(items),
+      // The names belong to the title: under "agotados", only the depleted ones.
+      detail:
+        depleted === 0
+          ? namedProducts(items)
+          : stillLow === 0
+            ? namedProducts(depletedItems)
+            : `${namedProducts(depletedItems)}. ${stillLow} más con stock bajo`,
       href: '/inventory?filter=lowStock',
       // Only the set of low products: one more unit sold of an already low one
       // is not news, and the title and detail carry the current numbers anyway.

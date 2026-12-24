@@ -64,7 +64,7 @@ describe('alerts.logic — stock', () => {
       category: 'stock',
       severity: 'critical',
       title: '1 producto agotado',
-      detail: 'Producto 1 y Producto 2',
+      detail: 'Producto 1. 1 más con stock bajo',
       href: '/inventory?filter=lowStock',
     });
   });
@@ -124,7 +124,7 @@ describe('alerts.logic — stock', () => {
   });
 
   // S46.6: the text names the products; title and severity stay.
-  it('names up to two products, the depleted first, and counts the rest', () => {
+  it('names the products its title counts, and only counts the rest', () => {
     const [alert] = buildAlerts(
       signals({
         lowStock: [
@@ -139,7 +139,8 @@ describe('alerts.logic — stock', () => {
     expect(alert).toMatchObject({
       severity: 'critical',
       title: '1 producto agotado',
-      detail: 'Café molido 500 g, Arroz 1 kg y 2 más',
+      // Only the depleted one is named under the title that counts it.
+      detail: 'Café molido 500 g. 3 más con stock bajo',
     });
   });
 

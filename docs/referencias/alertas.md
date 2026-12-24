@@ -29,7 +29,8 @@ La campanita ya no calcula nada. El backend arma la lista y la entrega completa:
   vencidos o la fecha de la prueba. En stock cuenta solo **qué** productos están
   bajos: vender una unidad más de uno que ya lo está no la cambia.
 - **`members`** (solo en stock bajo) son los ids de los productos del conjunto.
-  El detalle los nombra: hasta dos, los agotados primero, y «y N más».
+  El detalle los nombra: hasta dos y «y N más». Si hay agotados, nombra solo esos
+  y cuenta el resto: «N más con stock bajo».
 - **Visibilidad**: la decide el servidor. `ADMIN` ve
   facturación, límites, stock, préstamos y tareas; `INVENTORY_USER` ve stock,
   préstamos y tareas; `CASHIER` ve préstamos y tareas. Un rol sin permiso no
