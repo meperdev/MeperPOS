@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Button } from "@/components/ui/Button";
+import { FilterGroup, FilterOptionButton } from "@/components/ui/FilterBar";
 import { Input } from "@/components/ui/Input";
 import { Modal } from "@/components/ui/Modal";
 import { Select, type SelectOption } from "@/components/ui/Select";
@@ -13,7 +14,6 @@ import {
   useAdjustProductStock,
   type ProductSiteStock,
 } from "@/hooks/useProductStock";
-import { cn } from "@/lib/utils";
 
 interface Props {
   isOpen: boolean;
@@ -173,33 +173,21 @@ export function StockAdjustmentModal({
             <p className="mb-1.5 text-[13px] font-medium text-muted-foreground">
               Tipo de ajuste
             </p>
-            <div
-              role="group"
-              aria-label="Tipo de ajuste"
-              className="inline-flex rounded-lg border border-border/70 bg-muted/40 p-0.5"
-            >
-              {(
-                [
-                  { value: "in", label: "Entrada" },
-                  { value: "out", label: "Salida" },
-                ] as const
-              ).map((option) => (
-                <button
-                  key={option.value}
-                  type="button"
-                  aria-pressed={direction === option.value}
-                  onClick={() => setDirection(option.value)}
-                  className={cn(
-                    "rounded-md px-3 py-1.5 text-sm font-medium transition-colors",
-                    "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40",
-                    direction === option.value
-                      ? "bg-card text-foreground shadow-2xs"
-                      : "text-muted-foreground hover:text-foreground",
-                  )}
+            <div role="group" aria-label="Tipo de ajuste">
+              <FilterGroup>
+                <FilterOptionButton
+                  active={direction === "in"}
+                  onClick={() => setDirection("in")}
                 >
-                  {option.label}
-                </button>
-              ))}
+                  Entrada
+                </FilterOptionButton>
+                <FilterOptionButton
+                  active={direction === "out"}
+                  onClick={() => setDirection("out")}
+                >
+                  Salida
+                </FilterOptionButton>
+              </FilterGroup>
             </div>
           </div>
 

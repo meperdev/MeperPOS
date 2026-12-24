@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { Button } from "@/components/ui/Button";
 import { Badge } from "@/components/ui/Badge";
+import { ErrorState } from "@/components/ui/ErrorState";
 import {
   Table,
   TableCell,
@@ -12,7 +13,10 @@ import {
 import { useAuth } from "@/contexts/AuthContext";
 import { hasAnyRole } from "@/lib/auth";
 import { cn } from "@/lib/utils";
-import { useProductStockBySite } from "@/hooks/useProductStock";
+import {
+  useProductStockBySite,
+  type ProductSiteStock,
+} from "@/hooks/useProductStock";
 import { StockAdjustmentModal } from "./StockAdjustmentModal";
 
 interface Props {
@@ -22,6 +26,25 @@ interface Props {
 }
 
 const TYPE_LABEL = { STORE: "Sucursal", WAREHOUSE: "Bodega" } as const;
+
+// The table has no box of its own: its edges sit on the section's keyline.
+const EDGE_CELL = "first:pl-0 last:pr-0";
+
+/** A site's name, with the principal mark or what kind of site it is. */
+function SiteName({ site }: { site: ProductSiteStock }) {
+  return (
+    <span className="flex min-w-0 flex-wrap items-center gap-1.5">
+      <span className="font-medium text-foreground">{site.name}</span>
+      {site.isDefault ? (
+        <Badge variant="primary">Principal</Badge>
+      ) : (
+        <span className="text-xs text-muted-foreground">
+          {TYPE_LABEL[site.type]}
+        </span>
+      )}
+    </span>
+  );
+}
 
 /**
  * T22 — where this product's units actually are.
@@ -69,90 +92,95 @@ export function ProductStockBySite({ productId, productName, className }: Props)
           Cargando existencias…
         </p>
       ) : isError ? (
-        <div className="flex flex-wrap items-center gap-3">
-          <p role="alert" className="text-[13px] text-danger-text">
-            No se pudieron cargar las existencias.
-          </p>
-          <Button
-            type="button"
-            variant="ghost"
-            size="sm"
-            onClick={() => void refetch()}
-          >
-            Reintentar
-          </Button>
-        </div>
+        <ErrorState
+          message="No se pudieron cargar las existencias."
+          retryLabel="Reintentar"
+          onRetry={() => void refetch()}
+          className="min-h-0 border-0 bg-transparent py-4 shadow-none"
+        />
       ) : sites.length === 0 ? (
         <p className="text-[13px] text-muted-foreground">
           No tienes sedes asignadas.
         </p>
       ) : (
-        <div className="overflow-x-auto rounded-xl border border-border/70 bg-card">
-          <Table className="min-w-[28rem]">
-            <TableHeader>
-              <TableRow>
-                <TableCell
-                  as="th"
-                  className="text-left text-xs font-medium text-muted-foreground"
-                >
-                  Sede
-                </TableCell>
-                <TableCell
-                  as="th"
-                  numeric
-                  className="text-xs font-medium text-muted-foreground"
-                >
-                  Existencia
-                </TableCell>
-                <TableCell
-                  as="th"
-                  numeric
-                  className="text-xs font-medium text-muted-foreground"
-                >
-                  Reservado
-                </TableCell>
-                <TableCell
-                  as="th"
-                  numeric
-                  className="text-xs font-medium text-muted-foreground"
-                >
-                  Disponible
-                </TableCell>
-              </TableRow>
-            </TableHeader>
-            <tbody>
-              {sites.map((site) => (
-                <TableRow key={site.locationId}>
-                  <TableCell className="text-sm">
-                    <span className="flex min-w-0 flex-wrap items-center gap-1.5">
-                      <span className="font-medium text-foreground">
-                        {site.name}
-                      </span>
-                      {site.isDefault ? (
-                        <Badge variant="primary">Principal</Badge>
-                      ) : (
-                        <span className="text-xs text-muted-foreground">
-                          {TYPE_LABEL[site.type]}
-                        </span>
-                      )}
-                    </span>
+        <div className="@container">
+          <div className="hidden @md:block">
+            <Table>
+              <TableHeader>
+                <TableRow className="bg-transparent">
+                  <TableCell as="th" className={EDGE_CELL}>
+                    Sede
                   </TableCell>
-                  <TableCell numeric className="text-sm text-foreground">
-                    {site.stock} uds.
+                  <TableCell as="th" numeric className={EDGE_CELL}>
+                    Existencia
                   </TableCell>
-                  <TableCell
-                    numeric
-                    className="text-sm text-muted-foreground"
-                  >
-                    {site.reservedStock}
+                  <TableCell as="th" numeric className={EDGE_CELL}>
+                    Reservado
                   </TableCell>
-                  <TableCell className="text-sm font-semibold text-foreground">
-                    {site.availableStock}
+                  <TableCell as="th" numeric className={EDGE_CELL}>
+                    Disponible
                   </TableCell>
                 </TableRow>
-              ))}
-            </tbody>
-          </Table>
+              </TableHeader>
+              <tbody>
+                {sites.map((site) => (
+                  <TableRow
+                    key={site.locationId}
+                    className="hover:bg-transparent"
+                  >
+                    <TableCell className={EDGE_CELL}>
+                      <SiteName site={site} />
+                    </TableCell>
+                    <TableCell
+                      numeric
+                      className={cn(EDGE_CELL, "whitespace-nowrap text-foreground")}
+                    >
+                      {site.stock} uds.
+                    </TableCell>
+                    <TableCell
+                      numeric
+                      className={cn(EDGE_CELL, "text-muted-foreground")}
+                    >
+                      {site.reservedStock}
+                    </TableCell>
+                    <TableCell
+                      numeric
+                      className={cn(EDGE_CELL, "font-semibold text-foreground")}
+                    >
+                      {site.availableStock}
+                    </TableCell>
+                  </TableRow>
+                ))}
+              </tbody>
+            </Table>
+          </div>
+
+          <ul
+            data-testid="site-stock-list"
+            className="divide-y divide-border/60 @md:hidden"
+          >
+            {sites.map((site) => (
+              <li key={site.locationId} className="space-y-2 py-3 text-sm first:pt-0 last:pb-0">
+                <SiteName site={site} />
+                <dl className="grid grid-cols-3 gap-x-4 text-[13px] tabular-nums">
+                  <div>
+                    <dt className="text-muted-foreground">Existencia</dt>
+                    <dd className="text-foreground">{site.stock} uds.</dd>
+                  </div>
+                  <div>
+                    <dt className="text-muted-foreground">Reservado</dt>
+                    <dd className="text-muted-foreground">{site.reservedStock}</dd>
+                  </div>
+                  <div>
+                    <dt className="text-muted-foreground">Disponible</dt>
+                    <dd className="font-semibold text-foreground">
+                      {site.availableStock}
+                    </dd>
+                  </div>
+                </dl>
+              </li>
+            ))}
+          </ul>
         </div>
       )}
 
