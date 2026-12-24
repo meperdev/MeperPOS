@@ -54,8 +54,9 @@ function Notice() {
         Otra persona inició sesión en este navegador
       </h2>
       <p id={textId} className="mt-2 text-sm text-muted-foreground">
-        No se guardó nada de lo que estaba pendiente. Si necesitas algo de lo
-        que escribiste, anótalo antes de continuar.
+        Lo que estabas haciendo aquí ya no se puede guardar. Si necesitas algo de
+        lo que escribiste, anótalo antes de continuar. Si acababas de cobrar,
+        mira en Ventas si la venta quedó registrada antes de cobrarla otra vez.
       </p>
       <div className="mt-5 flex justify-end">
         <Button ref={buttonRef} onClick={() => window.location.reload()}>

@@ -4738,3 +4738,31 @@ describe("POS under a session that cannot send (S52)", () => {
     expect(createSaleMutateMock).not.toHaveBeenCalled();
   });
 });
+
+describe("POS retry of an unconfirmed sale under another person (S52)", () => {
+  beforeEach(() => { vi.clearAllMocks(); resetDynamicChunks(); siteState.refetch.mockReset(); });
+  afterEach(() => { cleanup(); resetSessionChanged(); siteState.isError = false; });
+
+  it("answers with the session message, not with an unconfirmed payment", async () => {
+    useProductsMock.mockReturnValue({
+      data: { data: [makeProduct("p52", "Producto P52")], meta: { total: 1, page: 1, limit: 20, totalPages: 1 } },
+      isLoading: false, isFetching: false,
+    });
+    const actual = await vi.importActual<typeof import("@/lib/api")>("@/lib/api");
+    const client = new actual.ApiClient();
+    createSaleMutateMock.mockRejectedValueOnce(new Error("network")).mockImplementationOnce(async () => {
+      markSessionChanged();
+      return client.post("/sales", {});
+    });
+    render(<POSPage />);
+    await userEvent.click(screen.getByRole("button", { name: "Producto P52" }));
+    await userEvent.click(screen.getByRole("button", { name: "Tarjeta" }));
+    await userEvent.click(screen.getByRole("button", { name: /finalizar venta/i }));
+    await userEvent.click(await screen.findByRole("button", { name: "Confirmar pago" }));
+    await waitFor(() => expect(toastState.error).toHaveBeenCalledTimes(1));
+    toastState.error.mockClear();
+    await userEvent.click(screen.getByRole("button", { name: "Confirmar pago" }));
+    await waitFor(() => expect(toastState.error).toHaveBeenCalled());
+    expect(toastState.error.mock.calls).toEqual([[actual.SESSION_CHANGED_MESSAGE]]);
+  });
+});

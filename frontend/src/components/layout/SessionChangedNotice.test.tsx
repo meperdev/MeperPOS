@@ -49,7 +49,7 @@ describe("SessionChangedNotice (S52)", () => {
 
     const dialog = screen.getByRole("alertdialog", { name: TITLE });
     expect(dialog).toHaveAccessibleDescription(
-      "No se guardó nada de lo que estaba pendiente. Si necesitas algo de lo que escribiste, anótalo antes de continuar."
+      "Lo que estabas haciendo aquí ya no se puede guardar. Si necesitas algo de lo que escribiste, anótalo antes de continuar. Si acababas de cobrar, mira en Ventas si la venta quedó registrada antes de cobrarla otra vez."
     );
     expect(showModal).toHaveBeenCalledTimes(1);
     expect(screen.getAllByRole("button")).toHaveLength(1);
