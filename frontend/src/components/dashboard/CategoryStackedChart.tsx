@@ -37,6 +37,51 @@ import {
   type StackedDay,
 } from "@/lib/dashboard";
 
+/** Plot insets: the width left for the days is what these do not take. */
+const MARGIN_X = 12;
+const Y_AXIS_WIDTH = 44;
+
+/** Least height a real sale is drawn with, gaps already taken. */
+const MIN_SEGMENT = 2;
+
+/** Generous width of one 12px semibold character of a total label. */
+const LABEL_CHAR_WIDTH = 7.5;
+
+/** A day's total in the few characters that fit above its bar. */
+function formatTotalLabel(value: number) {
+  const short = (amount: number) =>
+    amount.toLocaleString("es-CO", { maximumFractionDigits: 1 });
+  if (value >= 999_500) return `$${short(value / 1_000_000)}M`;
+  if (value >= 1_000) return `$${Math.round(value / 1_000)}k`;
+  return `$${Math.round(value)}`;
+}
+
+/**
+ * Where one segment is drawn. Recharts stacks the raw amounts, so the day is
+ * laid out again from the baseline up: a gap between segments, and a tiny sale
+ * keeps its minimum by pushing the ones above it instead of hiding under them.
+ */
+function placeSegment(
+  { y, height, baseline }: { y: number; height: number; baseline: number },
+  amountsBelow: number[],
+  gap: number,
+) {
+  const below = amountsBelow.filter((amount) => amount > 0);
+  const sumBelow = below.reduce((sum, amount) => sum + amount, 0);
+  // `y + height` stays on the stacked base of the segment, grow-in included.
+  const perUnit = sumBelow > 0 ? (baseline - (y + height)) / sumBelow : 0;
+
+  let bottom = baseline;
+  let stacked = 0;
+  for (const amount of below) {
+    stacked += amount;
+    bottom = Math.min(baseline - stacked * perUnit, bottom - MIN_SEGMENT) - gap;
+  }
+  const top = Math.min(y, bottom - MIN_SEGMENT);
+
+  return { y: top, height: bottom - top };
+}
+
 /** Length of the one grow-in of a loaded range. */
 const GROW_MS = 400;
 
@@ -358,7 +403,17 @@ export function CategoryStackedChart({
     () => buildCategoryColorMap(rows?.map((row) => row.category)),
     [rows],
   );
-  const categories = useMemo(() => Array.from(colorMap.keys()), [colorMap]);
+  // Best seller of the range at the base. The sort is stable, so ties keep the
+  // alphabetical order of the color map.
+  const categories = useMemo(() => {
+    const sold = new Map<string, number>();
+    for (const { category, total } of series.flatMap((day) => day.segments)) {
+      sold.set(category, (sold.get(category) ?? 0) + total);
+    }
+    return Array.from(colorMap.keys()).sort(
+      (a, b) => (sold.get(b) ?? 0) - (sold.get(a) ?? 0),
+    );
+  }, [colorMap, series]);
 
   const chartData = useMemo<CategoryChartRow[]>(
     () =>
@@ -407,49 +462,103 @@ export function CategoryStackedChart({
     return () => clearTimeout(timer);
   }, [growing, rangeKey]);
 
+  const isShortRange = days.length <= 7;
+  const dayWidth =
+    (chartWidth - 2 * MARGIN_X - Y_AXIS_WIDTH) / Math.max(days.length, 1);
+  // All or none: the widest total decides, so neighbours never overlap.
+  const showTotals =
+    isShortRange &&
+    series.every(
+      (day) =>
+        formatTotalLabel(day.total).length * LABEL_CHAR_WIDTH <= dayWidth,
+    );
+
   // Memoized so that hovering never re-renders a bar: Recharts would remount
   // its rectangles, and the dimming below needs them to stay to fade.
-  const bars = useMemo(
-    () =>
-      categories.map((category, index) => (
-        <Bar
-          key={category}
-          dataKey={category}
-          stackId="revenue"
-          fill={colorMap.get(category)}
-          // No per-segment stroke: on slivers the card-coloured outline ate
-          // the block and made the stack look misaligned.
-          stroke="none"
-          // Only a real sale gets the 2px minimum. Recharts hands the callback
-          // the stacked top, so the segment's own amount is read by index.
-          minPointSize={(_top, day) =>
-            Number(chartData[day]?.[category] ?? 0) > 0 ? 2 : 0
-          }
-          isAnimationActive={growing}
-          animationDuration={GROW_MS}
-          cursor="pointer"
-          shape={(props: unknown) => {
-            const rect = props as ComponentProps<typeof Rectangle> & {
-              payload: CategoryChartRow;
-            };
-            return (
+  const bars = useMemo(() => {
+    const gap = isShortRange ? 2 : 1;
+    const corner = isShortRange ? 2 : 1;
+    const barCorner = isShortRange ? 5 : 3;
+    // Recharts stacks bars in the order they mounted: a new ranking remounts them.
+    const order = categories.join("/");
+
+    return categories.map((category, index) => (
+      <Bar
+        key={`${order}:${category}`}
+        dataKey={category}
+        stackId="revenue"
+        fill={colorMap.get(category)}
+        // No per-segment stroke: on slivers the card-coloured outline ate
+        // the block and made the stack look misaligned.
+        stroke="none"
+        maxBarSize={52}
+        isAnimationActive={growing}
+        animationDuration={GROW_MS}
+        cursor="pointer"
+        shape={(props: unknown) => {
+          const rect = props as ComponentProps<typeof Rectangle> & {
+            x: number;
+            y: number;
+            width: number;
+            height: number;
+            background: { y: number; height: number };
+            payload: CategoryChartRow;
+          };
+          const row = rect.payload;
+          const amount = (name: string) => Number(row[name] ?? 0);
+          // A category without sales that day draws nothing.
+          if (!(amount(category) > 0)) return <g />;
+
+          const box = placeSegment(
+            {
+              y: rect.y,
+              height: rect.height,
+              baseline: rect.background.y + rect.background.height,
+            },
+            categories.slice(0, index).map(amount),
+            gap,
+          );
+          const endsBar = categories
+            .slice(index + 1)
+            .every((name) => !(amount(name) > 0));
+          const top = endsBar ? barCorner : corner;
+
+          return (
+            <g>
               <Rectangle
                 {...rect}
-                data-date={rect.payload.date}
+                {...box}
+                radius={[top, top, corner, corner]}
+                data-date={row.date}
                 data-series={index}
                 className="transition-opacity duration-150 ease-out"
               />
-            );
-          }}
-          onClick={(barData) => {
-            const date = (barData?.payload as CategoryChartRow | undefined)?.date;
-            const match = series.find((s) => s.date === date);
-            if (match) setSelectedDay(match);
-          }}
-        />
-      )),
-    [categories, colorMap, chartData, series, growing],
-  );
+              {endsBar && showTotals && (
+                // The screen-reader table already has every total.
+                <text
+                  aria-hidden="true"
+                  x={rect.x + rect.width / 2}
+                  y={box.y - 6}
+                  textAnchor="middle"
+                  fontSize={12}
+                  fontWeight={600}
+                  fill="var(--foreground)"
+                  className="tabular-nums"
+                >
+                  {formatTotalLabel(row.total)}
+                </text>
+              )}
+            </g>
+          );
+        }}
+        onClick={(barData) => {
+          const date = (barData?.payload as CategoryChartRow | undefined)?.date;
+          const match = series.find((s) => s.date === date);
+          if (match) setSelectedDay(match);
+        }}
+      />
+    ));
+  }, [categories, colorMap, series, growing, isShortRange, showTotals]);
 
   // Same reason as the bars: fresh axis props make Recharts lay the bars out
   // again.
@@ -459,11 +568,10 @@ export function CategoryStackedChart({
         <CartesianGrid
           vertical={false}
           stroke="var(--border)"
-          strokeDasharray="3 3"
-          strokeOpacity={0.4}
+          strokeOpacity={0.45}
         />
         <YAxis
-          width={44}
+          width={Y_AXIS_WIDTH}
           tickLine={false}
           axisLine={false}
           tickCount={4}
@@ -484,7 +592,7 @@ export function CategoryStackedChart({
           tickSize={4}
           tickMargin={6}
           height={30}
-          axisLine={{ stroke: "var(--border)", strokeOpacity: 0.5 }}
+          axisLine={{ stroke: "var(--border)", strokeOpacity: 1 }}
           tick={{
             fontSize: 12,
             fill: "var(--muted-foreground)",
@@ -509,7 +617,6 @@ export function CategoryStackedChart({
     )
     .join(",");
 
-  const barSize = days.length <= 7 ? 24 : days.length <= 15 ? 20 : 12;
   const tooltipOffset = Math.max(
     18,
     Math.round((chartWidth - 24) / Math.max(days.length, 1) / 2) + 8,
@@ -526,7 +633,7 @@ export function CategoryStackedChart({
         </p>
         <span
           data-testid="category-chart-range"
-          className="shrink-0 rounded-md border border-border/70 bg-muted/50 px-2 py-0.5 text-xs font-medium text-muted-foreground tabular-nums"
+          className="shrink-0 text-[13px] text-muted-foreground tabular-nums"
         >
           Últimos {days.length} días
         </span>
@@ -596,8 +703,15 @@ export function CategoryStackedChart({
               width={chartWidth}
               height={chartHeight}
               data={chartData}
-              barSize={barSize}
-              margin={{ top: 12, right: 12, bottom: 0, left: 12 }}
+              // A share of the day on each side: bars take 56% or 68% of it.
+              barCategoryGap={isShortRange ? "22%" : "16%"}
+              // The totals need headroom above the tallest bar.
+              margin={{
+                top: showTotals ? 24 : 12,
+                right: MARGIN_X,
+                bottom: 0,
+                left: MARGIN_X,
+              }}
               accessibilityLayer
               className="cursor-pointer"
               onMouseMove={(state) => {

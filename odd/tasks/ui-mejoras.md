@@ -33,6 +33,13 @@ Checks, in `frontend/`: `npx vitest run <files>`, `npm run test`, `npm run lint:
   7. Dashboard cards use the shared `Card`; a card that does nothing on click has no hover effect.
   8. "Gastos por pagar": one link to expenses instead of two buttons to the same place, no "Total pendiente" that repeats a single row, and a gap between the description and the amount on a phone. Rows are divided lines, not tinted boxes inside a card. Same row treatment for tasks, without the shopping bag icon.
   9. Screens that render `MetricCard` without a sparkline do not load Recharts for it. Payroll, admin, transfers and reports keep their markup, except for the decimal format of 2.
+- S10 (user chose artboard `01-bloques-separados`, "Bloques separados"; visual spec `MeperPOS-worktrees/design/grafico-categorias/01-bloques-separados.html`):
+  1. The category that sold most in the range is the base of every bar, then downwards in sales; ties go alphabetically. Legend in the same order, tooltip from the top of the bar down. Each category keeps the color it has today.
+  2. Bars take 56% of their day up to 52px with 7 days or fewer, 68% with more.
+  3. Segments are separated by a gap (2px with 7 days or fewer, 1px with more), with 2px and 1px corners; the top of the bar has 5px and 3px corners. A small sale stays visible after the gap.
+  4. With 7 days or fewer each bar with sales shows its total above ("$98k", "$1,4M"), only when the label fits its day, so amounts never overlap on a phone.
+  5. Grid lines are solid and faint, the baseline is clearer. "Últimos 7 días" is plain muted text, not a badge.
+  6. Everything in S7 and S8 still holds.
 
 Constraints (project rules, they win over any skill default):
 - `AGENTS.md` and `docs/design-system/POLISH_DECISIONS_2026_11.md`: palette tokens, 12px type floor, proportional dates, tabular money, sentence case Spanish copy, no gradients, no hover scale, no `transition-all`, no backdrop blur.
@@ -45,6 +52,7 @@ Constraints (project rules, they win over any skill default):
 - [x] T1 (S3, S5): baseline screenshots of the dashboard, light and dark, desktop and phone. Route: parent. Evidence: `/tmp/ui-mejoras/shots/before`, no horizontal overflow at 1440 or 390.
 - [x] T2 (S7, S8): category chart and its tooltip. Route: worker, parent reviewed on screen. Commit f0f891f9.
 - [x] T3 (S5, S9): KPI cards and the remaining dashboard cards. Route: worker, parent reviewed on screen. Commits c59b90a9, c6035496.
+- [x] T10 (S10): separated blocks in the category chart. Route: worker, parent reviewed on screen (1440, 1280, 390, light, dark, amounts in millions, 7 to 30 days and back). 123 dashboard tests green. Not committed yet.
 - [ ] T4 (S4, S5, S6): pilot review with before/after screenshots; the user sees the pilot before it becomes the standard. Route: parent. Status: blocked until the user looks at the pilot.
 - [ ] T5 (S2): sales, customers, suppliers, categories; shared `Table` improvements land with sales. Status: pending.
 - [ ] T6 (S2): purchase orders, expenses, reports. Status: pending.
@@ -65,3 +73,5 @@ Constraints (project rules, they win over any skill default):
 - L9 (slice boundary): slice 1 (dashboard) is 2cb448df..c6035496, about 2100 changed lines, over half of them tests. Choose the delivery shape when publishing.
 - L10 (user, verbatim): "1. Se marca cunado se clickea asi [Image #1] y cuando entro a una barra se mueve ligeramente, se ve de fondo." Reproduced: the browser outline on the focused plot, and a 15px shift when `Modal` hides the scrollbar. Fixed at the root in `Modal` and in the chart. Full suite 2460 passed.
 - L11 (user, verbatim): "UNa cosa, hay un mejor tipo de barra para las categorias? o sea algo que no se vea como una barra de word 2012". Three artboards in `MeperPOS-worktrees/design/grafico-categorias/` (outside the repository): 01-bloques-separados (recommended), 02-una-categoria, 03-areas. Waiting for the user's choice.
+- L12 (user): handed off `design/grafico-categorias/01-bloques-separados.html`; 02 and 03 stay as alternatives. Added S10 and T10. The due native review and the verification of the `Modal` fix (aff907a2) run after T10.
+- L13 (review of 49f67758..1eedcee9, `Modal` escalated as item 3): independent verifier met 6/6 in a browser and could not break it. Native review approved with the reliability lens, no findings (lineage review-264685610f0b5c69). Pre-existing, not changed: the receipt sheet (`useReceipt.ts:217`), `BottomSheet` and the mobile drawer lock the scroll on their own, so the page can still jump there; take the receipt sheet with the sales section (T5).

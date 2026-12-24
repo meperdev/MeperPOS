@@ -523,3 +523,250 @@ describe("CategoryTooltipContent reading order", () => {
     expect(date.className).not.toContain("capitalize");
   });
 });
+
+describe("CategoryStackedChart separated blocks", () => {
+  const day = (date: string, category: string, total: number) => ({
+    date,
+    category,
+    total,
+    quantity: 1,
+  });
+  const serve = (data: SaleByCategoryDaily[]) =>
+    useSalesByCategoryDailyMock.mockReturnValue({ data: { data } });
+
+  /** Delivers one measured size to the chart box; jsdom has no layout. */
+  function stubWidth(width: number) {
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        constructor(private callback: ResizeObserverCallback) {}
+        observe(target: Element) {
+          if (target.getAttribute("data-testid") !== "category-stacked-chart") return;
+          this.callback(
+            [{ target, contentRect: { width, height: 300 } } as ResizeObserverEntry],
+            this as unknown as ResizeObserver,
+          );
+        }
+        unobserve() {}
+        disconnect() {}
+      },
+    );
+  }
+
+  const blocks = (container: HTMLElement) =>
+    bars(container).map((path) => {
+      const read = (name: string) => Number(path.getAttribute(name));
+      return {
+        date: path.getAttribute("data-date"),
+        fill: path.getAttribute("fill"),
+        width: read("width"),
+        height: read("height"),
+        top: read("y"),
+        bottom: read("y") + read("height"),
+        // Arcs come clockwise from the top left corner.
+        corners: Array.from(
+          path.getAttribute("d")!.matchAll(/A\s*([\d.]+),/g),
+          (arc) => Number(arc[1]),
+        ),
+      };
+    });
+
+  /** One day's segments, from the baseline up. */
+  const stack = (container: HTMLElement, date: string) =>
+    blocks(container)
+      .filter((block) => block.date === date)
+      .sort((a, b) => b.bottom - a.bottom);
+
+  const baseline = (container: HTMLElement) =>
+    Number(
+      container
+        .querySelector(".recharts-xAxis .recharts-cartesian-axis-line")!
+        .getAttribute("y1"),
+    );
+
+  const totals = (container: HTMLElement) =>
+    Array.from(container.querySelectorAll(".recharts-bar-rectangle text"));
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  afterEach(() => {
+    cleanup();
+    vi.unstubAllGlobals();
+  });
+
+  it("stacks from the best seller up, ties by name, keeping each category's color", async () => {
+    serve([
+      day("2026-08-21", "Alimentos", 100),
+      day("2026-08-21", "Aseo", 10),
+      day("2026-08-21", "Bebidas", 100),
+      day("2026-08-21", "Zumos", 500),
+    ]);
+    const { container, rerender } = render(chart());
+    const fills = () => stack(container, "2026-08-21").map((block) => block.fill);
+    const legend = () =>
+      Array.from(
+        screen.getByRole("list", { name: "Categorías" }).querySelectorAll("button"),
+        (button) => button.textContent,
+      );
+    // Colors stay alphabetical: Alimentos 1, Aseo 2, Bebidas 3, Zumos 4.
+    const color = (n: number) => `var(--chart-${n})`;
+
+    expect(legend()).toEqual(["Zumos", "Alimentos", "Bebidas", "Aseo"]);
+    expect(fills()).toEqual([color(4), color(1), color(3), color(2)]);
+    hoverBar(container, bars(container)[0]);
+    const tooltip = await screen.findByTestId("category-tooltip");
+    expect(
+      Array.from(tooltip.querySelectorAll("li"), (item) =>
+        item.textContent!.split("$")[0],
+      ),
+    ).toEqual(["Aseo", "Bebidas", "Alimentos", "Zumos"]);
+
+    // A new ranking restacks the bars that are already on screen.
+    serve([
+      day("2026-08-21", "Alimentos", 100),
+      day("2026-08-21", "Aseo", 900),
+      day("2026-08-21", "Bebidas", 100),
+      day("2026-08-21", "Zumos", 500),
+    ]);
+    rerender(chart());
+    expect(legend()).toEqual(["Aseo", "Zumos", "Alimentos", "Bebidas"]);
+    expect(fills()).toEqual([color(2), color(4), color(1), color(3)]);
+    const restacked = stack(container, "2026-08-21");
+    // Recharts restacked too: contiguous blocks, 900 drawn nine times as tall as 100.
+    restacked.slice(1).forEach((block, i) => {
+      expect(restacked[i].top - block.bottom).toBeCloseTo(2);
+    });
+    const [aseo, , alimentos] = restacked;
+    expect(aseo.height / (alimentos.height + 2)).toBeCloseTo(9);
+  });
+
+  it("gives a bar 56% of its day up to 52px in a week, and 68% over longer ranges", () => {
+    serve([day("2026-08-21", "Bebidas", 1000)]);
+    // 500px wide, 432px of plot: 7 days of 61.7px, then 15 days of 28.8px.
+    const week = render(chart());
+    expect(blocks(week.container)[0].width).toBe(34);
+    week.unmount();
+
+    const fortnight = render(
+      <CategoryStackedChart startDate="2026-08-08" endDate="2026-08-22" />,
+    );
+    expect(blocks(fortnight.container)[0].width).toBe(19);
+    fortnight.unmount();
+
+    stubWidth(900);
+    const wide = render(chart());
+    expect(blocks(wide.container)[0].width).toBe(52);
+  });
+
+  it("separates the segments by 2px and rounds the top of each day's bar", () => {
+    serve([
+      day("2026-08-21", "Bebidas", 100000),
+      day("2026-08-21", "Snacks", 60000),
+      day("2026-08-22", "Bebidas", 40000),
+    ]);
+    const { container } = render(chart());
+
+    const [base, top] = stack(container, "2026-08-21");
+    expect(base.bottom).toBeCloseTo(baseline(container));
+    expect(base.top - top.bottom).toBeCloseTo(2);
+    expect(base.corners).toEqual([2, 2, 2, 2]);
+    expect(top.corners).toEqual([5, 5, 2, 2]);
+    // Snacks sold nothing this day, so Bebidas ends the bar.
+    expect(stack(container, "2026-08-22")[0].corners).toEqual([5, 5, 2, 2]);
+  });
+
+  it("uses a 1px gap with 1px and 3px corners over longer ranges", () => {
+    serve([
+      day("2026-08-21", "Bebidas", 100000),
+      day("2026-08-21", "Snacks", 60000),
+    ]);
+    const { container } = render(
+      <CategoryStackedChart startDate="2026-08-08" endDate="2026-08-22" />,
+    );
+
+    const [base, top] = stack(container, "2026-08-21");
+    expect(base.top - top.bottom).toBeCloseTo(1);
+    expect(base.corners).toEqual([1, 1, 1, 1]);
+    expect(top.corners).toEqual([3, 3, 1, 1]);
+  });
+
+  it("keeps a tiny sale visible under the segment above it", () => {
+    serve([
+      day("2026-08-21", "Bebidas", 1),
+      day("2026-08-21", "Snacks", 100000),
+      day("2026-08-22", "Bebidas", 10000000),
+    ]);
+    const { container } = render(chart());
+
+    const [tiny, above] = stack(container, "2026-08-21");
+    expect(tiny.fill).toBe(BEBIDAS);
+    expect(tiny.bottom).toBeCloseTo(baseline(container));
+    expect(tiny.height).toBeCloseTo(2);
+    expect(tiny.top - above.bottom).toBeCloseTo(2);
+  });
+
+  it("writes each day's total above its bar in a week, inside the plot", () => {
+    serve([
+      day("2026-08-20", "Bebidas", 98000),
+      day("2026-08-21", "Bebidas", 1000000),
+      day("2026-08-21", "Snacks", 400000),
+      day("2026-08-22", "Snacks", 500),
+    ]);
+    stubWidth(900);
+    const { container } = render(chart());
+
+    const labels = totals(container);
+    expect(labels.map((node) => node.textContent).sort()).toEqual(
+      ["$1,4M", "$500", "$98k"],
+    );
+    for (const label of labels) {
+      expect(label).toHaveAttribute("aria-hidden", "true");
+      // 12px text grows upwards from its baseline.
+      expect(Number(label.getAttribute("y"))).toBeGreaterThanOrEqual(12);
+    }
+    const highest = labels.find((node) => node.textContent === "$1,4M")!;
+    expect(Number(highest.getAttribute("y"))).toBeLessThan(
+      stack(container, "2026-08-21")[1].top,
+    );
+  });
+
+  it("drops the totals when the widest does not fit its day, or past a week", () => {
+    serve([
+      day("2026-08-21", "Bebidas", 11600000),
+      day("2026-08-22", "Bebidas", 98000),
+    ]);
+    stubWidth(326);
+    const phone = render(chart());
+    expect(totals(phone.container)).toHaveLength(0);
+    phone.unmount();
+
+    stubWidth(1200);
+    const fortnight = render(
+      <CategoryStackedChart startDate="2026-08-08" endDate="2026-08-22" />,
+    );
+    expect(totals(fortnight.container)).toHaveLength(0);
+  });
+
+  it("draws solid faint grid lines, a clearer baseline and a plain range text", () => {
+    serve([day("2026-08-21", "Bebidas", 100000)]);
+    const { container } = render(chart());
+
+    const grid = Array.from(
+      container.querySelectorAll(".recharts-cartesian-grid-horizontal line"),
+    );
+    expect(grid.length).toBeGreaterThan(1);
+    for (const line of grid) {
+      expect(line).not.toHaveAttribute("stroke-dasharray");
+      expect(line).toHaveAttribute("stroke-opacity", "0.45");
+    }
+    expect(
+      container.querySelector(".recharts-xAxis .recharts-cartesian-axis-line"),
+    ).toHaveAttribute("stroke-opacity", "1");
+
+    const range = screen.getByTestId("category-chart-range");
+    expect(range.className).toContain("text-muted-foreground");
+    expect(range.className).not.toMatch(/\bborder|\bbg-|\brounded/);
+  });
+});
