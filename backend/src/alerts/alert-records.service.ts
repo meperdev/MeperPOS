@@ -37,6 +37,7 @@ export class AlertRecordsService {
         failed += 1;
         this.logger.warn({
           event: 'alert_history_organization_failed',
+          organizationId: id,
           reason: error instanceof Error ? error.name : 'unknown',
         });
       }

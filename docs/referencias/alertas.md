@@ -61,9 +61,9 @@ que algo que apareció entretanto sigue sin leer:
 - Responde 204. El usuario y la organización salen del token; un aviso de una
   categoría que el rol no ve se ignora.
 - `id` es del conjunto cerrado del feed, `revision` y cada miembro tienen hasta
-  64 caracteres, hasta 5000 miembros y hasta un aviso por id posible; lo demás
-  responde 400 sin guardar nada. El límite de tamaño del cuerpo (100 kB) admite
-  unos 2500 miembros.
+  64 caracteres, hasta 2000 miembros y hasta un aviso por id posible; lo demás
+  responde 400 sin guardar nada. Un conjunto mayor se envía sin miembros y su
+  marca se compara por la revisión: ahí, reponer un producto vuelve a avisar.
 - Funciona también con la organización `PAST_DUE` o `SUSPENDED`: es el estado de
   lectura de la persona, no un dato de la organización.
 

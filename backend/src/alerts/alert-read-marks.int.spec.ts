@@ -299,6 +299,7 @@ describe('Alert read marks (HTTP integration)', () => {
       'a long revision',
       { notices: [{ id: 'stock:low', revision: 'r'.repeat(65) }] },
     ],
+    ['a list where a notice goes', { notices: [[]] }],
     [
       'members that are not a list',
       { notices: [{ id: 'stock:low', revision: 'r', members: 'p1' }] },

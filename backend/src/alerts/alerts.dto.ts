@@ -3,6 +3,7 @@ import {
   ArrayMaxSize,
   IsArray,
   IsIn,
+  IsObject,
   IsString,
   MaxLength,
   ValidateIf,
@@ -50,6 +51,7 @@ export class ReadNoticeDto {
 export class MarkAlertsReadDto {
   @IsArray()
   @ArrayMaxSize(ALERT_IDS.length)
+  @IsObject({ each: true })
   @ValidateNested({ each: true })
   @Type(() => ReadNoticeDto)
   notices: ReadNoticeDto[];
