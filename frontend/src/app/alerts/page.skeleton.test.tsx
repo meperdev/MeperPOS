@@ -10,6 +10,7 @@ vi.mock("@/components/layout/DashboardLayout", () => ({
 
 vi.mock("@/hooks/useAlertNotifications", () => ({
   useAlertNotifications: (params: unknown) => historyMock(params),
+  useAlertHistory: (params: unknown) => historyMock(params),
 }));
 
 vi.mock("@/hooks/useAlerts", () => ({

@@ -710,7 +710,7 @@ describe("ApiClient - another person signed in on this browser (S52)", () => {
   const userA = accessToken({ sub: "user-a", organizationId: "org-a" });
   const userB = accessToken({ sub: "user-b", organizationId: "org-b" });
   const message =
-    "Otra persona inició sesión en este navegador. No se guardó nada.";
+    "Otra persona inició sesión en este navegador. Esto no se envió.";
   const refused = { code: "ERR_SESSION_CHANGED", message };
 
   /** Every request of A has expired, and the refresh cookie is now `next`'s. */

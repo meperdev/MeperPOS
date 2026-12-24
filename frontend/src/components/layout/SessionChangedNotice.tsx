@@ -37,9 +37,19 @@ function Notice() {
       if (event.key === "Escape") event.preventDefault();
     };
     dialog.addEventListener("keydown", holdKeys);
+    // A back gesture asks to close it without a key, and some browsers insist:
+    // without it the tab would have no way on.
+    const refuse = (event: Event) => event.preventDefault();
+    const reopen = () => dialog.showModal();
+    dialog.addEventListener("cancel", refuse);
+    dialog.addEventListener("close", reopen);
     dialog.showModal();
     buttonRef.current?.focus();
-    return () => dialog.removeEventListener("keydown", holdKeys);
+    return () => {
+      dialog.removeEventListener("keydown", holdKeys);
+      dialog.removeEventListener("cancel", refuse);
+      dialog.removeEventListener("close", reopen);
+    };
   }, []);
 
   return (
@@ -54,8 +64,9 @@ function Notice() {
         Otra persona inició sesión en este navegador
       </h2>
       <p id={textId} className="mt-2 text-sm text-muted-foreground">
-        No se guardó nada de lo que estaba pendiente. Si necesitas algo de lo
-        que escribiste, anótalo antes de continuar.
+        Lo que estabas haciendo aquí ya no se puede guardar. Si necesitas algo de
+        lo que escribiste, anótalo antes de continuar. Si acababas de cobrar,
+        mira en Ventas si la venta quedó registrada antes de cobrarla otra vez.
       </p>
       <div className="mt-5 flex justify-end">
         <Button ref={buttonRef} onClick={() => window.location.reload()}>

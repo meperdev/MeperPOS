@@ -67,7 +67,7 @@ import type { ProductSiteStock } from "@/hooks/useProductStock";
 import { useToast } from "@/contexts/ToastContext";
 import { useAuth } from "@/contexts/AuthContext";
 import { hasAnyRole } from "@/lib/auth";
-import { api, getApiErrorDetails, getApiErrorMessage } from "@/lib/api";
+import { api, getApiErrorDetails, getApiErrorMessage, SESSION_CHANGED_CODE } from "@/lib/api";
 import { hasSessionChanged } from "@/lib/session";
 import {
   guardOrganizationScopeChange,
@@ -1179,6 +1179,12 @@ function POSWorkspace({
       // no existing sale. A rejection before that lookup proves nothing.
       const priceChanged = status === 409 && details.code === "SALE_PRICE_CHANGED";
       const uncertainResponse = status === undefined || status === 408 || status >= 500;
+      // This request was never sent, and the notice on screen tells the cashier
+      // to look for the earlier attempt in Ventas (S52).
+      if (details.code === SESSION_CHANGED_CODE) {
+        toast.error(details.message);
+        return;
+      }
       if (submitted && (pending ? !priceChanged : uncertainResponse)) {
         toast.error("No se pudo confirmar el cobro. Vuelve a finalizar la venta para recuperar el comprobante.");
         return;

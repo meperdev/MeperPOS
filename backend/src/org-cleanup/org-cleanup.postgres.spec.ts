@@ -1730,6 +1730,27 @@ async function seedWorld(prisma: PrismaClient, label: string): Promise<World> {
     },
   });
   void alarm;
+  await prisma.alertRecord.create({
+    data: {
+      organizationId: proOrgId,
+      category: 'stock',
+      itemId: proBase.productId,
+      title: 'Producto',
+      detail: 'Quedó con stock bajo.',
+    },
+  });
+  await prisma.alertHistoryState.create({
+    data: { organizationId: proOrgId },
+  });
+  await prisma.alertReadMark.create({
+    data: {
+      organizationId: proOrgId,
+      userId: users.proAdmin.id,
+      alertId: 'stock:low',
+      revision: 'r',
+      members: [proBase.productId],
+    },
+  });
 
   const connection = await prisma.whatsAppConnection.create({
     data: {

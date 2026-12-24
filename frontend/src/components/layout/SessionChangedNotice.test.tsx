@@ -43,13 +43,26 @@ describe("SessionChangedNotice (S52)", () => {
     expect(showModal).not.toHaveBeenCalled();
   });
 
+  it("comes back when the browser closes it, as the Android back gesture does", () => {
+    renderOverAForm();
+    act(() => markSessionChanged());
+    const dialog = screen.getByRole("alertdialog", { name: TITLE });
+    const cancel = new Event("cancel", { cancelable: true });
+
+    fireEvent(dialog, cancel);
+    expect(cancel.defaultPrevented).toBe(true);
+    // Some browsers close it even so.
+    fireEvent(dialog, new Event("close"));
+    expect(showModal).toHaveBeenCalledTimes(2);
+  });
+
   it("blocks with an announced dialog and leaves what was written on screen", () => {
     renderOverAForm();
     act(() => markSessionChanged());
 
     const dialog = screen.getByRole("alertdialog", { name: TITLE });
     expect(dialog).toHaveAccessibleDescription(
-      "No se guardó nada de lo que estaba pendiente. Si necesitas algo de lo que escribiste, anótalo antes de continuar."
+      "Lo que estabas haciendo aquí ya no se puede guardar. Si necesitas algo de lo que escribiste, anótalo antes de continuar. Si acababas de cobrar, mira en Ventas si la venta quedó registrada antes de cobrarla otra vez."
     );
     expect(showModal).toHaveBeenCalledTimes(1);
     expect(screen.getAllByRole("button")).toHaveLength(1);

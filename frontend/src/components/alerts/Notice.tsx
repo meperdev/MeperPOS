@@ -15,11 +15,12 @@ import {
 } from "@/components/layout/nav-routes";
 import { Button } from "@/components/ui/Button";
 import { useAuth } from "@/contexts/AuthContext";
+import { useToast } from "@/contexts/ToastContext";
 import type { AlertCategory, AppAlert } from "@/hooks/useAlerts";
 import type { AppRole } from "@/lib/auth";
 import { cn } from "@/lib/utils";
 
-const CATEGORY_ICON: Record<AlertCategory, React.ReactNode> = {
+export const CATEGORY_ICON: Record<AlertCategory, React.ReactNode> = {
   billing: <CreditCard className="h-4 w-4" aria-hidden="true" />,
   limits: <Gauge className="h-4 w-4" aria-hidden="true" />,
   stock: <Package className="h-4 w-4" aria-hidden="true" />,
@@ -40,6 +41,38 @@ export function canEnter(role: AppRole | undefined, href: string): boolean {
   const path = href.split("?")[0];
   return [...filterNavItems(role), ...visibleAccountMenuSections(role)].some(
     (destination) => destination.href === path,
+  );
+}
+
+/**
+ * What a mark that was not saved says. Read only by the pieces a person can mark
+ * with, so a closed bell asks nothing of the toast provider.
+ */
+function useMarkFailed() {
+  const toast = useToast();
+  return () =>
+    toast.error("No se pudo marcar como leída. Inténtalo de nuevo.");
+}
+
+export function MarkAllButton({
+  onMark,
+  className,
+}: {
+  onMark: (onFailure: () => void) => void;
+  className?: string;
+}) {
+  const onFailure = useMarkFailed();
+
+  return (
+    <Button
+      type="button"
+      variant="ghost"
+      size="sm"
+      onClick={() => onMark(onFailure)}
+      className={className}
+    >
+      Marcar todas como leídas
+    </Button>
   );
 }
 
@@ -74,22 +107,24 @@ export function UncheckedNotice({
 /**
  * One notice, the same in the bell and on the notifications page. Where the role
  * can enter its destination it is a link; otherwise pressing it only marks it as
- * read. Either way it is read once the person opens it.
+ * read. Either way it is read once the person opens it. A notice whose read state
+ * is unknown is drawn as neither: full strength, no unread mark.
  */
 export function NoticeRow({
   notice,
-  unread,
   onRead,
   onOpen,
 }: {
   notice: AppAlert;
-  unread: boolean;
-  onRead: () => void;
+  onRead: (onFailure: () => void) => void;
   /** Called when the row navigates away. */
   onOpen?: () => void;
 }) {
   const { user } = useAuth();
+  const onFailure = useMarkFailed();
   const linked = canEnter(user?.role, notice.href);
+  const unread = notice.unread === true;
+  const read = notice.unread === false;
   const rowClassName =
     "group flex w-full items-center gap-3 px-3.5 py-3 text-left transition-colors duration-150 focus-visible:outline-none focus-visible:bg-muted/50";
 
@@ -114,9 +149,8 @@ export function NoticeRow({
         <span
           className={cn(
             "block text-sm",
-            unread
-              ? "font-semibold text-foreground"
-              : "font-medium text-muted-foreground",
+            unread ? "font-semibold" : "font-medium",
+            read ? "text-muted-foreground" : "text-foreground",
           )}
         >
           {notice.title}
@@ -154,7 +188,7 @@ export function NoticeRow({
       <Link
         href={notice.href}
         onClick={() => {
-          onRead();
+          onRead(onFailure);
           onOpen?.();
         }}
         className={cn(rowClassName, "hover:bg-muted/50")}
@@ -169,7 +203,7 @@ export function NoticeRow({
       type="button"
       // Stays focusable after reading, so the keyboard keeps its place.
       aria-disabled={!unread}
-      onClick={unread ? onRead : undefined}
+      onClick={unread ? () => onRead(onFailure) : undefined}
       className={cn(
         rowClassName,
         unread ? "hover:bg-muted/50" : "cursor-default",

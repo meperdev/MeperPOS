@@ -55,7 +55,7 @@ export const POS_SCOPE_MISMATCH_CODE = "ERR_POS_SCOPE_MISMATCH";
 /** Answer of every request once this browser belongs to another person (S52). */
 export const SESSION_CHANGED_CODE = "ERR_SESSION_CHANGED";
 export const SESSION_CHANGED_MESSAGE =
-  "Otra persona inició sesión en este navegador. No se guardó nada.";
+  "Otra persona inició sesión en este navegador. Esto no se envió.";
 
 interface AccessTokenClaims {
   sub?: unknown;

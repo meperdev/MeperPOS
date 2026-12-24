@@ -280,6 +280,8 @@ module and add its rows in the same change that exposes it.
 |---|---|---|---|---|
 | /api/alerts | GET | any org role (per-category visibility decided server-side) | org-scoped | backend/src/alerts/alerts.service.spec.ts |
 | /api/alerts/notifications | GET | ADMIN, INVENTORY_USER | org-scoped | backend/src/alerts/alerts.controller.spec.ts |
+| /api/alerts/history | GET | ADMIN, INVENTORY_USER (per-category visibility decided server-side) | org-scoped | backend/src/alerts/alert-records.int.spec.ts |
+| /api/alerts/read | POST | any org role (only categories the role sees are stored; also while PAST_DUE or SUSPENDED) | org-scoped; the caller's own marks | backend/src/alerts/alert-read-marks.int.spec.ts |
 
 Note: the route admits every organization role on purpose; `alerts.logic.ts`
 decides which categories each one receives, mirroring the guard hierarchy.

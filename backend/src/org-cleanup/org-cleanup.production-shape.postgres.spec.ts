@@ -742,6 +742,28 @@ async function seedProductionWorld(
     },
   });
 
+  await prisma.alertRecord.create({
+    data: {
+      organizationId: mercado.id,
+      category: 'stock',
+      itemId: mercado.productIds[1],
+      title: 'Producto',
+      detail: 'Quedó con stock bajo.',
+    },
+  });
+  await prisma.alertHistoryState.create({
+    data: { organizationId: mercado.id },
+  });
+  await prisma.alertReadMark.create({
+    data: {
+      organizationId: mercado.id,
+      userId: mercado.adminUserId,
+      alertId: 'stock:low',
+      revision: 'r',
+      members: [mercado.productIds[1]],
+    },
+  });
+
   // Inventory loan built through valid states: created, delivered on one item.
   const inventoryLoan = await prisma.inventoryLoan.create({
     data: {

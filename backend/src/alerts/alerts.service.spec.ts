@@ -471,3 +471,22 @@ describe('AlertsService', () => {
     });
   });
 });
+
+describe('AlertsService read marks', () => {
+  it('still shows the notices, saying nothing about reading, when the marks cannot be read', async () => {
+    const { service, prisma } = build();
+    prisma.task.findMany.mockResolvedValue([
+      { id: 't1', dueDate: new Date('2020-01-01T00:00:00.000Z') },
+    ]);
+    Object.assign(prisma, {
+      alertReadMark: {
+        findMany: jest.fn().mockRejectedValue(new Error('down')),
+      },
+    });
+
+    const feed = await service.list(user());
+
+    expect(feed.map((alert) => alert.id)).toEqual(['tasks:overdue']);
+    expect(feed[0]).not.toHaveProperty('unread');
+  });
+});

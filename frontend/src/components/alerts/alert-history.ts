@@ -73,12 +73,12 @@ export function alertProductHref(kind: StockAlertEventKind): string {
   return kind === "RESOLVED" ? "/inventory" : "/inventory?filter=lowStock";
 }
 
-export interface AlertHistoryDayGroup {
+export interface AlertHistoryDayGroup<Item = StockAlertHistoryItem> {
   /** Bogotá calendar day, `YYYY-MM-DD`. */
   key: string;
   /** "Hoy", "Ayer", or the full date for anything older. */
   label: string;
-  items: StockAlertHistoryItem[];
+  items: Item[];
 }
 
 const timeFormatter = new Intl.DateTimeFormat(LOCALE, {
@@ -113,16 +113,17 @@ function dayLabel(key: string, today: string, yesterday: string): string {
  * first, then yesterday's, then each older day. Days are the Bogotá ones the
  * rest of the app uses, not the UTC days the timestamps arrive in.
  */
-export function groupAlertEventsByDay(
-  items: readonly StockAlertHistoryItem[],
+export function groupByDay<Item>(
+  items: readonly Item[],
+  dateOf: (item: Item) => string,
   now: Date = new Date(),
-): AlertHistoryDayGroup[] {
+): AlertHistoryDayGroup<Item>[] {
   const today = getBogotaDateInputValue(now);
   const yesterday = shiftDateInputValue(today, -1);
 
-  const groups = new Map<string, AlertHistoryDayGroup>();
+  const groups = new Map<string, AlertHistoryDayGroup<Item>>();
   for (const item of items) {
-    const key = getBogotaDateInputValue(new Date(item.createdAt));
+    const key = getBogotaDateInputValue(new Date(dateOf(item)));
     const existing = groups.get(key);
     if (existing) {
       existing.items.push(item);
@@ -136,4 +137,12 @@ export function groupAlertEventsByDay(
   }
 
   return [...groups.values()];
+}
+
+/** The WhatsApp deliveries, by the day of each transition. */
+export function groupAlertEventsByDay(
+  items: readonly StockAlertHistoryItem[],
+  now: Date = new Date(),
+): AlertHistoryDayGroup[] {
+  return groupByDay(items, (item) => item.createdAt, now);
 }

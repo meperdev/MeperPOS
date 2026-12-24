@@ -1,10 +1,24 @@
 "use client";
 
-import { useCallback } from "react";
-import { useQuery } from "@tanstack/react-query";
-import { followAnswer, seenKey } from "@/components/alerts/read-notices";
+import { useCallback, useEffect } from "react";
+import {
+  useMutation,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
 import { useAuth } from "@/contexts/AuthContext";
 import { api } from "@/lib/api";
+
+/** Written after marking, so the other tabs ask again. It holds no mark. */
+const READ_SIGNAL = "meperpos:alerts-read-signal";
+
+function tellOtherTabs(): void {
+  try {
+    window.localStorage.setItem(READ_SIGNAL, String(Date.now()));
+  } catch {
+    // Without storage they catch up at their next question.
+  }
+}
 
 export type AlertSeverity = "critical" | "warning" | "info";
 export const ALERT_CATEGORIES = [
@@ -32,6 +46,8 @@ export interface AppAlert {
   revision: string;
   /** The ids behind a notice that stands for a set, such as low stock. */
   members?: string[];
+  /** Whether this user has read it; absent when the server could not tell. */
+  unread?: boolean;
 }
 
 /**
@@ -48,10 +64,18 @@ export interface AlertsFeed {
   hasScope: boolean;
   isFetching: boolean;
   refetch: () => Promise<unknown>;
+  /**
+   * Stores what the person saw of these notices; read ones are skipped. A mark
+   * that cannot be saved is undone and `onFailure` is told.
+   */
+  markAsRead: (notices: AppAlert[], onFailure?: () => void) => void;
 }
 
 const NO_ALERTS: AppAlert[] = [];
 const NO_CATEGORIES: AlertCategory[] = [];
+
+/** The same limit as the server's `alerts.dto.ts`. */
+const MEMBERS_MAX = 2000;
 
 /**
  * The alert feed is owned by the backend.
@@ -71,10 +95,12 @@ export function useAlerts(options: { askOnMount?: boolean } = {}): AlertsFeed {
   // disabled instead of sharing one fallback key across tenants.
   const organizationId = user?.organizationId;
   const enabled = Boolean(organizationId);
+  const queryKey = ["alerts", organizationId ?? "none"];
+  const client = useQueryClient();
 
   const query = useQuery({
-    queryKey: ["alerts", organizationId ?? "none"],
-    queryFn: async ({ signal }) => {
+    queryKey,
+    queryFn: async () => {
       const res = await api.get<AppAlert[]>("/alerts");
       // A 200 with an unexpected body (a proxy page) is a failure, not a feed.
       if (!Array.isArray(res.data)) {
@@ -86,14 +112,6 @@ export function useAlerts(options: { askOnMount?: boolean } = {}): AlertsFeed {
       const unavailable = ALERT_CATEGORIES.filter((category) =>
         named.includes(category),
       );
-      // An answer a newer request replaced is old news: it changes no mark.
-      if (!signal.aborted) {
-        followAnswer(
-          seenKey(user?.id, organizationId),
-          res.data,
-          unavailable,
-        );
-      }
       return { alerts: res.data, unavailable };
     },
     enabled,
@@ -110,6 +128,63 @@ export function useAlerts(options: { askOnMount?: boolean } = {}): AlertsFeed {
     [enabled, ask],
   );
 
+  /** Flips the read state of exactly what was seen, on screen. */
+  const show = (seen: AppAlert[], unread: boolean) =>
+    client.setQueryData<typeof query.data>(queryKey, (answer) =>
+      answer && {
+        ...answer,
+        alerts: answer.alerts.map((notice) =>
+          seen.some(
+            (one) => one.id === notice.id && one.revision === notice.revision,
+          )
+            ? { ...notice, unread }
+            : notice,
+        ),
+      },
+    );
+
+  const { mutate } = useMutation({
+    mutationFn: ({ seen }: { seen: AppAlert[]; onFailure?: () => void }) =>
+      api.post("/alerts/read", {
+        notices: seen.map(({ id, revision, members }) => ({
+          id,
+          revision,
+          // Too many for one request: the server compares the revision then.
+          members: members && members.length <= MEMBERS_MAX ? members : undefined,
+        })),
+      }),
+    onMutate: async ({ seen }) => {
+      // An answer already on its way predates the mark.
+      await client.cancelQueries({ queryKey, exact: true });
+      show(seen, false);
+    },
+    onSuccess: tellOtherTabs,
+    onError: (_error, { seen, onFailure }) => {
+      show(seen, true);
+      onFailure?.();
+    },
+    onSettled: () => {
+      void client.invalidateQueries({ queryKey, exact: true });
+    },
+  });
+
+  const markAsRead = useCallback(
+    (notices: AppAlert[], onFailure?: () => void) => {
+      const seen = notices.filter((notice) => notice.unread === true);
+      if (seen.length > 0) mutate({ seen, onFailure });
+    },
+    [mutate],
+  );
+
+  useEffect(() => {
+    const onStorage = ({ key }: StorageEvent) => {
+      if (key !== READ_SIGNAL) return;
+      void client.invalidateQueries({ queryKey: ["alerts"] });
+    };
+    window.addEventListener("storage", onStorage);
+    return () => window.removeEventListener("storage", onStorage);
+  }, [client]);
+
   // A retained payload (react-query keeps the last data on a later error) keeps
   // being shown; only a failure with nothing to show surfaces as an error.
   return {
@@ -120,5 +195,6 @@ export function useAlerts(options: { askOnMount?: boolean } = {}): AlertsFeed {
     hasScope: enabled,
     isFetching: query.isFetching,
     refetch,
+    markAsRead,
   };
 }
