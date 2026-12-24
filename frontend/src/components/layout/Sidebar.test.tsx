@@ -10,6 +10,7 @@ import {
 } from "./Sidebar";
 import { SidebarProvider, SIDEBAR_COLLAPSED_KEY } from "@/contexts/SidebarContext";
 import { closeMobileDrawer, openMobileDrawer } from "./mobile-drawer";
+import { lockScroll } from "@/lib/scroll-lock";
 import { safeGetItem, safeSetItem } from "@/lib/utils";
 import { guardOrganizationScopeChange } from "@/lib/organizationScope";
 import { SELECTED_ORGANIZATION_KEY } from "@/lib/session";
@@ -1489,5 +1490,79 @@ describe("alerts history in the account menu", () => {
 
     expect(pushMock).toHaveBeenCalledWith("/alerts");
     expect(drawer).toHaveAttribute("data-state", "closed");
+  });
+});
+
+describe("the page lock behind the mobile drawer", () => {
+  let release: (() => void) | undefined;
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    useAuthMock.mockReturnValue({
+      user: {
+        id: "user-1",
+        name: "Ana Perez",
+        role: "ADMIN",
+        active: true,
+        organizationId: "org-a",
+      },
+      logout: vi.fn(),
+      switchOrganization: switchOrganizationMock,
+    });
+    (api.get as ReturnType<typeof vi.fn>).mockResolvedValue({
+      data: { organizations },
+    });
+    vi.spyOn(document.documentElement, "clientWidth", "get").mockReturnValue(
+      window.innerWidth - 15,
+    );
+  });
+
+  afterEach(() => {
+    act(closeMobileDrawer);
+    release?.();
+    release = undefined;
+    vi.restoreAllMocks();
+  });
+
+  it("leaves another holder's lock alone while the drawer is closed", () => {
+    release = lockScroll();
+
+    const { unmount } = render(<Sidebar />, { wrapper });
+    expect(document.body.style.overflow).toBe("hidden");
+
+    unmount();
+    expect(document.body.style.overflow).toBe("hidden");
+  });
+
+  it("locks the page without shifting it while open, and gives it back on close", () => {
+    render(<Sidebar />, { wrapper });
+
+    act(() => openMobileDrawer());
+    expect(document.body.style.overflow).toBe("hidden");
+    expect(document.body.style.paddingRight).toBe("15px");
+
+    act(() => closeMobileDrawer());
+    expect(document.body.style.overflow).toBe("unset");
+    expect(document.body.style.paddingRight).toBe("");
+  });
+
+  it("stays locked when the drawer closes over another holder", () => {
+    release = lockScroll();
+    render(<Sidebar />, { wrapper });
+
+    act(() => openMobileDrawer());
+    act(() => closeMobileDrawer());
+
+    expect(document.body.style.overflow).toBe("hidden");
+  });
+
+  it("gives the page back when it unmounts while open", () => {
+    const { unmount } = render(<Sidebar />, { wrapper });
+    act(() => openMobileDrawer());
+
+    unmount();
+
+    expect(document.body.style.overflow).toBe("unset");
+    expect(document.body.style.paddingRight).toBe("");
   });
 });

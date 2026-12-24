@@ -126,6 +126,6 @@ describe("Suppliers loading skeleton (S4)", () => {
     advance(1_000);
 
     expect(screen.queryByText(LOADING_LABEL)).toBeNull();
-    expect(screen.getByText("No hay proveedores registrados")).toBeInTheDocument();
+    expect(screen.getByText("No hay proveedores activos")).toBeInTheDocument();
   });
 });

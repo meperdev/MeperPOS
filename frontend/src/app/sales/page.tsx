@@ -29,7 +29,7 @@ import {
 } from "@/components/ui/FilterBar";
 import { Table, TableHeader, TableRow, TableCell } from "@/components/ui/Table";
 import { ViewModeToggle } from "@/components/ui/ViewModeToggle";
-import { useEffectiveViewMode } from "@/hooks/useEffectiveViewMode";
+import { useEffectiveViewMode, useMediaQuery } from "@/hooks/useEffectiveViewMode";
 import { useDeferredLoading } from "@/hooks/useDeferredLoading";
 import { useResponsivePageSize } from "@/hooks/useResponsivePageSize";
 import {
@@ -58,8 +58,21 @@ import { PaymentStateBadge, getPaymentState } from "@/components/sales/PaymentSt
 import { SaleCardRow } from "@/components/sales/SaleCardRow";
 import { StatusBadge } from "@/components/ui/StatusBadge";
 
+/** A history is read by comparing rows, so it opens as a table; phones keep cards. */
+const DEFAULT_VIEW = "table";
+
 /** Card view floor: the fixed card page this list always had. */
 const DEFAULT_CARD_PAGE_SIZE = 9;
+
+/**
+ * The columns the table shows: all of them from 1400px, where nine fit without
+ * cutting the names, and the folded five below it.
+ */
+function useSalesColumnCount(isAdmin: boolean) {
+  const isExtraWide = useMediaQuery("(min-width: 1400px)");
+  if (!isExtraWide) return 5;
+  return isAdmin ? 9 : 8;
+}
 
 function SalesPageContent() {
   const { user: currentUser } = useAuth();
@@ -67,11 +80,12 @@ function SalesPageContent() {
   const searchParams = useSearchParams();
   const toast = useToast();
   const isAdmin = hasAnyRole(currentUser?.role, ["ADMIN"]);
+  const columnCount = useSalesColumnCount(isAdmin);
   const [search, setSearch] = useState("");
   const [status, setStatus] = useState("");
   const [siteId, setSiteId] = useState("");
   const [page, setPage] = useState(1);
-  const [viewMode, setViewMode] = useEffectiveViewMode("sales");
+  const [viewMode, setViewMode] = useEffectiveViewMode("sales", DEFAULT_VIEW);
   const [selectedSale, setSelectedSale] = useState<Sale | null>(null);
   const [showDetailModal, setShowDetailModal] = useState(false);
   const [startDate, setStartDate] = useState("");
@@ -176,6 +190,34 @@ function SalesPageContent() {
       setPage(1);
     }
   }, [meta, page]);
+
+  const isFiltered = Boolean(
+    search.trim() || status || siteId || startDate || endDate || customerId,
+  );
+  const clearFilters = () => {
+    setSearch("");
+    setStatus("");
+    setSiteId("");
+    setAllDates();
+    if (customerId) router.replace("/sales");
+  };
+  const emptyState = isFiltered ? (
+    <div className="col-span-full flex w-full flex-col items-center pb-4">
+      <EmptyState
+        icon={<Receipt className="w-6 h-6 text-muted-foreground/30" />}
+        title="Sin resultados para los filtros aplicados"
+        className="min-h-0 pb-3"
+      />
+      <Button size="sm" variant="secondary" onClick={clearFilters}>
+        Limpiar filtros
+      </Button>
+    </div>
+  ) : (
+    <EmptyState
+      icon={<Receipt className="w-6 h-6 text-muted-foreground/30" />}
+      title="No hay ventas registradas"
+    />
+  );
 
   const handleViewDetails = (sale: Sale) => {
     setSelectedSale(sale);
@@ -306,7 +348,7 @@ function SalesPageContent() {
         ) : showSkeleton ? (
           <CollectionSkeleton
             viewMode={viewMode}
-            columns={isAdmin ? 9 : 8}
+            columns={columnCount}
             rows={6}
             label="Cargando ventas..."
           />
@@ -327,69 +369,80 @@ function SalesPageContent() {
               )}
             >
               {sales.length === 0 ? (
-                <EmptyState
-                  icon={<Receipt className="w-6 h-6 text-muted-foreground/30" />}
-                  title="No hay ventas registradas"
-                />
+                emptyState
               ) : (
                 sales.map((sale) => (
                   <div
                     key={sale.id}
                     {...activationProps(() => handleViewDetails(sale), `Ver detalle de venta ${sale.saleNumber}`)}
-                    className="cursor-pointer rounded-xl border border-border/70 bg-card p-4 shadow-2xs space-y-3 transition-colors hover:border-border active:bg-muted/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+                    className="cursor-pointer rounded-xl border border-border/70 bg-card p-4 shadow-2xs space-y-2 transition-colors hover:border-border active:bg-muted/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
                   >
-                    <div className="flex items-center justify-between">
+                    <div className="flex items-center justify-between gap-2">
                       <span className="text-[13px] font-semibold text-foreground tabular-nums">
                         #{sale.saleNumber}
                       </span>
                       <StatusBadge domain="sale" status={sale.status} dot={false} />
                     </div>
 
-                    <div className="space-y-1.5 text-[13px]">
-                      <SaleCardRow label="Cliente" truncate>{sale.customer?.name || "Sin cliente"}</SaleCardRow>
-                      <SaleCardRow label="Sede" truncate>{sale.originSite?.name || "Sin sede"}</SaleCardRow>
-                      <SaleCardRow label="Fecha">
-                        <span className="leading-tight text-[13px]">{formatDateTime(sale.createdAt)}</span>
-                      </SaleCardRow>
-                      {isAdmin && sale.user?.name && (
-                        <SaleCardRow label="Vendedor">{sale.user.name}</SaleCardRow>
-                      )}
-                      <div className="pt-0.5">
-                        <SaleCardRow label="Método de pago">
-                          <PaymentStateBadge payments={sale.payments} financed={sale.financed} />
-                        </SaleCardRow>
-                      </div>
+                    <div>
+                      <p
+                        className={cn(
+                          "truncate text-sm font-medium",
+                          sale.customer?.name ? "text-foreground" : "text-muted-foreground",
+                        )}
+                        title={sale.customer?.name}
+                      >
+                        {sale.customer?.name || "Sin cliente"}
+                      </p>
+                      <p className="text-lg font-semibold text-foreground tabular-nums">
+                        {formatCurrency(sale.total)}
+                      </p>
                     </div>
 
-                    <div className="flex items-center justify-between pt-2.5 border-t border-border/60">
-                      <div>
-                        <p className="text-[13px] font-medium text-muted-foreground">Total</p>
-                        <p className="text-sm font-semibold text-foreground tabular-nums">
-                          {formatCurrency(sale.total)}
-                        </p>
-                      </div>
-                      <div
-                        className="flex items-center gap-1.5"
-                        onClick={(e) => e.stopPropagation()}
-                      >
-                        <Button
-                          size="sm"
-                          variant="secondary"
-                          onClick={() => handleOpenReceipt(sale.id)}
-                          className="h-9 w-9 px-0"
-                          title="Ver comprobante" aria-label={`Ver comprobante de venta ${sale.saleNumber}`}
+                    <div className="space-y-1 border-t border-border/60 pt-2">
+                      <SaleCardRow title={formatDateTime(sale.createdAt)}>
+                        {formatDateTime(sale.createdAt)}
+                      </SaleCardRow>
+                      {isAdmin && sale.user?.name && (
+                        <SaleCardRow title={sale.user.name}>{sale.user.name}</SaleCardRow>
+                      )}
+                      {sale.originSite?.name && (
+                        <SaleCardRow title={sale.originSite.name}>
+                          {sale.originSite.name}
+                        </SaleCardRow>
+                      )}
+                      <div className="flex items-center justify-between gap-2">
+                        <PaymentStateBadge
+                          payments={sale.payments}
+                          financed={sale.financed}
+                          className={cn(
+                            "text-[13px] font-normal",
+                            !sale.financed && "text-muted-foreground",
+                          )}
+                        />
+                        <div
+                          className="flex items-center gap-2"
+                          onClick={(e) => e.stopPropagation()}
                         >
-                          <Receipt className="w-3.5 h-3.5" />
-                        </Button>
-                        <Button
-                          size="sm"
-                          variant="secondary"
-                          onClick={() => handleDownloadReceipt(sale.id)}
-                          className="h-9 w-9 px-0"
-                          title="Descargar comprobante" aria-label={`Descargar comprobante de venta ${sale.saleNumber}`}
-                        >
-                          <Download className="w-3.5 h-3.5" />
-                        </Button>
+                          <Button
+                            size="sm"
+                            variant="secondary"
+                            onClick={() => handleOpenReceipt(sale.id)}
+                            className="h-9 w-9 px-0"
+                            title="Ver comprobante" aria-label={`Ver comprobante de venta ${sale.saleNumber}`}
+                          >
+                            <Receipt className="w-3.5 h-3.5" />
+                          </Button>
+                          <Button
+                            size="sm"
+                            variant="secondary"
+                            onClick={() => handleDownloadReceipt(sale.id)}
+                            className="h-9 w-9 px-0"
+                            title="Descargar comprobante" aria-label={`Descargar comprobante de venta ${sale.saleNumber}`}
+                          >
+                            <Download className="w-3.5 h-3.5" />
+                          </Button>
+                        </div>
                       </div>
                     </div>
                   </div>
@@ -401,7 +454,7 @@ function SalesPageContent() {
             {viewMode === "table" && (
             <div
               className={cn(
-                "hidden md:block w-full flex-1 rounded-xl border border-border/70 bg-card shadow-2xs overflow-hidden",
+                "hidden md:block w-full rounded-xl border border-border/70 bg-card shadow-2xs overflow-hidden",
                 COLLECTION_CONTENT_ENTER_CLASSES,
                 COLLECTION_PENDING_CLASSES,
                 isFetching && COLLECTION_PENDING_OPACITY_CLASS,
@@ -409,33 +462,40 @@ function SalesPageContent() {
             >
               <div ref={tableRef} className="overflow-x-auto">
                 {/* Min width only when there are rows: an empty state must not scroll sideways. */}
-                <Table variant="default" className={sales.length > 0 ? "min-w-[680px]" : undefined}>
+                {/* Nine columns below `2xl` only fit with tighter inner gutters. */}
+                <Table
+                  variant="default"
+                  className={cn(
+                    "min-[1400px]:max-2xl:[&_:is(th,td):not(:first-child,:last-child)]:px-2",
+                    sales.length > 0 && "min-w-[680px]",
+                  )}
+                >
                   <TableHeader>
                     <TableRow>
                       <TableCell as="th" className="text-left text-xs font-medium text-muted-foreground">
-                        N° Venta
+                        N°
                       </TableCell>
-                      <TableCell as="th" className="text-left text-xs font-medium text-muted-foreground">
+                      <TableCell as="th" className="hidden min-[1400px]:table-cell text-left text-xs font-medium text-muted-foreground">
                         Fecha
                       </TableCell>
                       <TableCell as="th" className="text-left text-xs font-medium text-muted-foreground">
                         Cliente
                       </TableCell>
                       {isAdmin && (
-                        <TableCell as="th" className="text-left text-xs font-medium text-muted-foreground">
+                        <TableCell as="th" className="hidden min-[1400px]:table-cell text-left text-xs font-medium text-muted-foreground">
                           Vendedor
                         </TableCell>
                       )}
-                      <TableCell as="th" className="text-left text-xs font-medium text-muted-foreground">
+                      <TableCell as="th" className="hidden min-[1400px]:table-cell text-left text-xs font-medium text-muted-foreground">
                         Sede
                       </TableCell>
-                      <TableCell as="th" className="text-left text-xs font-medium text-muted-foreground">
+                      <TableCell as="th" className="hidden min-[1400px]:table-cell text-left text-xs font-medium text-muted-foreground">
                         Método
                       </TableCell>
                       <TableCell as="th" className="text-left text-xs font-medium text-muted-foreground">
                         Estado
                       </TableCell>
-                      <TableCell as="th" className="text-right text-xs font-medium text-muted-foreground">
+                      <TableCell as="th" numeric className="text-xs font-medium text-muted-foreground">
                         Total
                       </TableCell>
                       <TableCell as="th" className="text-right text-xs font-medium text-muted-foreground">
@@ -446,8 +506,8 @@ function SalesPageContent() {
                   <tbody>
                     {sales.length === 0 ? (
                       <tr>
-                        <td colSpan={isAdmin ? 9 : 8} className="text-center py-14">
-                          <EmptyState icon={<Receipt className="w-6 h-6 text-muted-foreground/30" />} title="No hay ventas registradas" />
+                        <td colSpan={columnCount} className="text-center py-14">
+                          {emptyState}
                         </td>
                       </tr>
                     ) : (
@@ -457,17 +517,21 @@ function SalesPageContent() {
                           {...activationProps(() => handleViewDetails(sale), `Ver detalle de venta ${sale.saleNumber}`)}
                           className="cursor-pointer active:bg-muted/40 focus-visible:outline-none focus-visible:bg-muted/40"
                         >
-                          <TableCell>
+                          <TableCell className="whitespace-nowrap">
                             <span className="text-sm font-semibold text-foreground tabular-nums">
                               #{sale.saleNumber}
                             </span>
+                            <span className="block text-[13px] text-muted-foreground min-[1400px]:hidden">
+                              {formatDateTime(sale.createdAt)}
+                            </span>
                           </TableCell>
-                          <TableCell className="text-muted-foreground whitespace-nowrap">
+                          <TableCell className="hidden min-[1400px]:table-cell text-muted-foreground whitespace-nowrap">
                             {formatDateTime(sale.createdAt)}
                           </TableCell>
-                          <TableCell className="max-w-[180px] truncate">
+                          {/* `max-w-0` lets the names shrink; their widths share the spare room. */}
+                          <TableCell className="w-full max-w-0 truncate min-[1400px]:w-[22%]">
                             {sale.customer?.name ? (
-                              <span className="text-sm font-medium text-foreground">
+                              <span className="text-sm font-medium text-foreground" title={sale.customer.name}>
                                 {sale.customer.name}
                               </span>
                             ) : (
@@ -477,9 +541,9 @@ function SalesPageContent() {
                             )}
                           </TableCell>
                           {isAdmin && (
-                            <TableCell className="max-w-[150px] truncate">
+                            <TableCell className="hidden min-[1400px]:table-cell w-[12%] max-w-0 truncate">
                               {sale.user?.name ? (
-                                <span className="text-[13px] text-muted-foreground">
+                                <span className="text-[13px] text-muted-foreground" title={sale.user.name}>
                                   {sale.user.name}
                                 </span>
                               ) : (
@@ -489,9 +553,9 @@ function SalesPageContent() {
                               )}
                             </TableCell>
                           )}
-                          <TableCell className="max-w-[150px] truncate">
+                          <TableCell className="hidden min-[1400px]:table-cell w-[10%] max-w-0 truncate">
                             {sale.originSite?.name ? (
-                              <span className="text-[13px] text-foreground">
+                              <span className="text-[13px] text-foreground" title={sale.originSite.name}>
                                 {sale.originSite.name}
                               </span>
                             ) : (
@@ -500,16 +564,25 @@ function SalesPageContent() {
                               </span>
                             )}
                           </TableCell>
-                          <TableCell>
-                            <PaymentStateBadge payments={sale.payments} financed={sale.financed} short />
+                          <TableCell className="hidden min-[1400px]:table-cell">
+                            {/* `flex`, not inline: an inline badge sits on the text baseline, above the row's center. */}
+                            <PaymentStateBadge payments={sale.payments} financed={sale.financed} short className="flex" />
                           </TableCell>
                           <TableCell>
                             <StatusBadge domain="sale" status={sale.status} dot={false} />
                           </TableCell>
-                          <TableCell className="text-right">
+                          <TableCell numeric className="whitespace-nowrap">
                             <span className="text-sm font-semibold text-foreground tabular-nums">
                               {formatCurrency(sale.total)}
                             </span>
+                            <PaymentStateBadge
+                              payments={sale.payments}
+                              financed={sale.financed}
+                              className={cn(
+                                "flex justify-end min-[1400px]:hidden",
+                                !sale.financed && "text-muted-foreground",
+                              )}
+                            />
                           </TableCell>
                           <TableCell className="text-right">
                             <div
@@ -758,11 +831,14 @@ function SalesPageContent() {
 }
 
 function SalesPageFallback() {
+  const { user } = useAuth();
+  const columnCount = useSalesColumnCount(hasAnyRole(user?.role, ["ADMIN"]));
   return (
     <DashboardLayout>
       <CollectionViewSkeleton
         storageKey="sales"
-        columns={7}
+        fallback={DEFAULT_VIEW}
+        columns={columnCount}
         label="Cargando ventas..."
       />
     </DashboardLayout>

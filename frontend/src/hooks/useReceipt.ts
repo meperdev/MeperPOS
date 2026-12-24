@@ -1,6 +1,7 @@
 "use client";
 
 import { api } from "@/lib/api";
+import { lockScroll } from "@/lib/scroll-lock";
 
 interface ReceiptPdf {
   blob: Blob;
@@ -121,7 +122,6 @@ function showReceiptSheet({ url, blob, filename }: ReceiptSheetSource): void {
     document.activeElement instanceof HTMLElement
       ? document.activeElement
       : null;
-  const previousOverflow = document.body.style.overflow;
 
   const overlay = document.createElement("div");
   overlay.dataset.receiptSheet = "";
@@ -195,7 +195,7 @@ function showReceiptSheet({ url, blob, filename }: ReceiptSheetSource): void {
     window.removeEventListener("keydown", onKeyDown, true);
     overlay.remove();
     window.URL.revokeObjectURL(url);
-    document.body.style.overflow = previousOverflow;
+    unlock();
     closeOpenReceiptSheet = null;
     previouslyFocused?.focus?.();
   };
@@ -214,7 +214,7 @@ function showReceiptSheet({ url, blob, filename }: ReceiptSheetSource): void {
   });
   window.addEventListener("keydown", onKeyDown, true);
 
-  document.body.style.overflow = "hidden";
+  const unlock = lockScroll();
   document.body.append(overlay);
   closeOpenReceiptSheet = close;
   closeButton.focus();
