@@ -110,6 +110,7 @@ Checks, in `frontend/`: `npx vitest run <files>`, `npm run test`, `npm run lint:
   - S47.3 It refreshes as S46.1 and S46.2 say. Changing filter or page keeps the previous rows on screen while the next ones arrive. A new event never moves the reader from the page they are on. "Actualizar" refreshes both parts and shows that it is working.
   - S47.4 One part failing or loading never hides the other. Usable at 390px without sideways scroll.
   - S47.5 The bell's link reads "Ver todas". The phone bar and the account menu name the page "Notificaciones". Roles do not change (H3).
+- S48 payment dialog (user, with a screenshot; L43, L44). (a) On top, two parts: "Métodos de pago" on the left with room for three methods, and on the right the cash shortcuts and the bill. Below, across both, the products, the customer and the kind of payment. The buttons stay in the dialog's footer. With three methods and up to four products it does not scroll at 1440x900. (b) The kind of payment follows the amounts: one method with money shows its name, two or more show "Mixto". (c) Mixed payments fill themselves: a method that is added takes what is missing and gets the focus; writing an amount in one method moves the rest to a method nobody wrote in, which says so; an amount written by hand is never changed. When every amount was written and they do not match, each method that can fix it offers "Poner $ X". Removing a method gives its amount back to the rest. (d) A method left at zero is not a payment: it is not sent, does not count for "Mixto" and does not block. The rules of the server for change and surplus do not change.
 
 Constraints (project rules, they win over any skill default):
 - `AGENTS.md` and `docs/design-system/POLISH_DECISIONS_2026_11.md`: palette tokens, 12px type floor, proportional dates, tabular money, sentence case Spanish copy, no gradients, no hover scale, no `transition-all`, no backdrop blur.
@@ -153,6 +154,7 @@ Constraints (project rules, they win over any skill default):
 - [x] T12c (S44): sites. Route: worker. Parent reviewed on screen.
 - [x] T12d (S45): settings and sidebar. Route: worker. Parent reviewed on screen.
 - [ ] T13 (S46, S47): notifications, bell and page. Route: worker, then verification.
+- [x] T14 (S48): payment dialog. Route: parent. On screen: no scroll with three methods and four products at 1440x900, 1280x720 and 1024x768.
 
 ## Log
 
@@ -198,3 +200,5 @@ Constraints (project rules, they win over any skill default):
 - L40 (second round, final check on ecc33c33): tsc and lint clean, suite 2951 passed, e2e smoke 7 of 7 on a production build. Slice boundary of this round: a7e7b21e..ecc33c33, one commit per area.
 - L41 (user, 2026-12-24): "Ahora revisa que las notificaciones funcionan raro, como que no se mantinen o actualizan o refrescan. NO se siente como un buen sistema de notificaciones la verdad." Read-only map: no mutation invalidates `alerts`; focus refetch is off; opening marks all as read; the stock revision contains quantities (`alerts.logic.ts:235-238`); the ledger has no user in its key and no `storage` listener.
 - L42 (user, 2026-12-24): "REcuerda tambien darle soporte a la pagina del historial de notificacion para que todo quede 1A".
+- L43 (user, 2026-12-24, with a screenshot of "Confirmar pago"): "ESta modal se puede ajustar para evitar el scroll dejando una seccion arroba de dos aprtes para los metodos de pago y la otra desde atajos de efectivo para darle el esapcio a los metodos de crecer al menos hasta 3 y en la parte de abajo de ambas secciones dejar todo el carrito con los prducots y el cliente y si el pago va siendo efectivo o mixta (que ahi hay una desincronizacion porque si, yo puedo marcar un pago por efectivo y si luego le añado otro, ya no es efectivo no? ahora es mixto, pero bueno si se complica mucho mejor dejar otro chip o no se)".
+- L44 (user): "Tambien una cosa, dame mejor experiencia a la hora de rellenar pagos mixtos".
