@@ -7,7 +7,11 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { LOCALE, TIMEZONE } from "@/lib/constants";
-import { getBogotaDateInputValue, shiftDateInputValue } from "@/lib/utils";
+import {
+  formatCalendarDayShort,
+  getBogotaDateInputValue,
+  shiftDateInputValue,
+} from "@/lib/utils";
 import type {
   StockAlertEventKind,
   StockAlertHistoryItem,
@@ -91,6 +95,12 @@ const timeFormatter = new Intl.DateTimeFormat(LOCALE, {
 /** Bogotá time on the app's 12 hour clock: "1:25 p. m.". */
 export function formatAlertTime(value: string): string {
   return timeFormatter.format(new Date(value)).replace(/[\u00a0\u202f]/g, " ");
+}
+
+/** The same clock with its Bogotá day: "2 dic 2026, 4:21 p. m.". */
+export function formatAlertDateTime(value: string): string {
+  const day = formatCalendarDayShort(getBogotaDateInputValue(new Date(value)));
+  return `${day}, ${formatAlertTime(value)}`;
 }
 
 const dayLabelFormatter = new Intl.DateTimeFormat(LOCALE, {
