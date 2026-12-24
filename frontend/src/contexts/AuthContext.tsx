@@ -22,6 +22,7 @@ import {
 import { usePathname, useRouter } from "next/navigation";
 import { OrganizationSelectModal } from "@/components/auth/OrganizationSelectModal";
 import { ErrorState } from "@/components/ui/ErrorState";
+import { SessionChangedNotice } from "@/components/layout/SessionChangedNotice";
 import { useToast } from "@/contexts/ToastContext";
 import { clearPausedSalesForUser } from "@/hooks/usePausedSales";
 import { useQueryClient } from "@tanstack/react-query";
@@ -405,6 +406,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           onSelect={selectOrganization}
         />
       )}
+      <SessionChangedNotice />
     </AuthContext.Provider>
   );
 }

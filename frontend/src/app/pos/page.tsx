@@ -68,6 +68,7 @@ import { useToast } from "@/contexts/ToastContext";
 import { useAuth } from "@/contexts/AuthContext";
 import { hasAnyRole } from "@/lib/auth";
 import { api, getApiErrorDetails, getApiErrorMessage } from "@/lib/api";
+import { hasSessionChanged } from "@/lib/session";
 import {
   guardOrganizationScopeChange,
   readOrganizationScope,
@@ -551,7 +552,11 @@ function POSWorkspace({
     if (!scopeIsCurrent()) return false;
     const eligible = await site.revalidate();
     if (!scopeIsCurrent()) return false;
-    if (!eligible) toast.error("El cobro no está habilitado para esta sede");
+    // The check also fails when another person signed in here (S52); the
+    // session notice says that, and this would say something false.
+    if (!eligible && !hasSessionChanged()) {
+      toast.error("El cobro no está habilitado para esta sede");
+    }
     return eligible;
   };
   /**

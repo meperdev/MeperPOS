@@ -2,12 +2,15 @@ import axios, {
   AxiosError,
   AxiosInstance,
   type AxiosRequestConfig,
+  type InternalAxiosRequestConfig,
 } from "axios";
 import {
   getAccessToken,
   setAccessToken,
   clearAccessToken,
   clearSessionState,
+  hasSessionChanged,
+  markSessionChanged,
   SELECTED_ORGANIZATION_KEY,
 } from "@/lib/session";
 
@@ -48,6 +51,11 @@ export interface PosRequestScope {
 
 /** Answer of a POS request the client refused to send under a changed session. */
 export const POS_SCOPE_MISMATCH_CODE = "ERR_POS_SCOPE_MISMATCH";
+
+/** Answer of every request once this browser belongs to another person (S52). */
+export const SESSION_CHANGED_CODE = "ERR_SESSION_CHANGED";
+export const SESSION_CHANGED_MESSAGE =
+  "Otra persona inició sesión en este navegador. No se guardó nada.";
 
 interface AccessTokenClaims {
   sub?: unknown;
@@ -157,6 +165,44 @@ function readAccessTokenClaims(token: string): AccessTokenClaims | null {
   }
 }
 
+/**
+ * A token without a readable `sub` proves nothing about who it belongs to, so
+ * only two readable and different ones count as a change of person.
+ */
+function belongsToAnotherUser(nextToken: string): boolean {
+  const currentToken = getAccessToken();
+  if (!currentToken) return false;
+  const current = readAccessTokenClaims(currentToken)?.sub;
+  const next = readAccessTokenClaims(nextToken)?.sub;
+  return (
+    typeof current === "string" &&
+    typeof next === "string" &&
+    current !== next
+  );
+}
+
+/**
+ * A request the client refused to send. It carries an answer of its own so the
+ * error helpers read its message and no caller takes it for a reply that got
+ * lost: a status-less failure is treated as "maybe saved", and this was not.
+ */
+function refusedRequest(
+  code: string,
+  message: string,
+  config: InternalAxiosRequestConfig
+): AxiosError {
+  return new AxiosError(message, code, config, undefined, {
+    status: 412,
+    statusText: "Precondition Failed",
+    data: { code, message },
+    headers: {},
+    config,
+  });
+}
+
+const sessionChangedRefusal = (config: InternalAxiosRequestConfig) =>
+  refusedRequest(SESSION_CHANGED_CODE, SESSION_CHANGED_MESSAGE, config);
+
 /** The tenant the transport would actually present for this request. */
 function selectedOrganizationId(): string | null {
   if (typeof window === "undefined") return null;
@@ -205,6 +251,12 @@ export class ApiClient {
 
     this.client.interceptors.request.use(
       (config) => {
+        // The one gate for writes, background reads and the sign out, which
+        // would end the other person's session.
+        if (hasSessionChanged()) {
+          return Promise.reject(sessionChangedRefusal(config));
+        }
+
         // A POS request names the user and tenant its surface was rendered for.
         // The shared cookies can be rotated by another tab, so the identity is
         // verified at dispatch — on the first attempt and again on every retry —
@@ -212,9 +264,9 @@ export class ApiClient {
         const posScope = config.posScope;
         if (posScope && !posScopeMatches(posScope)) {
           return Promise.reject(
-            new AxiosError(
-              "La sesión cambió de usuario u organización; no se envió la solicitud del punto de venta.",
+            refusedRequest(
               POS_SCOPE_MISMATCH_CODE,
+              "La sesión cambió de usuario u organización; no se envió la solicitud del punto de venta.",
               config
             )
           );
@@ -268,7 +320,17 @@ export class ApiClient {
           return Promise.reject(error);
         }
 
+        // Answered after another request found out: no second refresh, and
+        // nothing here may tear down what is now the other person's storage.
+        if (hasSessionChanged()) {
+          return Promise.reject(sessionChangedRefusal(config));
+        }
+
         return this.refreshSession().then((newToken) => {
+          // The 401 says the server did nothing, and it is never sent again.
+          if (hasSessionChanged()) {
+            return Promise.reject(sessionChangedRefusal(config));
+          }
           // The refresh got no verdict: keep the session, and let the caller
           // handle its own refusal. The next 401 tries again.
           if (newToken === undefined) return Promise.reject(error);
@@ -295,6 +357,9 @@ export class ApiClient {
    * Concurrent callers share a single in-flight promise (dedupe).
    * Resolves with the new access token, null when the server refused the
    * session, or undefined when the failure was transient.
+   *
+   * A token of another user is not adopted: the cookie is shared by the whole
+   * browser and the tab keeps the user it started with (S52).
    */
   private refreshSession(): Promise<string | null | undefined> {
     if (!this.refreshInProgress) {
@@ -310,6 +375,10 @@ export class ApiClient {
             response.data.token ??
             null;
           if (token) {
+            if (belongsToAnotherUser(token)) {
+              markSessionChanged();
+              return null;
+            }
             setAccessToken(token);
             return token;
           }

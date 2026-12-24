@@ -26,6 +26,14 @@ Roles: `ADMIN`, `CASHIER`, `INVENTORY_USER` (org roles), `SUPER_ADMIN` (platform
 "any org role" = any authenticated membership role (no `@Roles` restriction).
 Where a row shows an inherited role in parentheses — `CASHIER (ADMIN inherits)` — the leading value is the single role declared in `@Roles(...)` and the parenthetical is what `RolesGuard.getEffectiveRoles` additionally admits.
 
+## Field visibility
+
+A role that passes a route still does not receive every field: no answer to a `CASHIER`
+session carries a cost, margin or profit field (`COST_FIELDS` in
+`backend/src/common/interceptors/cost-visibility.interceptor.ts`, applied globally on the way
+out). `ADMIN`, `INVENTORY_USER` and `SUPER_ADMIN` receive them as before.
+Test: `backend/src/common/interceptors/cost-visibility.http.int.spec.ts`.
+
 ---
 
 ## app

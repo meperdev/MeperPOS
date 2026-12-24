@@ -6,7 +6,8 @@ export interface Product {
   sku: string;
   barcode: string | null;
   description: string | null;
-  costPrice: number;
+  /** Absent for a cashier: the server sends no cost to that role. */
+  costPrice?: number;
   salePrice: number;
   /** Active promotion on the product (backend-computed effectiveSalePrice derives from these) */
   promotionType?: "PERCENTAGE" | "FIXED_PRICE" | null;

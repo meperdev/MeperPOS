@@ -18,6 +18,7 @@ import { formatCurrency } from "@/lib/utils";
 import { HAPTIC_PATTERNS } from "@/lib/haptics";
 import { applyOrganizationScope, readOrganizationScope, subscribeOrganizationScope } from "@/lib/organizationScope";
 import { useAuth } from "@/contexts/AuthContext";
+import { hasSessionChanged, markSessionChanged, resetSessionChanged } from "@/lib/session";
 
 type UseProductsParams = {
   page?: number;
@@ -4678,5 +4679,62 @@ describe("POS compact header (S32)", () => {
       expect(screen.getByRole("button", { name }).querySelector("svg")!.getAttribute("class"))
         .toContain("@max-[20rem]:hidden");
     }
+  });
+});
+
+describe("POS under a session that cannot send (S52)", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    resetDynamicChunks();
+    siteState.refetch.mockReset();
+  });
+
+  afterEach(() => {
+    cleanup();
+    resetSessionChanged();
+    siteState.isError = false;
+  });
+
+  async function confirmCardSale() {
+    useProductsMock.mockReturnValue({
+      data: { data: [makeProduct("s52", "Producto S52")], meta: { total: 1, page: 1, limit: 20, totalPages: 1 } },
+      isLoading: false,
+      isFetching: false,
+    });
+    render(<POSPage />);
+    await userEvent.click(screen.getByRole("button", { name: "Producto S52" }));
+    await userEvent.click(screen.getByRole("button", { name: "Tarjeta" }));
+    await userEvent.click(screen.getByRole("button", { name: /finalizar venta/i }));
+    await userEvent.click(await screen.findByRole("button", { name: "Confirmar pago" }));
+  }
+
+  it("does not call a sale that never left uncertain", async () => {
+    // The refusal as the real client raises it: no token, so nothing is sent.
+    const { ApiClient } = await vi.importActual<typeof import("@/lib/api")>("@/lib/api");
+    const refusal = await new ApiClient()
+      .post("/sales", {}, { posScope: { userId: "user-a", organizationId: "org-a" } })
+      .catch((error: unknown) => error);
+    createSaleMutateMock.mockRejectedValueOnce(refusal);
+
+    await confirmCardSale();
+
+    await waitFor(() => expect(toastState.error).toHaveBeenCalled());
+    expect(toastState.error.mock.calls).toEqual([
+      ["La sesión cambió de usuario u organización; no se envió la solicitud del punto de venta."],
+    ]);
+  });
+
+  it("leaves the message to the session notice when the site check finds another person", async () => {
+    siteState.refetch.mockImplementation(() => {
+      markSessionChanged();
+      return { data: siteState.data, isError: true };
+    });
+
+    await confirmCardSale();
+
+    await waitFor(() => expect(hasSessionChanged()).toBe(true));
+    await act(async () => {});
+    expect(toastState.error).not.toHaveBeenCalled();
+    expect(createSaleMutateMock).not.toHaveBeenCalled();
   });
 });
