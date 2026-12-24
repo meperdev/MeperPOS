@@ -56,6 +56,8 @@ interface AutomaticSendStatusProps {
   onResume: () => void;
   linking: boolean;
   resuming: boolean;
+  /** Spec S10: on BASIC the automatic send is off and its actions are disabled. */
+  planLocked?: boolean;
 }
 
 /**
@@ -73,6 +75,7 @@ export function AutomaticSendStatus({
   onResume,
   linking,
   resuming,
+  planLocked = false,
 }: AutomaticSendStatusProps) {
   if (!state && isError) {
     return (
@@ -132,6 +135,7 @@ export function AutomaticSendStatus({
           className="shrink-0"
           onClick={onLinkNumber}
           loading={linking}
+          disabled={planLocked}
         >
           <Link2 className="h-3.5 w-3.5" aria-hidden="true" />
           Vincular número
@@ -145,6 +149,7 @@ export function AutomaticSendStatus({
           className="shrink-0"
           onClick={onResume}
           loading={resuming}
+          disabled={planLocked}
         >
           <Send className="h-3.5 w-3.5" aria-hidden="true" />
           Enviar ahora para reanudar

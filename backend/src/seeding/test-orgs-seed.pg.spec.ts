@@ -296,7 +296,11 @@ describeWithDatabase('test organizations seed writer (PostgreSQL)', () => {
       ['prueba-basic', 'purchaseOrders', basic.purchaseOrders.length],
       ['prueba-basic', 'stockTransfers', 0],
       ['prueba-basic', 'employees', 0],
-      ['prueba-basic', 'cashRegisters', 1],
+      [
+        'prueba-basic',
+        'cashRegisters',
+        basic.organization.cashRegisters.length,
+      ],
     ];
     for (const [slug, section, expected] of expectations) {
       expect({
@@ -315,17 +319,18 @@ describeWithDatabase('test organizations seed writer (PostgreSQL)', () => {
       await prisma.product.count({
         where: { organizationId: basicOrg.id, active: true },
       }),
-    ).toBeLessThanOrEqual(100);
+    ).toBeLessThanOrEqual(1000);
+    // Customers are unlimited on BASIC, so only the seeded count is pinned.
     expect(
       await prisma.customer.count({
         where: { organizationId: basicOrg.id, active: true },
       }),
-    ).toBeLessThanOrEqual(50);
+    ).toBe(basic.customers.length);
     expect(
       await prisma.cashRegister.count({
         where: { organizationId: basicOrg.id, active: true },
       }),
-    ).toBe(1);
+    ).toBe(2);
 
     // Exactly one sent purchase order, with the frozen document snapshot.
     const proOrg = await prisma.organization.findUniqueOrThrow({
@@ -449,9 +454,11 @@ describeWithDatabase('test organizations seed writer (PostgreSQL)', () => {
     expect(result.stdout).toContain('Prueba PRO (prueba-pro, plan PRO)');
     expect(result.stdout).toContain('Prueba BASIC (prueba-basic, plan BASIC)');
     expect(result.stdout).toContain('sent purchase orders: 1');
-    expect(result.stdout).toContain('plan limit products: 12/100');
-    expect(result.stdout).toContain('plan limit cashRegisters: 1/1');
-    expect(result.stdout).toContain('plan limit users: 1/3');
+    expect(result.stdout).toContain('plan limit products: 12/1000');
+    expect(result.stdout).toContain('plan limit cashRegisters: 2/2');
+    expect(result.stdout).toContain('plan limit users: 1/5');
+    expect(result.stdout).toContain('plan limit locations: 1/2');
+    expect(result.stdout).toContain('plan limit locations: 2/5');
     expect(result.stdout).toContain('plan limit products: 26 (sin límite)');
   });
 });

@@ -5,9 +5,9 @@ import {
   ProductType,
   TaskStatus,
 } from '@prisma/client';
-import type {
-  LimitType,
-  PlanLimitResult,
+import {
+  LIMIT_TYPES,
+  type PlanLimitResult,
 } from '../plan-limits/plan-limits.constants';
 import { PlanLimitService } from '../plan-limits/plan-limits.service';
 import { PrismaService } from '../prisma/prisma.service';
@@ -22,13 +22,6 @@ import type {
   StockAlertHistoryPage,
 } from './alerts.types';
 import { lowStockProductWhere } from './low-stock.where';
-
-const LIMIT_TYPES: readonly LimitType[] = [
-  'users',
-  'products',
-  'customers',
-  'cashRegisters',
-];
 
 /**
  * The single authority for the alert feed.

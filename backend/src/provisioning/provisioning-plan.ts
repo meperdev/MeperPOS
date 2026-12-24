@@ -1,3 +1,4 @@
+import { isEmail } from 'class-validator';
 import { COMMON_PASSWORDS } from '../common/validators/password.policy';
 
 /**
@@ -52,6 +53,7 @@ const KNOWN_WEAK_PASSWORD_SET = new Set(KNOWN_WEAK_PASSWORDS);
 
 export type ProvisioningRefusalCode =
   | 'MISSING_SUPERADMIN_EMAIL'
+  | 'INVALID_SUPERADMIN_EMAIL'
   | 'MISSING_SUPERADMIN_PASSWORD'
   | 'PASSWORD_TOO_SHORT'
   | 'PASSWORD_KNOWN_DEFAULT'
@@ -60,6 +62,7 @@ export type ProvisioningRefusalCode =
   | 'EXISTING_USER_NOT_SUPERADMIN'
   | 'RESET_USER_NOT_FOUND'
   | 'RESET_TARGET_NOT_SUPERADMIN'
+  | 'RESET_TARGET_INACTIVE'
   | 'RESET_AND_PROMOTE_CONFLICT'
   | 'PASSWORD_SOURCE_AMBIGUOUS'
   | 'PASSWORD_FILE_MISSING'
@@ -90,6 +93,14 @@ export interface ProvisioningPromotePlan {
   action: 'promote';
   email: string;
   userId: string;
+  /**
+   * True when the account is inactive: login rejects inactive accounts
+   * before the SuperAdmin bypass, so a promote that left `active` untouched
+   * would report success for an account that still cannot sign in (S-08).
+   * Promoting is the operator's explicit "make this account usable as
+   * SuperAdmin" intent, so the CLI reactivates it in the same write.
+   */
+  reactivateAccount: boolean;
 }
 
 /**
@@ -115,6 +126,12 @@ export interface ProvisioningExistingUser {
   id: string;
   email: string;
   isSuperAdmin: boolean;
+  /**
+   * Whether the account can sign in. Optional only for legacy callers that
+   * never selected it; `undefined` is treated as active. The CLI always
+   * selects it, so the real provisioning path decides on known state.
+   */
+  active?: boolean;
 }
 
 /**
@@ -155,6 +172,15 @@ export interface ProvisioningInput {
 export function normalizeSuperAdminEmail(email?: string | null): string {
   return (email ?? '').trim().toLowerCase();
 }
+
+/**
+ * The login contract this account must satisfy (`@IsEmail()` on
+ * `LoginDto`, with no options): provisioning validates with the same
+ * `class-validator` `isEmail` check, so it accepts exactly what login
+ * accepts. An address the login rejects (S-08's `admin`, or shapes like
+ * `owner@-c.co`) would bootstrap an account nobody can sign in with, so
+ * it is refused here instead of being created.
+ */
 
 function isKnownWeakPassword(password: string): boolean {
   return KNOWN_WEAK_PASSWORD_SET.has(password.trim().toLowerCase());
@@ -319,6 +345,13 @@ export function planProvisioning(input: ProvisioningInput): ProvisioningPlan {
     );
   }
 
+  if (!isEmail(email)) {
+    return refuse(
+      'INVALID_SUPERADMIN_EMAIL',
+      `SUPERADMIN_EMAIL (${email}) is not a valid email address, so an account created with it could never sign in. Set a full address such as owner@example.com and run the command again.`,
+    );
+  }
+
   const existingUser = input.existingUser ?? null;
 
   // A reset is destructive to live sessions, so it requires the explicit
@@ -338,6 +371,18 @@ export function planProvisioning(input: ProvisioningInput): ProvisioningPlan {
       return refuse(
         'RESET_TARGET_NOT_SUPERADMIN',
         `The user for ${email} is not a SuperAdmin, so this command will not reset its password. Use the SuperAdmin address, or grant SuperAdmin on purpose with SUPERADMIN_PROMOTE=true.`,
+      );
+    }
+
+    // A reset only replaces the secret: an inactive account would keep
+    // being rejected at login, so reporting a successful reset would claim
+    // a usable account that does not exist (S-08). Reactivation belongs to
+    // the promote path; the operator re-runs without the reset opt-in to
+    // reactivate first, then resets.
+    if (existingUser.active === false) {
+      return refuse(
+        'RESET_TARGET_INACTIVE',
+        `The SuperAdmin account for ${email} is inactive and cannot sign in, so resetting its password would still leave it unusable. Run this command again without SUPERADMIN_RESET_PASSWORD to reactivate the account first, then run the reset.`,
       );
     }
 
@@ -366,14 +411,30 @@ export function planProvisioning(input: ProvisioningInput): ProvisioningPlan {
   }
 
   // Idempotency: an existing SuperAdmin is left untouched, and no password is
-  // needed to re-run the command.
+  // needed to re-run the command. An inactive SuperAdmin is the exception:
+  // a plain `noop` would report success for an account that cannot sign in,
+  // so re-running the bootstrap reactivates it through the promote path.
   if (existingUser && existingUser.isSuperAdmin) {
+    if (existingUser.active === false) {
+      return {
+        action: 'promote',
+        email,
+        userId: existingUser.id,
+        reactivateAccount: true,
+      };
+    }
+
     return { action: 'noop', email, userId: existingUser.id };
   }
 
   if (existingUser) {
     if (input.promoteExistingUser) {
-      return { action: 'promote', email, userId: existingUser.id };
+      return {
+        action: 'promote',
+        email,
+        userId: existingUser.id,
+        reactivateAccount: existingUser.active === false,
+      };
     }
 
     return refuse(

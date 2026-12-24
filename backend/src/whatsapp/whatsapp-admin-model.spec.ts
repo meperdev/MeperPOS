@@ -68,7 +68,7 @@ function buildService(interpret: jest.Mock) {
     // A live account and a live organization, which the gate also requires.
     user: { findFirst: jest.fn().mockResolvedValue({ id: USER_ID }) },
     organization: {
-      findFirst: jest.fn().mockResolvedValue({ status: 'ACTIVE' }),
+      findFirst: jest.fn().mockResolvedValue({ status: 'ACTIVE', plan: 'PRO' }),
     },
   };
   const reports = { generate: jest.fn().mockResolvedValue(report) };

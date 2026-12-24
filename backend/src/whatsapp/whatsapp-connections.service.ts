@@ -1,6 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { createHash } from 'crypto';
-import type { WhatsAppSessionStatus } from '@prisma/client';
+import type { PlanType, WhatsAppSessionStatus } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 
 /** The single central administrative channel; never derived from an organization. */
@@ -37,6 +37,15 @@ export class WhatsAppConnectionsService {
     return this.prisma.whatsAppConnection.findUnique({
       where: { id: connectionId },
     });
+  }
+
+  /** The organization's plan, for the plan-feature gates (spec S10). */
+  async organizationPlan(organizationId: string): Promise<PlanType | null> {
+    const organization = await this.prisma.organization.findUnique({
+      where: { id: organizationId },
+      select: { plan: true },
+    });
+    return organization?.plan ?? null;
   }
 
   getOrCreateCommercial(organizationId: string) {

@@ -41,18 +41,33 @@ export function useSaleByNumber(saleNumber: number) {
   });
 }
 
+/** Where the till is charging: the site, and the register of that site. */
+export interface CreateSaleCheckout {
+  /**
+   * The site the till is charging at: sent only when a site is active (T3g),
+   * and it stays out of the idempotency signature so a retried attempt keeps
+   * its pinned `requestKey`.
+   */
+  checkoutLocationId?: string;
+  /**
+   * The register of that site the till charges at (S13): sent only when the
+   * POS picked one, under the same retry rule.
+   */
+  checkoutCashRegisterId?: string;
+}
+
 /**
  * Records a sale. `posScope` binds the request to the user and tenant the till
  * was rendered for, so a session rotated by another tab cannot charge under a
- * different organization; callers outside the POS pass nothing.
- * `checkoutLocationId` is the site the till is charging at: it is sent only
- * when a site is active (T3g), and it stays out of the idempotency signature so
- * a retried attempt keeps its pinned `requestKey`.
+ * different organization; callers outside the POS pass nothing. `checkout`
+ * names the site and register the till charges at, each only when picked.
  */
 export function useCreateSale(
   posScope?: PosRequestScope,
-  checkoutLocationId?: string,
+  checkout?: CreateSaleCheckout,
 ) {
+  const checkoutLocationId = checkout?.checkoutLocationId;
+  const checkoutCashRegisterId = checkout?.checkoutCashRegisterId;
   const queryClient = useQueryClient();
 
   return useMutation({
@@ -80,6 +95,9 @@ export function useCreateSale(
       const body = {
         ...data,
         ...(checkoutLocationId ? { locationId: checkoutLocationId } : {}),
+        ...(checkoutCashRegisterId
+          ? { cashRegisterId: checkoutCashRegisterId }
+          : {}),
       };
       // No config at all outside the POS: the plain call stays byte-identical.
       return (

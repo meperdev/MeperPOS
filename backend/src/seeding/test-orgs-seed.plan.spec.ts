@@ -80,9 +80,13 @@ describe('test organizations seed plan', () => {
 
     expect(basic.users.length).toBeLessThanOrEqual(limits.maxUsers);
     expect(basic.products.length).toBeLessThanOrEqual(limits.maxProducts);
-    expect(basic.customers.length).toBeLessThanOrEqual(limits.maxCustomers);
+    // Customers are unlimited on BASIC (-1): no ceiling to stay inside.
+    expect(limits.maxCustomers).toBe(-1);
     expect(basic.organization.cashRegisters).toHaveLength(
       limits.maxCashRegisters,
+    );
+    expect(basic.organization.locations.length).toBeLessThanOrEqual(
+      limits.maxLocations,
     );
     expect(
       basic.products.filter((product) => product.type === 'PRODUCT').length,
@@ -308,6 +312,24 @@ describe('test organizations seed plan', () => {
         barcode: `88000000${String(index).padStart(5, '0')}`,
       })),
     );
+
+    expect(() => assertTestOrgsPlan(broken)).toThrow(/BASIC plan limit/);
+  });
+
+  it('rejects a BASIC plan over its locations limit', () => {
+    const broken = structuredClone(buildPlan());
+    const basic = broken.organizations.find(
+      (row) => row.organization.slug === 'prueba-basic',
+    ) as TestOrgPlan;
+    for (let index = 0; index < PLAN_LIMITS.BASIC.maxLocations; index += 1) {
+      basic.organization.locations.push({
+        name: `Sede excedente ${index + 1}`,
+        type: 'STORE',
+        isDefault: false,
+        address: '',
+        phone: '',
+      });
+    }
 
     expect(() => assertTestOrgsPlan(broken)).toThrow(/BASIC plan limit/);
   });

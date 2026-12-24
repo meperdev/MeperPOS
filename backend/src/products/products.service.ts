@@ -40,6 +40,7 @@ import {
 } from '../common/utils/tax.util';
 import { computeSkipTake } from '../common/utils/pagination';
 import { PlanLimitService } from '../plan-limits/plan-limits.service';
+import { PLAN_LIMIT_TRANSACTION_OPTIONS } from '../plan-limits/plan-limits.constants';
 
 /**
  * Why a per-site adjustment is refused by the ledger itself (T22): the move
@@ -357,8 +358,18 @@ export class ProductsService {
 
     // The insert, the site balance its trigger opens and the movement that
     // explains that opening are one write: a failure after the insert must not
-    // leave stock the kárdex never recorded.
+    // leave stock the kárdex never recorded. B4: the quota lock can queue
+    // behind a holder, so the transaction carries the shared lock-wait
+    // budget instead of Prisma's 5s default.
     const product = await this.prisma.$transaction(async (tx) => {
+      // S-05: re-check the quota inside the write transaction, under the
+      // per-organization advisory lock, so two concurrent creates cannot
+      // both take the last slot. The guard alone races.
+      await this.planLimitService.assertCanCreateWithinTx(
+        tx,
+        'products',
+        organizationId,
+      );
       const created = await tx.product.create({
         data: {
           ...rest,
@@ -401,7 +412,7 @@ export class ProductsService {
       }
 
       return created;
-    });
+    }, PLAN_LIMIT_TRANSACTION_OPTIONS);
 
     // A rolled-back opening leaves no product, so the cached plan count is only
     // stale once the write committed.
@@ -1222,6 +1233,10 @@ export class ProductsService {
             })
         : await writeProduct(this.prisma);
 
+    // An edit can change `active` (deactivate/reactivate through update);
+    // the cached count only counts active rows, so refresh on any edit.
+    this.planLimitService.invalidateCache('products', organizationId);
+
     return this.enrichProduct(product);
   }
 
@@ -1241,7 +1256,7 @@ export class ProductsService {
 
     assertReservationCompatible(product, { ...product, active: false });
     try {
-      return await this.prisma.product.update({
+      const deactivated = await this.prisma.product.update({
         where: {
           id,
           organizationId,
@@ -1252,6 +1267,9 @@ export class ProductsService {
         data: { active: false, version: { increment: 1 } },
         include: { category: true },
       });
+      // S-06: deactivating frees a quota slot now, not after the 60s cache.
+      this.planLimitService.invalidateCache('products', organizationId);
+      return deactivated;
     } catch (error) {
       if (
         error instanceof Prisma.PrismaClientKnownRequestError &&
@@ -1279,7 +1297,7 @@ export class ProductsService {
 
     assertReservationCompatible(product, { ...product, active: false });
     try {
-      return await this.prisma.product.delete({
+      const removed = await this.prisma.product.delete({
         where: {
           id,
           organizationId,
@@ -1288,6 +1306,9 @@ export class ProductsService {
           reservedStock: product.reservedStock,
         },
       });
+      // S-06: removing frees a quota slot now, not after the 60s cache.
+      this.planLimitService.invalidateCache('products', organizationId);
+      return removed;
     } catch (error) {
       if (
         error instanceof Prisma.PrismaClientKnownRequestError &&
@@ -1649,11 +1670,36 @@ export class ProductsService {
       return product;
     }
 
-    return this.prisma.product.update({
-      where: { id },
-      data: { active: true },
-      include: { category: true },
-    });
+    // Reactivating consumes a quota slot (S14): re-check the quota inside
+    // the write transaction, under the same advisory lock as creates, so
+    // reactivating at the limit (or racing a create) cannot exceed it. The
+    // cached count is refreshed only after the transaction commits.
+    // The product is re-read under the lock: a concurrent reactivation that
+    // already activated it returns the product instead of a spurious 403.
+    // B10: the lock is held until commit, so a reactivation queued behind
+    // a downgrade needs the shared lock-wait budget, not Prisma's 5s default.
+    const updated = await this.prisma.$transaction(async (tx) => {
+      await this.planLimitService.lockWithinTx(tx, 'products', organizationId);
+      const locked = await tx.product.findFirst({
+        where: { id, organizationId },
+        include: { category: true },
+      });
+      if (locked?.active) {
+        return locked;
+      }
+      await this.planLimitService.assertCanCreateWithinTx(
+        tx,
+        'products',
+        organizationId,
+      );
+      return tx.product.update({
+        where: { id },
+        data: { active: true },
+        include: { category: true },
+      });
+    }, PLAN_LIMIT_TRANSACTION_OPTIONS);
+    this.planLimitService.invalidateCache('products', organizationId);
+    return updated;
   }
 }
 

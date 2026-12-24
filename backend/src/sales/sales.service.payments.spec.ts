@@ -45,6 +45,7 @@ describe('SalesService payment rule (S3)', () => {
     organization: {
       findFirst: jest.fn().mockResolvedValue({
         taxId: '900123456',
+        plan: 'PRO',
         settings: { electronicInvoicing: { enabled: true } },
       }),
     },

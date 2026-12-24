@@ -36,6 +36,7 @@ model Organization {
   status             OrgStatus              @default(TRIAL)
   trialEndsAt        DateTime?
   pastDueAt          DateTime?
+  paidUntil          DateTime?
   billingStatus      BillingStatus          @default(PENDING)
   plan               PlanType               @default(BASIC)
   modules            OrganizationModule[]
@@ -100,6 +101,14 @@ model Location {
   name           String
   type           LocationType @default(STORE)
   isDefault      Boolean      @default(false)
+  /// S11: a site can be inactive (read-only; stock may only leave it).
+  /// The default site is never inactive — enforced by the
+  /// `Location_default_site_active_check` SQL constraint (see the
+  /// `active` migration), not expressible in Prisma.
+  active         Boolean      @default(true)
+  /// S12: set when the plan-choice deactivated this site, so an upgrade
+  /// reactivates exactly the sites the plan deactivated.
+  deactivatedByPlan Boolean   @default(false)
   /// Contact details printed on a receipt: optional, null until an
   /// administrator fills them in.
   address        String?      @db.VarChar(200)
@@ -113,6 +122,7 @@ model Location {
   posLoanSaleIntentOrigins PosLoanSaleIntentOriginSite[]
   transfersFrom  StockTransfer[] @relation("StockTransferOrigin")
   transfersTo    StockTransfer[] @relation("StockTransferDestination")
+  cashRegisters  CashRegister[]
 
   // The partial unique index for the default site and the case-insensitive
   // per-organization name index are defined in SQL.
@@ -512,6 +522,9 @@ model OrganizationSequence {
 model CashRegister {
   id             String       @id @default(uuid())
   organizationId String
+  /// S13: every register belongs to one site of its organization; the
+  /// composite foreign key makes a cross-tenant site unrepresentable.
+  locationId     String
   name           String
   isDefault      Boolean      @default(false)
   active         Boolean      @default(true)
@@ -519,9 +532,14 @@ model CashRegister {
   updatedAt      DateTime     @updatedAt
 
   organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  location       Location     @relation(fields: [locationId, organizationId], references: [id, organizationId], onDelete: Cascade, onUpdate: Restrict)
+  sales          Sale[]
 
-  @@unique([organizationId, name])
+  // Name unique per site (S13); the one-default-per-site partial unique
+  // index is defined in SQL.
+  @@unique([organizationId, locationId, name])
   @@index([organizationId])
+  @@index([locationId, organizationId])
 }
 
 model Category {
@@ -751,6 +769,9 @@ model Sale {
   /// registered without an idempotency key. A replay of the same key and
   /// payload replays this sale instead of charging the customer twice.
   requestKeyHash     String?             @db.VarChar(64)
+  /// S13: the register the sale was charged at; null on legacy sales made
+  /// before registers were recorded (and on sales that named none).
+  cashRegisterId     String?
   organizationId     String
   inventoryMovements InventoryMovement[]
   payments           Payment[]
@@ -758,6 +779,7 @@ model Sale {
   organization       Organization        @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   user               User?               @relation(fields: [userId], references: [id], onDelete: SetNull)
   items              SaleItem[]
+  cashRegister       CashRegister?         @relation(fields: [cashRegisterId], references: [id], onDelete: SetNull)
   posLoanSaleIntent  PosLoanSaleIntent?
   fiscalDocument     FiscalDocument?
   originSite         SaleOriginSite?
@@ -773,6 +795,7 @@ model Sale {
   @@index([organizationId, createdAt, status])
   @@index([organizationId, userId])
   @@index([organizationId, customerId])
+  @@index([organizationId, cashRegisterId])
 }
 
 // Site attribution is stored separately so existing Sale JSON stays unchanged.
@@ -1263,6 +1286,9 @@ model PaymentRecord {
   amount         Decimal          @db.Decimal(10, 2)
   method         PaymentMethod
   date           DateTime
+  periodStart    DateTime
+  periodEnd      DateTime
+  idempotencyKey String
   status         PaymentRecordStatus @default(PENDING)
   createdAt      DateTime         @default(now())
   updatedAt      DateTime         @updatedAt
@@ -1271,6 +1297,7 @@ model PaymentRecord {
 
   @@index([organizationId])
   @@index([organizationId, date])
+  @@unique([organizationId, idempotencyKey])
 }
 
 model ExpenseGroup {

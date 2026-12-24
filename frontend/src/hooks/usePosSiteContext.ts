@@ -15,11 +15,21 @@ export interface PosSite {
   address?: string | null;
   /** A number the cashier can read back to a caller; null until it is set. */
   phone?: string | null;
+  /** S13: the site's active registers, default first; absent on older payloads. */
+  cashRegisters?: Array<{ id: string; name: string; isDefault: boolean }>;
 }
 
 export interface PosSiteContext {
   locations: PosSite[];
   checkoutLocationId: string | null;
+  /**
+   * S11/S12: whether any site accessible to this user currently operates
+   * (active and within the sites limit, or the default). `false` with an
+   * empty `locations` list means the assigned sites are paused — a
+   * different answer than having no assignment at all. Absent on older
+   * payloads.
+   */
+  hasOperationalSite?: boolean;
 }
 
 const noOrganization = () => null;

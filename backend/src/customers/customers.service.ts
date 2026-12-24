@@ -6,9 +6,40 @@ import {
 } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { PlanLimitService } from '../plan-limits/plan-limits.service';
+import { PLAN_LIMIT_TRANSACTION_OPTIONS } from '../plan-limits/plan-limits.constants';
 import { CreateCustomerDto, UpdateCustomerDto } from './dto/customer.dto';
 import { Prisma } from '@prisma/client';
 import { synchronizeLegacyCustomerPlate } from './legacy-customer-plate';
+
+/**
+ * B9: a create that passes its document pre-check can still lose the
+ * race to a concurrent create with the same document in the same
+ * organization; the database then answers P2002 on the unique index
+ * `Customer_organizationId_documentNumber_key`. Only that index maps
+ * to the duplicate-document conflict — a P2002 on any other index
+ * keeps propagating unchanged. Prisma reports the target either as
+ * the index name or as the field list, so both shapes are recognized
+ * (as in `isCashRegisterNameRace`).
+ */
+function isCustomerDocumentRace(error: unknown): boolean {
+  if (
+    !(error instanceof Prisma.PrismaClientKnownRequestError) ||
+    error.code !== 'P2002'
+  ) {
+    return false;
+  }
+  const target = error.meta?.target;
+  if (target === 'Customer_organizationId_documentNumber_key') {
+    return true;
+  }
+  return (
+    Array.isArray(target) &&
+    target.length === 2 &&
+    ['organizationId', 'documentNumber'].every((field) =>
+      target.includes(field),
+    )
+  );
+}
 
 @Injectable()
 export class CustomersService {
@@ -17,9 +48,14 @@ export class CustomersService {
     private planLimitService: PlanLimitService,
   ) {}
 
-  async create(createCustomerDto: CreateCustomerDto, organizationId: string | undefined) {
+  async create(
+    createCustomerDto: CreateCustomerDto,
+    organizationId: string | undefined,
+  ) {
     if (!organizationId) {
-      throw new BadRequestException('Organization ID is required for this operation');
+      throw new BadRequestException(
+        'Organization ID is required for this operation',
+      );
     }
     const { documentNumber } = createCustomerDto;
 
@@ -33,25 +69,51 @@ export class CustomersService {
       );
     }
 
-    const customer = createCustomerDto.placaMoto?.trim()
-      ? await this.prisma.$transaction(
-          async (tx) => {
-            const created = await tx.customer.create({
-              data: { ...createCustomerDto, organizationId },
-            });
-            await synchronizeLegacyCustomerPlate(
-              tx,
-              organizationId,
-              created.id,
-              createCustomerDto.placaMoto,
-            );
-            return created;
-          },
-          { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
-        )
-      : await this.prisma.customer.create({
-          data: { ...createCustomerDto, organizationId },
-        });
+    // S-05/B2: the quota is re-checked inside the write transaction,
+    // under the per-organization advisory lock, so concurrent creates
+    // cannot both take the last slot. This runs in the default
+    // (ReadCommitted) isolation, NOT Serializable: the lock is taken
+    // before the plan/count reads, and ReadCommitted re-snapshots per
+    // statement, so a competing create that commits while this one
+    // waits for the lock is seen by the count and rejected here with
+    // the deterministic plan-limit 403. A Serializable snapshot taken
+    // before the wait would predate that competitor and abort at
+    // commit instead (P2034), after the wasted insert/plate work. The
+    // plate sync needs no Serializable on this path: the vehicle row is
+    // created for this brand-new customer (unique `legacyCustomerId`),
+    // so no existing row is contested — `update` keeps Serializable,
+    // where an existing customer/vehicle pair really can race.
+    // B4: the shared options give the lock wait the downgrade's budget
+    // instead of Prisma's 5s default.
+    const transaction = this.prisma.$transaction(async (tx) => {
+      await this.planLimitService.assertCanCreateWithinTx(
+        tx,
+        'customers',
+        organizationId,
+      );
+      const created = await tx.customer.create({
+        data: { ...createCustomerDto, organizationId },
+      });
+      if (createCustomerDto.placaMoto?.trim()) {
+        await synchronizeLegacyCustomerPlate(
+          tx,
+          organizationId,
+          created.id,
+          createCustomerDto.placaMoto,
+        );
+      }
+      return created;
+    }, PLAN_LIMIT_TRANSACTION_OPTIONS);
+    const customer = await transaction.catch((error: unknown) => {
+      // B9: the document pre-check above ran before the quota lock, so
+      // a concurrent create with the same document can win it first.
+      if (isCustomerDocumentRace(error)) {
+        throw new ConflictException(
+          'Customer with this document number already exists',
+        );
+      }
+      throw error;
+    });
 
     this.planLimitService.invalidateCache('customers', organizationId);
 
@@ -121,9 +183,16 @@ export class CustomersService {
     return customer;
   }
 
-  async findByDocumentNumber(documentNumber: string, organizationId: string | undefined) {
+  async findByDocumentNumber(
+    documentNumber: string,
+    organizationId: string | undefined,
+  ) {
     const customer = await this.prisma.customer.findFirst({
-      where: { documentNumber, ...(organizationId ? { organizationId } : {}), active: true },
+      where: {
+        documentNumber,
+        ...(organizationId ? { organizationId } : {}),
+        active: true,
+      },
     });
 
     return customer;
@@ -135,7 +204,9 @@ export class CustomersService {
     organizationId: string | undefined,
   ) {
     if (!organizationId) {
-      throw new BadRequestException('Organization ID is required for this operation');
+      throw new BadRequestException(
+        'Organization ID is required for this operation',
+      );
     }
     const existingCustomer = await this.prisma.customer.findFirst({
       where: { id, organizationId },
@@ -160,33 +231,39 @@ export class CustomersService {
       }
     }
 
-    if (updateCustomerDto.placaMoto !== undefined) {
-      return this.prisma.$transaction(
-        async (tx) => {
-          const updated = await tx.customer.update({
-            where: { id, organizationId },
+    const updated =
+      updateCustomerDto.placaMoto !== undefined
+        ? await this.prisma.$transaction(
+            async (tx) => {
+              const updatedCustomer = await tx.customer.update({
+                where: { id, organizationId },
+                data: updateCustomerDto,
+              });
+              await synchronizeLegacyCustomerPlate(
+                tx,
+                organizationId,
+                id,
+                updateCustomerDto.placaMoto,
+              );
+              return updatedCustomer;
+            },
+            { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
+          )
+        : await this.prisma.customer.update({
+            where: { id },
             data: updateCustomerDto,
           });
-          await synchronizeLegacyCustomerPlate(
-            tx,
-            organizationId,
-            id,
-            updateCustomerDto.placaMoto,
-          );
-          return updated;
-        },
-        { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
-      );
-    }
-    return this.prisma.customer.update({
-      where: { id },
-      data: updateCustomerDto,
-    });
+
+    // An edit can flip `active`, which is what the cached count counts.
+    this.planLimitService.invalidateCache('customers', organizationId);
+    return updated;
   }
 
   async remove(id: string, organizationId: string | undefined) {
     if (!organizationId) {
-      throw new BadRequestException('Organization ID is required for this operation');
+      throw new BadRequestException(
+        'Organization ID is required for this operation',
+      );
     }
     const customer = await this.prisma.customer.findFirst({
       where: { id, organizationId },
@@ -203,9 +280,12 @@ export class CustomersService {
       );
     }
 
-    return this.prisma.customer.update({
+    const removed = await this.prisma.customer.update({
       where: { id },
       data: { active: false },
     });
+    // S-06: deactivating frees a quota slot now, not after the 60s cache.
+    this.planLimitService.invalidateCache('customers', organizationId);
+    return removed;
   }
 }

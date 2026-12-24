@@ -24,6 +24,7 @@ import {
   type WhatsAppSupervisionSummary,
 } from './whatsapp-supervision.service';
 import { hasEffectiveRole } from '../common/guards/role-hierarchy';
+import { isPlanFeatureAvailable } from '../settings/plan-features';
 
 /**
  * Roles that may read administrative figures from a chat window. Anything else
@@ -452,12 +453,23 @@ export class WhatsAppAdminService {
 
     const organization = await this.prisma.organization.findFirst({
       where: { id: identity.organizationId, active: true },
-      select: { status: true },
+      select: { status: true, plan: true },
     });
     if (!organization) {
       this.logger.warn({
         event: 'whatsapp_admin',
         outcome: 'inactive_organization',
+      });
+      return { status: 'forbidden' };
+    }
+
+    // Spec S10: the assistant is PRO-only. A BASIC organization is refused
+    // with the same indistinguishable `forbidden` as every other refusal,
+    // so the reply still confirms nothing to a stranger.
+    if (!isPlanFeatureAvailable(organization.plan, 'whatsapp')) {
+      this.logger.warn({
+        event: 'whatsapp_admin',
+        outcome: 'plan_not_allowed',
       });
       return { status: 'forbidden' };
     }

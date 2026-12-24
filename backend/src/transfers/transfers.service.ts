@@ -14,7 +14,10 @@ import {
 import { SequenceService } from '../common/sequences/sequence.service';
 import type { RequestUser } from '../common/interfaces/request-user.interface';
 import { applySiteStockDelta } from '../inventory/site-stock';
-import { resolveWritableSiteWithin } from '../locations/authorized-site';
+import {
+  assertOperationalSiteWithin,
+  resolveWritableSiteWithin,
+} from '../locations/authorized-site';
 import { tracksStock } from '../products/product-type.logic';
 import { PrismaService } from '../prisma/prisma.service';
 import type { CancelStockTransferDto } from './dto/cancel-stock-transfer.dto';
@@ -115,17 +118,21 @@ export class TransfersService {
     const items = this.normalizeItems(dto.items);
 
     return this.inSerializable(async (tx) => {
+      // S11: stock may leave an inactive source site, but a transfer never
+      // lands at a non-operational destination.
       const source = await resolveWritableSiteWithin(
         tx,
         user,
         dto.fromLocationId,
+        { allowNonOperational: true },
       );
       const destination = await tx.location.findFirst({
         where: { id: dto.toLocationId, organizationId },
-        select: { id: true },
+        select: { id: true, active: true, isDefault: true },
       });
       // A site of another tenant is indistinguishable from a missing one.
       if (!destination) throw new NotFoundException(DESTINATION_NOT_FOUND);
+      await assertOperationalSiteWithin(tx, organizationId, destination);
 
       // Read every line before moving any stock, so an unknown or untracked
       // product is answered without a partial effect.
@@ -252,10 +259,13 @@ export class TransfersService {
       if (transfer.status !== StockTransferStatus.IN_TRANSIT) {
         throw new ConflictException(NOT_CANCELLABLE);
       }
+      // Cancelling returns the in-transit stock to the origin it left; like
+      // the dispatch itself, that leg may touch a non-operational origin.
       const origin = await resolveWritableSiteWithin(
         tx,
         user,
         transfer.fromLocationId,
+        { allowNonOperational: true },
       );
 
       await this.applyInboundLines(tx, {

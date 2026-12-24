@@ -9,6 +9,8 @@ import userEvent from "@testing-library/user-event";
  */
 const mocks = vi.hoisted(() => ({
   auth: { role: "ADMIN" as string },
+  // Spec S10: WhatsApp is PRO-only; tests flip this per case.
+  billingPlan: "PRO" as "BASIC" | "PRO",
   status: vi.fn(),
   qr: vi.fn(),
   identities: vi.fn(),
@@ -27,6 +29,10 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock("@/contexts/AuthContext", () => ({
   useAuth: () => ({ user: { id: "user-1", role: mocks.auth.role } }),
+}));
+
+vi.mock("@/hooks/useBilling", () => ({
+  useBillingStatus: () => ({ data: { plan: mocks.billingPlan } }),
 }));
 
 vi.mock("@/contexts/ToastContext", () => ({
@@ -96,6 +102,7 @@ describe("WhatsApp settings page", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mocks.auth.role = "ADMIN";
+    mocks.billingPlan = "PRO";
     mocks.status.mockReturnValue(statusState());
     mocks.identities.mockReturnValue(emptyQuery([]));
     mocks.deliveries.mockReturnValue(emptyQuery([]));
@@ -128,6 +135,42 @@ describe("WhatsApp settings page", () => {
 
   afterEach(() => {
     cleanup();
+  });
+
+  // Spec S10: on BASIC every WhatsApp activation reads as PRO-only and is
+  // disabled (the backend enforces it; this is display only).
+  it("shows WhatsApp as available on the Profesional plan and disables activation on BASIC (S10)", () => {
+    mocks.billingPlan = "BASIC";
+    mocks.status.mockReturnValue(statusState("STOPPED"));
+
+    render(<WhatsAppSettingsPage />);
+
+    expect(
+      screen.getByText(/Disponible en el plan Profesional/),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Conectar sesión" }),
+    ).toBeDisabled();
+    expect(
+      screen.getByRole("button", { name: /mostrar qr/i }),
+    ).toBeDisabled();
+    expect(
+      screen.getByRole("button", { name: /solicitar código/i }),
+    ).toBeDisabled();
+    expect(
+      screen.getByRole("button", { name: "Enviar reporte ahora" }),
+    ).toBeDisabled();
+  });
+
+  it("shows no plan notice on a PRO organization (S10)", () => {
+    render(<WhatsAppSettingsPage />);
+
+    expect(
+      screen.queryByText(/Disponible en el plan Profesional/),
+    ).toBeNull();
+    expect(
+      screen.getByRole("button", { name: "Enviar reporte ahora" }),
+    ).not.toBeDisabled();
   });
 
   it("renders the three cards for an administrator", () => {

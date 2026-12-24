@@ -1,4 +1,5 @@
 import {
+  ConflictException,
   ForbiddenException,
   UnprocessableEntityException,
 } from '@nestjs/common';
@@ -245,10 +246,461 @@ describe('MultiSheetImportService', () => {
       expect(usuarios?.planLimitRejected).toBe(true);
       expect(usersService.create).not.toHaveBeenCalled();
       expect(productsService.create).toHaveBeenCalledTimes(1);
-      expect(planLimits.invalidateCache).not.toHaveBeenCalledWith(
-        'users',
+      // The gate evicts the cached users count once to read a fresh one
+      // before deciding; the post-processing invalidation is not reached.
+      expect(
+        planLimits.invalidateCache.mock.calls.filter(
+          (call) => call[0] === 'users' && call[1] === 'org-1',
+        ),
+      ).toHaveLength(1);
+    });
+
+    it('rejects a Productos sheet that would exceed the product quota and writes nothing for that sheet', async () => {
+      planLimits.getLimitStatus.mockImplementation((type: string) =>
+        Promise.resolve(
+          type === 'products'
+            ? ({ current: 99, limit: 100, exceeded: false } as PlanLimitResult)
+            : ({ current: 0, limit: -1, exceeded: false } as PlanLimitResult),
+        ),
+      );
+
+      const buffer = await buildWorkbookBuffer([
+        {
+          name: 'Productos',
+          headers: ['Nombre', 'Precio Venta', 'Stock'],
+          rows: [
+            ['Producto Uno', 5000, 10],
+            ['Producto Dos', 6000, 10],
+          ],
+        },
+        {
+          name: 'Clientes',
+          headers: ['Nombre', 'Tipo de Documento', 'Documento'],
+          rows: [['Cliente Uno', 'CC', '111']],
+        },
+      ]);
+
+      const started = await service.startFullImport(
+        makeFile(buffer),
+        'user-1',
+        'org-1',
+        OrgRole.ADMIN,
+      );
+
+      await flush();
+
+      const status = service.getImportStatus(started.jobId, 'user-1');
+      const productos = status.sheets.find((s) => s.sheetId === 'productos');
+      expect(productos?.status).toBe('REJECTED');
+      expect(productos?.planLimitRejected).toBe(true);
+      expect(productos?.imported).toBe(0);
+      expect(productsService.create).not.toHaveBeenCalled();
+      // Sibling sheets are unaffected, exactly as for usuarios/clientes.
+      expect(customersService.create).toHaveBeenCalledTimes(1);
+    });
+
+    it('imports a Productos sheet whose duplicate and invalid rows push the raw count over the limit but whose real creates fit', async () => {
+      planLimits.getLimitStatus.mockImplementation((type: string) =>
+        Promise.resolve(
+          type === 'products'
+            ? ({ current: 99, limit: 100, exceeded: false } as PlanLimitResult)
+            : ({ current: 0, limit: -1, exceeded: false } as PlanLimitResult),
+        ),
+      );
+
+      const buffer = await buildWorkbookBuffer([
+        {
+          name: 'Productos',
+          headers: ['Nombre', 'SKU', 'Precio Venta', 'Stock'],
+          rows: [
+            ['Producto Uno', 'P-1', 5000, 10],
+            ['Duplicado', 'P-1', 6000, 10],
+            ['Invalido', 'P-2', 'precio-invalido', 10],
+          ],
+        },
+      ]);
+
+      const started = await service.startFullImport(
+        makeFile(buffer),
+        'user-1',
+        'org-1',
+        OrgRole.ADMIN,
+      );
+
+      await flush();
+
+      const status = service.getImportStatus(started.jobId, 'user-1');
+      const productos = status.sheets.find((s) => s.sheetId === 'productos');
+      expect(productos?.status).toBe('COMPLETED');
+      expect(productos?.planLimitRejected).not.toBe(true);
+      expect(productos?.imported).toBe(1);
+      expect(productos?.errors).toBe(2);
+      expect(productos?.rowErrors.map((error) => error.code)).toEqual([
+        'DUPLICATE_SKU',
+        'INVALID_PRICE',
+      ]);
+      expect(productsService.create).toHaveBeenCalledTimes(1);
+    });
+
+    it('does not count a DB-barcode duplicate row in the Productos gate (B1)', async () => {
+      prisma.product.findMany.mockResolvedValue([
+        { sku: 'EXISTING-1', barcode: 'BC-EXIST' },
+      ]);
+      planLimits.getLimitStatus.mockImplementation((type: string) =>
+        Promise.resolve(
+          type === 'products'
+            ? ({ current: 99, limit: 100, exceeded: false } as PlanLimitResult)
+            : ({ current: 0, limit: -1, exceeded: false } as PlanLimitResult),
+        ),
+      );
+      productsService.create.mockImplementation((data: { barcode?: string }) =>
+        data.barcode === 'BC-EXIST'
+          ? Promise.reject(new ConflictException('Barcode already exists'))
+          : Promise.resolve(undefined),
+      );
+      const buffer = await buildWorkbookBuffer([
+        {
+          name: 'Productos',
+          headers: [
+            'Nombre',
+            'SKU',
+            'Codigo de Barras',
+            'Precio Venta',
+            'Stock',
+          ],
+          rows: [
+            ['Dup Barcode Row', 'NEW-1', 'BC-EXIST', 5000, 10],
+            ['Real Row', 'NEW-2', '', 5000, 10],
+          ],
+        },
+      ]);
+      const started = await service.startFullImport(
+        makeFile(buffer),
+        'user-1',
+        'org-1',
+        OrgRole.ADMIN,
+      );
+      await flush();
+      const productos = service
+        .getImportStatus(started.jobId, 'user-1')
+        .sheets.find((s) => s.sheetId === 'productos');
+      expect(productos?.status).toBe('COMPLETED');
+      expect(productos?.planLimitRejected).not.toBe(true);
+      expect(productos?.imported).toBe(1);
+      expect(productos?.rowErrors.map((e) => e.code)).toEqual([
+        'DUPLICATE_BARCODE',
+      ]);
+    });
+
+    it('imports an Usuarios sheet whose in-file duplicate rows would not create but whose real creates fit', async () => {
+      planLimits.getLimitStatus.mockImplementation((type: string) =>
+        Promise.resolve(
+          type === 'users'
+            ? ({ current: 99, limit: 100, exceeded: false } as PlanLimitResult)
+            : ({ current: 0, limit: -1, exceeded: false } as PlanLimitResult),
+        ),
+      );
+
+      const buffer = await buildWorkbookBuffer([
+        {
+          name: 'Usuarios',
+          headers: ['Correo', 'Contraseña', 'Nombre'],
+          rows: [
+            ['new@example.com', 'correct-horse-battery-staple', 'Nuevo'],
+            ['new@example.com', 'correct-horse-battery-staple', 'Duplicado'],
+          ],
+        },
+      ]);
+
+      const started = await service.startFullImport(
+        makeFile(buffer),
+        'user-1',
+        'org-1',
+        OrgRole.ADMIN,
+      );
+      await flush();
+
+      const status = service.getImportStatus(started.jobId, 'user-1');
+      const usuarios = status.sheets.find((s) => s.sheetId === 'usuarios');
+      expect(usuarios?.status).toBe('COMPLETED');
+      expect(usuarios?.planLimitRejected).not.toBe(true);
+      expect(usuarios?.imported).toBe(1);
+      expect(usuarios?.errors).toBe(1);
+      expect(usuarios?.rowErrors.map((e) => e.code)).toEqual([
+        'DUPLICATE_EMAIL',
+      ]);
+      expect(usersService.create).toHaveBeenCalledTimes(1);
+    });
+
+    it('imports a Clientes sheet whose duplicate and invalid rows would not create but whose real creates fit', async () => {
+      planLimits.getLimitStatus.mockImplementation((type: string) =>
+        Promise.resolve(
+          type === 'customers'
+            ? ({ current: 99, limit: 100, exceeded: false } as PlanLimitResult)
+            : ({ current: 0, limit: -1, exceeded: false } as PlanLimitResult),
+        ),
+      );
+
+      const buffer = await buildWorkbookBuffer([
+        {
+          name: 'Clientes',
+          headers: ['Nombre', 'Tipo de Documento', 'Documento'],
+          rows: [
+            ['Cliente Uno', 'CC', '111'],
+            ['Duplicado', 'CC', '111'],
+            ['', 'CC', '222'],
+          ],
+        },
+      ]);
+
+      const started = await service.startFullImport(
+        makeFile(buffer),
+        'user-1',
+        'org-1',
+        OrgRole.ADMIN,
+      );
+
+      await flush();
+
+      const status = service.getImportStatus(started.jobId, 'user-1');
+      const clientes = status.sheets.find((s) => s.sheetId === 'clientes');
+      expect(clientes?.status).toBe('COMPLETED');
+      expect(clientes?.planLimitRejected).not.toBe(true);
+      expect(clientes?.imported).toBe(1);
+      expect(clientes?.errors).toBe(2);
+      expect(customersService.create).toHaveBeenCalledTimes(1);
+    });
+
+    it('rejects a Productos sheet when a stale low cached count hides a full quota', async () => {
+      let cachedCurrent = 0;
+      planLimits.invalidateCache.mockImplementation(() => {
+        cachedCurrent = 100;
+      });
+      planLimits.getLimitStatus.mockImplementation((type: string) =>
+        Promise.resolve(
+          type === 'products'
+            ? ({
+                current: cachedCurrent,
+                limit: 100,
+                exceeded: cachedCurrent >= 100,
+              } as PlanLimitResult)
+            : ({ current: 0, limit: -1, exceeded: false } as PlanLimitResult),
+        ),
+      );
+
+      const buffer = await buildWorkbookBuffer([
+        {
+          name: 'Productos',
+          headers: ['Nombre', 'Precio Venta', 'Stock'],
+          rows: [
+            ['Producto Uno', 5000, 10],
+            ['Producto Dos', 6000, 10],
+          ],
+        },
+      ]);
+
+      const started = await service.startFullImport(
+        makeFile(buffer),
+        'user-1',
+        'org-1',
+        OrgRole.ADMIN,
+      );
+
+      await flush();
+
+      const status = service.getImportStatus(started.jobId, 'user-1');
+      const productos = status.sheets.find((s) => s.sheetId === 'productos');
+      expect(productos?.status).toBe('REJECTED');
+      expect(productos?.planLimitRejected).toBe(true);
+      expect(productos?.planLimitMessage).toBe(
+        'Supera el limite del plan (100/100)',
+      );
+      expect(productos?.imported).toBe(0);
+      expect(productsService.create).not.toHaveBeenCalled();
+    });
+
+    it('reports PLAN_LIMIT_EXCEEDED on the row when a retry arrives at a full quota and creates nothing', async () => {
+      planLimits.getLimitStatus.mockImplementation((type: string) =>
+        Promise.resolve(
+          type === 'customers'
+            ? ({ current: 0, limit: 100, exceeded: false } as PlanLimitResult)
+            : ({ current: 0, limit: -1, exceeded: false } as PlanLimitResult),
+        ),
+      );
+      const buffer = await buildWorkbookBuffer([
+        {
+          name: 'Clientes',
+          headers: ['Nombre', 'Tipo de Documento', 'Documento'],
+          rows: [['', 'CC', '111']],
+        },
+      ]);
+
+      const started = await service.startFullImport(
+        makeFile(buffer),
+        'user-1',
+        'org-1',
+        OrgRole.ADMIN,
+      );
+      await flush();
+
+      let status = service.getImportStatus(started.jobId, 'user-1');
+      expect(status.errorCount).toBe(1);
+
+      planLimits.getLimitStatus.mockImplementation((type: string) =>
+        Promise.resolve(
+          type === 'customers'
+            ? ({ current: 100, limit: 100, exceeded: true } as PlanLimitResult)
+            : ({ current: 0, limit: -1, exceeded: false } as PlanLimitResult),
+        ),
+      );
+      status = await service.retryImportRow(
+        started.jobId,
+        'user-1',
+        {
+          rowIndex: 2,
+          sheetId: 'clientes',
+          correctedData: { name: 'Cliente Corregido' },
+        },
+        OrgRole.ADMIN,
+      );
+
+      expect(customersService.create).not.toHaveBeenCalled();
+      expect(status.status).toBe('COMPLETED');
+      expect(status.importedCount).toBe(0);
+      expect(status.errorCount).toBe(1);
+      const clientes = status.sheets.find((s) => s.sheetId === 'clientes');
+      expect(clientes?.status).toBe('COMPLETED');
+      expect(clientes?.errors).toBe(1);
+      expect(clientes?.rowErrors[0]).toMatchObject({
+        row: 2,
+        code: 'PLAN_LIMIT_EXCEEDED',
+        message: 'Supera el limite del plan',
+        retried: true,
+        retriedSuccess: false,
+      });
+    });
+
+    it('maps a plan-limit throw from create to a PLAN_LIMIT_EXCEEDED row error without rejecting the sheet', async () => {
+      productsService.create.mockRejectedValue(
+        new ForbiddenException({
+          message: 'Plan limit exceeded for products',
+          limit: 100,
+          current: 100,
+          exceeded: true,
+          type: 'products',
+        }),
+      );
+      const buffer = await buildWorkbookBuffer([
+        {
+          name: 'Productos',
+          headers: ['Nombre', 'Precio Venta', 'Stock'],
+          rows: [['Producto Uno', 5000, 10]],
+        },
+      ]);
+
+      const started = await service.startFullImport(
+        makeFile(buffer),
+        'user-1',
+        'org-1',
+        OrgRole.ADMIN,
+      );
+      await flush();
+
+      const status = service.getImportStatus(started.jobId, 'user-1');
+      const productos = status.sheets.find((s) => s.sheetId === 'productos');
+      expect(status.status).toBe('COMPLETED');
+      expect(productos?.status).toBe('COMPLETED');
+      expect(productos?.planLimitRejected).not.toBe(true);
+      expect(productos?.imported).toBe(0);
+      expect(productos?.errors).toBe(1);
+      expect(productos?.rowErrors[0]).toMatchObject({
+        row: 2,
+        code: 'PLAN_LIMIT_EXCEEDED',
+        message: 'Supera el limite del plan',
+      });
+      expect(status.errors[0]).toMatchObject({
+        code: 'PLAN_LIMIT_EXCEEDED',
+        message: 'Supera el limite del plan',
+      });
+    });
+
+    it('maps a plan-limit throw from create on retry to a PLAN_LIMIT_EXCEEDED row error', async () => {
+      const buffer = await buildWorkbookBuffer([
+        {
+          name: 'Clientes',
+          headers: ['Nombre', 'Tipo de Documento', 'Documento'],
+          rows: [['', 'CC', '111']],
+        },
+      ]);
+
+      const started = await service.startFullImport(
+        makeFile(buffer),
+        'user-1',
+        'org-1',
+        OrgRole.ADMIN,
+      );
+      await flush();
+
+      customersService.create.mockRejectedValue(
+        new ForbiddenException({
+          message: 'Plan limit exceeded for customers',
+          limit: 100,
+          current: 100,
+          exceeded: true,
+          type: 'customers',
+        }),
+      );
+      const status = await service.retryImportRow(
+        started.jobId,
+        'user-1',
+        {
+          rowIndex: 2,
+          sheetId: 'clientes',
+          correctedData: { name: 'Cliente Corregido' },
+        },
+        OrgRole.ADMIN,
+      );
+
+      expect(customersService.create).toHaveBeenCalledTimes(1);
+      expect(status.status).toBe('COMPLETED');
+      expect(status.importedCount).toBe(0);
+      expect(status.errorCount).toBe(1);
+      const clientes = status.sheets.find((s) => s.sheetId === 'clientes');
+      expect(clientes?.status).toBe('COMPLETED');
+      expect(clientes?.rowErrors[0]).toMatchObject({
+        row: 2,
+        code: 'PLAN_LIMIT_EXCEEDED',
+        message: 'Supera el limite del plan',
+        retried: true,
+        retriedSuccess: false,
+      });
+    });
+
+    it('invalidates the products plan cache after a processed productos sheet', async () => {
+      const buffer = await buildWorkbookBuffer([
+        {
+          name: 'Productos',
+          headers: ['Nombre', 'Precio Venta', 'Stock'],
+          rows: [['Producto Uno', 5000, 10]],
+        },
+      ]);
+
+      const started = await service.startFullImport(
+        makeFile(buffer),
+        'user-1',
+        'org-1',
+        OrgRole.ADMIN,
+      );
+
+      await flush();
+
+      const status = service.getImportStatus(started.jobId, 'user-1');
+      expect(status.sheets[0]?.status).toBe('COMPLETED');
+      expect(planLimits.invalidateCache).toHaveBeenCalledWith(
+        'products',
         'org-1',
       );
+      expect(productsService.create).toHaveBeenCalledTimes(1);
     });
 
     it('invalidates the users plan cache after a processed usuarios sheet', async () => {
@@ -545,7 +997,9 @@ describe('MultiSheetImportService', () => {
     });
     expect(status.errors[0]).not.toHaveProperty('mappedData');
     expect(status).not.toHaveProperty('fileName');
-    expect(status.recentEvents.every((event) => !event.message.includes(marker))).toBe(true);
+    expect(
+      status.recentEvents.every((event) => !event.message.includes(marker)),
+    ).toBe(true);
     expect(recordDiagnostic).toHaveBeenCalledWith(
       expect.objectContaining({ jobId: started.jobId, row: 2 }),
       expect.any(Error),
@@ -558,7 +1012,9 @@ describe('MultiSheetImportService', () => {
       protectedDiagnostics,
       'recordProtectedDiagnostic',
     );
-    (service as any).parseWorkbook = jest.fn().mockRejectedValue(new Error(marker));
+    (service as any).parseWorkbook = jest
+      .fn()
+      .mockRejectedValue(new Error(marker));
 
     await expect(
       service.startFullImport(
@@ -568,9 +1024,14 @@ describe('MultiSheetImportService', () => {
         OrgRole.ADMIN,
         'request-multi-2',
       ),
-    ).rejects.toMatchObject({ message: 'The import file could not be processed' });
+    ).rejects.toMatchObject({
+      message: 'The import file could not be processed',
+    });
     expect(recordDiagnostic).toHaveBeenCalledWith(
-      expect.objectContaining({ boundary: 'multi-sheet-import-parser', requestId: 'request-multi-2' }),
+      expect.objectContaining({
+        boundary: 'multi-sheet-import-parser',
+        requestId: 'request-multi-2',
+      }),
       expect.any(Error),
     );
   });

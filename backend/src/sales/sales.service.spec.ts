@@ -45,6 +45,7 @@ describe('SalesService', () => {
     organization: {
       findFirst: jest.fn().mockResolvedValue({
         taxId: '900123456',
+        plan: 'PRO',
         settings: { electronicInvoicing: { enabled: true } },
       }),
     },
@@ -2078,6 +2079,7 @@ describe('SalesService fiscal document emission', () => {
     organization: {
       findFirst: jest.fn().mockResolvedValue({
         taxId: '900123456',
+        plan: 'PRO',
         settings: { electronicInvoicing: { enabled: true } },
       }),
     },
@@ -2250,6 +2252,7 @@ describe('SalesService fiscal document emission', () => {
     const tx = prime();
     tx.organization.findFirst.mockResolvedValue({
       taxId: null,
+      plan: 'PRO',
       settings: { electronicInvoicing: { enabled: true } },
     });
 
@@ -2275,6 +2278,24 @@ describe('SalesService fiscal document emission', () => {
     expect(tx.fiscalDocument.create).not.toHaveBeenCalled();
   });
 
+  // Spec S10: a BASIC organization whose stored flag says invoicing is on
+  // still sells, with no fiscal document — exactly like an org that never
+  // activated it. The stored setting is not migrated away.
+  it('completes with no fiscal document on a BASIC organization whose stored flag is on (S10)', async () => {
+    const tx = prime();
+    tx.organization.findFirst.mockResolvedValue({
+      taxId: '900123456',
+      plan: 'BASIC',
+      settings: { electronicInvoicing: { enabled: true } },
+    });
+
+    const sale = await service.create(dto(), 'user-1', 'org-1');
+
+    expect(sale).toMatchObject({ id: 'sale-new', saleNumber: 77 });
+    expect(tx.saleItem.create).toHaveBeenCalledTimes(1);
+    expect(tx.fiscalDocument.create).not.toHaveBeenCalled();
+  });
+
   it('reads the activation flag and the issuer NIT inside the sale transaction', async () => {
     const tx = prime();
 
@@ -2282,7 +2303,7 @@ describe('SalesService fiscal document emission', () => {
 
     expect(tx.organization.findFirst).toHaveBeenCalledWith({
       where: { id: 'org-1' },
-      select: { settings: true, taxId: true },
+      select: { settings: true, plan: true, taxId: true },
     });
   });
 

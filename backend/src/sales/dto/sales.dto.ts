@@ -105,6 +105,21 @@ export class CreateSaleDto {
   @IsOptional()
   customerId?: string;
 
+  /**
+   * S13: the register of the sale's site the till charges at. Optional for
+   * legacy callers; when given it must be active, of this organization and
+   * of the sale's operational site, or the sale is rejected whole.
+   */
+  @ApiPropertyOptional({ example: 'uuid-cash-register-id' })
+  @Transform(({ obj, key }) => (obj[key] === null ? undefined : obj[key]), {
+    toClassOnly: true,
+  })
+  @IsString()
+  @MaxLength(64)
+  @IsNotEmpty()
+  @IsOptional()
+  cashRegisterId?: string;
+
   @ApiProperty({ type: [CheckoutSaleItemDto] })
   @IsArray()
   @ValidateNested({ each: true })

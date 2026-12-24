@@ -1,4 +1,5 @@
 import type { OrgRole } from '@prisma/client';
+import type { LimitType } from '../plan-limits/plan-limits.constants';
 
 /** The closed set of alert categories the feed may return. */
 export type AlertCategory = 'billing' | 'limits' | 'stock' | 'loans' | 'tasks';
@@ -47,7 +48,7 @@ export interface AlertSignals {
   now: Date;
   organization: AlertOrganization | null;
   limits: Array<{
-    type: 'users' | 'products' | 'customers' | 'cashRegisters';
+    type: LimitType;
     current: number;
     limit: number;
     exceeded: boolean;

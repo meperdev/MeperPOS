@@ -1,12 +1,15 @@
-import { NotFoundException } from '@nestjs/common';
+import { ConflictException, NotFoundException } from '@nestjs/common';
 import { CustomersService } from './customers.service';
 import {
   setupTwoOrgFixture,
   type TwoOrgFixture,
 } from '../testing/two-org-fixture';
 
-// Minimal mock for the dependency not under test (only invalidateCache is used)
-const planLimitServiceMock = {};
+// Minimal mock for the dependency not under test
+const planLimitServiceMock = {
+  assertCanCreateWithinTx: jest.fn().mockResolvedValue(undefined),
+  invalidateCache: jest.fn(),
+};
 
 describe('CustomersService — Integration (Query Isolation)', () => {
   let prisma: TwoOrgFixture['prisma'];
@@ -86,6 +89,44 @@ describe('CustomersService — Integration (Query Isolation)', () => {
 
     const paged = await service.findAll(fixture.orgAId, 2, 10);
     expect(paged.data).toHaveLength(0);
+  });
+
+  // B9: two concurrent creates with the same document in one org both
+  // pass the pre-check; the loser must get the duplicate-document 409,
+  // never a P2002 500, and exactly one row survives.
+  it('concurrent same-document creates: one wins, loser gets the duplicate-document 409, one row (B9)', async () => {
+    for (let round = 0; round < 3; round++) {
+      const raceDocument = `INT-DOC-RACE-${Date.now()}-${round}`;
+      const dto = {
+        name: 'Race Customer',
+        documentType: 'CC',
+        documentNumber: raceDocument,
+      };
+
+      const results = await Promise.allSettled([
+        service.create(dto, fixture.orgAId),
+        service.create(dto, fixture.orgAId),
+      ]);
+
+      const fulfilled = results.filter((r) => r.status === 'fulfilled');
+      const rejected = results.filter(
+        (r): r is PromiseRejectedResult => r.status === 'rejected',
+      );
+      expect(fulfilled).toHaveLength(1);
+      expect(rejected).toHaveLength(1);
+      const reason: unknown = rejected[0]?.reason;
+      expect(reason).toBeInstanceOf(ConflictException);
+      if (reason instanceof ConflictException) {
+        expect(reason.message).toContain(
+          'Customer with this document number already exists',
+        );
+      }
+
+      const rows = await prisma.customer.count({
+        where: { organizationId: fixture.orgAId, documentNumber: raceDocument },
+      });
+      expect(rows).toBe(1);
+    }
   });
 
   it('cross-org update is denied and the foreign row stays unchanged', async () => {
