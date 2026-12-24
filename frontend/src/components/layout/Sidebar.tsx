@@ -33,6 +33,7 @@ import { useClockNow } from "@/components/layout/use-clock-now";
 import { useTheme } from "@/contexts/ThemeContext";
 import { useSidebar } from "@/contexts/SidebarContext";
 import { cn, safeGetItem, safeSetItem } from "@/lib/utils";
+import { lockScroll } from "@/lib/scroll-lock";
 import { APP_NAME, RAIL_FLYOUT_GAP } from "@/lib/constants";
 import {
   filterNavItems,
@@ -147,14 +148,8 @@ export function Sidebar() {
   }, [isMobileMenuOpen, closeMobileMenu]);
 
   useEffect(() => {
-    if (isMobileMenuOpen) {
-      document.body.style.overflow = "hidden";
-    } else {
-      document.body.style.overflow = "unset";
-    }
-    return () => {
-      document.body.style.overflow = "unset";
-    };
+    if (!isMobileMenuOpen) return;
+    return lockScroll();
   }, [isMobileMenuOpen]);
 
 

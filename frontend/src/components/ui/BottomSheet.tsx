@@ -12,6 +12,7 @@ import {
 import { createPortal } from "react-dom";
 import { X } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { lockScroll } from "@/lib/scroll-lock";
 
 /** Fraction of its own height a drag has to cover before letting go dismisses. */
 const DISMISS_RATIO = 0.3;
@@ -57,35 +58,6 @@ function hasReducedMotion() {
  */
 function usePrefersReducedMotion() {
   return useSyncExternalStore(subscribeToReducedMotion, hasReducedMotion, () => false);
-}
-
-/*
- * One page-level counter for every open sheet. Two overlays can be open at once
- * (a sheet opened from a dialog), and the inner one closing must not hand the
- * page its scroll back while the outer one still covers it. The value the page
- * had before the first lock is what gets restored, so a lock owned by something
- * else — a Modal — survives ours.
- */
-let bodyScrollLocks = 0;
-let overflowBeforeLock: string | null = null;
-
-function lockBodyScroll(): () => void {
-  if (bodyScrollLocks === 0) {
-    overflowBeforeLock = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
-  }
-  bodyScrollLocks += 1;
-
-  let released = false;
-  return () => {
-    if (released) return;
-    released = true;
-    bodyScrollLocks = Math.max(0, bodyScrollLocks - 1);
-    if (bodyScrollLocks === 0) {
-      document.body.style.overflow = overflowBeforeLock || "unset";
-      overflowBeforeLock = null;
-    }
-  };
 }
 
 export interface BottomSheetProps {
@@ -162,7 +134,7 @@ export function BottomSheet({
 
   useEffect(() => {
     if (!isOpen) return;
-    return lockBodyScroll();
+    return lockScroll();
   }, [isOpen]);
 
   // Escape belongs to the topmost surface. A nested control that closes on it

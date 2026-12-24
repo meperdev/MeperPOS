@@ -4,6 +4,7 @@ import { useEffect, useId, useRef, useState } from "react";
 import { X } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { shouldAutoFocusTextInput } from "@/lib/input-focus";
+import { lockScroll } from "@/lib/scroll-lock";
 import { useBelowSmViewport, useVisualViewport } from "@/hooks/useVisualViewport";
 
 /** Drag distance that commits a sheet dismissal. */
@@ -32,8 +33,8 @@ interface ModalProps {
 /**
  * Open dialogs, innermost last. Several can be open at once (a dialog opened
  * from inside another), and every one listens on `document`; only the top one
- * may trap focus, handle Tab and Escape or own the page scroll, otherwise two
- * traps keep pulling focus from each other forever.
+ * may trap focus or handle Tab and Escape, otherwise two traps keep pulling
+ * focus from each other forever.
  */
 const openDialogs: symbol[] = [];
 const isTopDialog = (token: symbol) =>
@@ -72,24 +73,14 @@ export function Modal({
 
   // Registered before the focus and Escape effects below, so a dialog opened
   // from inside another is already the top one when its handlers first run.
-  // The page stays locked while any dialog is open, not just this one.
   useEffect(() => {
     if (!isOpen) return;
     openDialogs.push(token);
-    // Hiding the overflow removes the scrollbar and widens the page behind the
-    // dialog: hold its space. A dialog over another finds no scrollbar to hold.
-    const scrollbar = window.innerWidth - document.documentElement.clientWidth;
-    if (openDialogs.length === 1 && scrollbar > 0) {
-      document.body.style.paddingRight = `${scrollbar}px`;
-    }
-    document.body.style.overflow = "hidden";
+    const unlock = lockScroll();
     return () => {
       const index = openDialogs.indexOf(token);
       if (index !== -1) openDialogs.splice(index, 1);
-      if (openDialogs.length === 0) {
-        document.body.style.overflow = "unset";
-        document.body.style.paddingRight = "";
-      }
+      unlock();
     };
   }, [isOpen, token]);
 
