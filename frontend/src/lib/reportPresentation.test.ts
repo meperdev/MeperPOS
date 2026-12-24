@@ -11,6 +11,7 @@ import {
   normalizeReportPeriod,
   reportPeriodPresets,
   safeDecimalNumber,
+  formatReportPercent,
   topProductsByGrossProfit,
   visiblePaymentMethods,
 } from "./reportPresentation";
@@ -20,6 +21,14 @@ describe("report presentation contract", () => {
   it("converts valid Decimal strings only for display", () => {
     expect(safeDecimalNumber("100000.25")).toBe(100000.25);
     expect(safeDecimalNumber("not-a-decimal")).toBe(0);
+  });
+
+  it("writes percentages with one es-CO decimal and a dash without a value", () => {
+    expect(formatReportPercent(45.3)).toBe("45,3%");
+    expect(formatReportPercent(100)).toBe("100,0%");
+    expect(formatReportPercent(-12.25)).toBe("-12,3%");
+    expect(formatReportPercent(null)).toBe("—");
+    expect(formatReportPercent(undefined)).toBe("—");
   });
 
   it("uses daily buckets for short ranges and monthly buckets for long ranges", () => {

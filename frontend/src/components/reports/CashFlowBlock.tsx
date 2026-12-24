@@ -27,13 +27,13 @@ export function CashFlowBlock({ query }: { query: ReportQuery<CashFlowReport> })
       emptyText="Sin movimientos de caja en el período."
     >
       <div className="space-y-3">
-        <div className="grid grid-cols-2 gap-px overflow-hidden rounded-lg border border-border/60 bg-border/60">
+        <div className="-mx-3 grid grid-cols-2 gap-px bg-border/60">
           <div className="bg-card px-3 py-2.5">
             <div className="flex items-center gap-2">
               <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-success" />
               <p className="text-[13px] text-muted-foreground">Plata que entró</p>
             </div>
-            <p className="mt-1 truncate text-lg font-semibold tracking-tight text-foreground tabular-nums">
+            <p className="mt-1 whitespace-nowrap text-lg font-semibold tracking-tight text-foreground tabular-nums">
               {formatReportMoney(data?.collections.total)}
             </p>
           </div>
@@ -42,7 +42,7 @@ export function CashFlowBlock({ query }: { query: ReportQuery<CashFlowReport> })
               <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-warning" />
               <p className="text-[13px] text-muted-foreground">Plata que salió</p>
             </div>
-            <p className="mt-1 truncate text-lg font-semibold tracking-tight text-foreground tabular-nums">
+            <p className="mt-1 whitespace-nowrap text-lg font-semibold tracking-tight text-foreground tabular-nums">
               {formatReportMoney(data?.expensePayments.total)}
             </p>
           </div>

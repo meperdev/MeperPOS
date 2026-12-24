@@ -90,7 +90,7 @@ export function CustomersBlock({
       bodyClassName="p-0"
     >
       <div className="overflow-x-auto">
-        <Table className="min-w-[420px]">
+        <Table>
           <TableHeader>
             <TableRow>
               <TableCell as="th" className="px-4 py-2">Cliente</TableCell>
@@ -105,15 +105,21 @@ export function CustomersBlock({
           <tbody>
             {ranking.rows.map((customer) => (
               <TableRow key={customer.customerId}>
-                <TableCell className="px-4 py-2">
-                  <span className="truncate text-sm font-medium text-foreground">
+                <TableCell className="w-full max-w-0 px-4 py-2">
+                  <span
+                    className="block truncate text-sm font-medium text-foreground"
+                    title={customer.customerName}
+                  >
                     {customer.customerName}
                   </span>
                 </TableCell>
                 <TableCell numeric className="px-4 py-2 text-sm text-muted-foreground">
                   {customer.totalSales}
                 </TableCell>
-                <TableCell numeric className="px-4 py-2 text-sm font-semibold text-foreground">
+                <TableCell
+                  numeric
+                  className="whitespace-nowrap px-4 py-2 text-sm font-semibold text-foreground"
+                >
                   {formatCurrency(customer.totalRevenue)}
                 </TableCell>
               </TableRow>

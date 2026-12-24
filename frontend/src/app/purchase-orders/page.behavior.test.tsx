@@ -7,7 +7,7 @@ const { authState, urlState, listState, routerPush, usePurchaseOrdersMock } =
   vi.hoisted(() => ({
     authState: { role: "ADMIN" },
     urlState: { params: new URLSearchParams() },
-    listState: { orders: [] as unknown[] },
+    listState: { orders: [] as unknown[], failed: false, refetch: vi.fn() },
     routerPush: vi.fn(),
     usePurchaseOrdersMock: vi.fn(),
   }));
@@ -36,6 +36,14 @@ vi.mock("@/components/ui/Select", () => ({
 vi.mock("@/hooks/usePurchaseOrders", () => ({
   usePurchaseOrders: (params: unknown) => {
     usePurchaseOrdersMock(params);
+    if (listState.failed) {
+      return {
+        data: undefined,
+        isLoading: false,
+        isError: true,
+        refetch: listState.refetch,
+      };
+    }
     return {
       data: {
         data: listState.orders,
@@ -110,8 +118,8 @@ describe("Purchase orders date filters on narrow screens", () => {
 
   it("puts the two date inputs in a two-column grid that cannot overflow the filter card", () => {
     render(<PurchaseOrdersPage />);
-    const from = screen.getByLabelText("Fecha inicial");
-    const to = screen.getByLabelText("Fecha final");
+    const from = screen.getByLabelText("Desde");
+    const to = screen.getByLabelText("Hasta");
     // Input wraps its <input> in its own block, so the shared grid is the nearest ancestor.
     const wrapper = from.closest<HTMLElement>(".grid")!;
 
@@ -120,6 +128,18 @@ describe("Purchase orders date filters on narrow screens", () => {
     expect(wrapper).toHaveClass("sm:flex", "sm:w-auto");
     for (const input of [from, to]) {
       expect(input).toHaveClass("min-w-0", "w-full");
+    }
+  });
+
+  it("names each date filter with a visible label tied to its input", () => {
+    render(<PurchaseOrdersPage />);
+
+    for (const text of ["Desde", "Hasta"]) {
+      const label = screen.getByText(text, { selector: "label" });
+      const input = screen.getByLabelText(text);
+      expect(input).toHaveAttribute("type", "date");
+      expect(label).toHaveAttribute("for", input.id);
+      expect(input).not.toHaveAttribute("aria-label");
     }
   });
 });
@@ -142,7 +162,7 @@ describe("Purchase orders status filter from the URL", () => {
     expect(usePurchaseOrdersMock).toHaveBeenCalledWith(
       expect.objectContaining({ status: "OPEN", page: 1 }),
     );
-    expect(screen.getByRole("button", { name: /limpiar/i })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Limpiar" })).toBeTruthy();
   });
 
   it("opens filtered to the overdue orders when the link asks for status=OVERDUE", () => {
@@ -255,5 +275,102 @@ describe("Purchase orders list — the order itself opens the detail", () => {
     const row = screen.getByRole("button", { name: "Ver orden OC-1" });
     expect(row.tagName).toBe("TR");
     expect(row).toHaveAttribute("tabindex", "0");
+  });
+});
+
+describe("Purchase orders list — empty and failed", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    urlState.params = new URLSearchParams();
+  });
+
+  afterEach(() => {
+    listState.failed = false;
+    urlState.params = new URLSearchParams();
+    cleanup();
+  });
+
+  it("offers to clear the filters when they leave nothing to show", async () => {
+    const user = userEvent.setup();
+    urlState.params = new URLSearchParams("status=OPEN");
+    render(<PurchaseOrdersPage />);
+
+    expect(
+      screen.getByText("Sin resultados para los filtros aplicados"),
+    ).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "Limpiar filtros" }));
+
+    expect(usePurchaseOrdersMock).toHaveBeenLastCalledWith(
+      expect.objectContaining({ status: undefined, page: 1 }),
+    );
+    expect(screen.getByText("No hay órdenes de compra registradas")).toBeTruthy();
+  });
+
+  it("offers nothing to clear on a truly empty list", () => {
+    render(<PurchaseOrdersPage />);
+
+    expect(screen.getByText("No hay órdenes de compra registradas")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /limpiar/i })).toBeNull();
+  });
+
+  it("shows the failed request with a retry instead of an empty list", async () => {
+    const user = userEvent.setup();
+    listState.failed = true;
+    render(<PurchaseOrdersPage />);
+
+    expect(
+      screen.getByText("No se pudieron cargar las órdenes de compra."),
+    ).toBeTruthy();
+    expect(screen.queryByText("No hay órdenes de compra registradas")).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Reintentar" }));
+    expect(listState.refetch).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("Purchase orders table", () => {
+  beforeEach(() => {
+    window.localStorage.setItem("meperpos:view-mode:purchase-orders", "table");
+    listState.orders = [
+      {
+        id: "po-1",
+        orderNumber: 1,
+        supplierId: "s-1",
+        supplier: { id: "s-1", name: "Proveedor Andino" },
+        createdById: "u-1",
+        status: "PENDING",
+        total: 123456789,
+        createdAt: "2026-04-19T09:00:00.000Z",
+        updatedAt: "2026-04-19T09:00:00.000Z",
+      },
+    ];
+  });
+
+  afterEach(() => {
+    listState.orders = [];
+    window.localStorage.removeItem("meperpos:view-mode:purchase-orders");
+    cleanup();
+  });
+
+  it("ends at its last row", () => {
+    render(<PurchaseOrdersPage />);
+
+    const card = screen.getByRole("table").parentElement!.parentElement!;
+    expect(card).toHaveClass("rounded-xl");
+    expect(card).not.toHaveClass("flex-1");
+  });
+
+  it("aligns the money column as a number and centres the badge in its row", () => {
+    render(<PurchaseOrdersPage />);
+
+    const header = screen.getByRole("columnheader", { name: "Total" });
+    expect(header).toHaveAttribute("scope", "col");
+    expect(header).toHaveClass("text-right", "tabular-nums");
+
+    const row = screen.getByRole("button", { name: "Ver orden OC-1" });
+    expect(row.lastElementChild).toHaveClass("text-right", "tabular-nums");
+
+    // An inline badge sits on the text baseline, above the row's centre.
+    const badgeCell = screen.getByText("Pendiente").closest("td")!;
+    expect(badgeCell.firstElementChild).toHaveClass("flex", "items-center");
   });
 });

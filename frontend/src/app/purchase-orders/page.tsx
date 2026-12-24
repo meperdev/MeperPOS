@@ -40,7 +40,6 @@ import {
 import {
   Plus,
   ClipboardList,
-  Truck,
 } from "lucide-react";
 import {
   cn,
@@ -112,32 +111,10 @@ function receptionProgress(order: PurchaseOrder): {
   return { ordered, received, percentage };
 }
 
-/** The amounts row keeps one column per figure it actually carries. */
-function amountGridColumns(count: number): string {
-  if (count >= 3) return "grid-cols-3";
-  if (count === 2) return "grid-cols-2";
-  return "grid-cols-1";
-}
-
-/** One centered figure inside the card's amounts row. */
-function AmountCell({ label, value }: { label: string; value: string }) {
-  return (
-    <div className="min-w-0 px-1 text-center">
-      <p className="text-xs text-muted-foreground">{label}</p>
-      <p
-        className="mt-0.5 truncate text-sm font-semibold text-foreground tabular-nums"
-        title={value}
-      >
-        {value}
-      </p>
-    </div>
-  );
-}
-
 /**
  * One purchase order as a scannable card: the supplier and its number up top,
- * how much of it already arrived, the money and volume figures, and the dates
- * that make the order legible without opening it.
+ * the total, how much of the order already arrived, and the dates that make it
+ * legible without opening it.
  */
 function PurchaseOrderCard({
   order,
@@ -174,58 +151,63 @@ function PurchaseOrderCard({
       ? formatDate(order.sentAt)
       : null;
 
-  const amounts = [
-    {
-      label: "Total compra",
-      value: formatCurrency(toFiniteNumber(order.total)),
-    },
-    ...(order.items
-      ? [
-          {
-            label: "Productos",
-            value: order.items.length.toLocaleString("es-CO"),
-          },
-        ]
-      : []),
-    ...(progress
-      ? [
-          {
-            label: "Unidades",
-            value: progress.ordered.toLocaleString("es-CO"),
-          },
-        ]
-      : []),
-  ];
+  // The settled strip says it was received, so the badge would say it twice.
+  const stripSaysReceived = fullyReceived && order.status === "RECEIVED";
+  const productCount = order.items?.length;
+  // The progress line states the units; only the strip that replaces it does not.
+  const summary =
+    productCount === undefined
+      ? null
+      : [
+          `${productCount.toLocaleString("es-CO")} ${productCount === 1 ? "producto" : "productos"}`,
+          ...(fullyReceived
+            ? [`${progress.ordered.toLocaleString("es-CO")} und.`]
+            : []),
+        ].join(" · ");
 
   return (
     <div
       {...activationProps(onOpen, `Ver orden OC-${order.orderNumber}`)}
       className="group flex h-full cursor-pointer flex-col gap-3 rounded-xl border border-border/70 bg-card p-4 shadow-2xs transition-colors hover:border-border focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 focus-visible:ring-offset-1 focus-visible:ring-offset-background active:bg-muted/60"
     >
-      <div className="flex items-start justify-between gap-2">
-        <div className="flex min-w-0 items-center gap-2.5">
-          <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-border/70 bg-muted/50 text-muted-foreground">
-            <Truck className="h-4 w-4" aria-hidden="true" />
-          </span>
-          <div className="min-w-0">
-            <p className="truncate text-sm font-semibold leading-tight text-foreground">
-              {order.supplier?.name ?? "Sin proveedor"}
-            </p>
-            <p className="id-text mt-0.5 text-[13px] text-muted-foreground">
-              OC-{order.orderNumber}
-            </p>
-          </div>
+      <div>
+        <p
+          className="line-clamp-2 break-words text-sm font-semibold leading-tight text-foreground"
+          title={order.supplier?.name}
+        >
+          {order.supplier?.name ?? "Sin proveedor"}
+        </p>
+        <div className="mt-1 flex flex-wrap items-center gap-2">
+          <p className="id-text text-[13px] text-muted-foreground">
+            OC-{order.orderNumber}
+          </p>
+          {!stripSaysReceived && (
+            <PurchaseOrderStatusBadge
+              status={order.status}
+              sent={Boolean(order.sentAt)}
+              overdue={overdue}
+            />
+          )}
         </div>
-        <PurchaseOrderStatusBadge
-          status={order.status}
-          sent={Boolean(order.sentAt)}
-          overdue={overdue}
-        />
       </div>
 
-      {/* Received against ordered; the bar reads at a glance what the numbers
-          of the amounts row then state exactly. A fully received order replaces
-          it with the shared settled strip at the same height. */}
+      <div className="flex flex-wrap items-end justify-between gap-x-3 gap-y-1">
+        <div>
+          <p className="text-xs text-muted-foreground">Total compra</p>
+          <p className="whitespace-nowrap text-xl font-semibold text-foreground tabular-nums">
+            {formatCurrency(toFiniteNumber(order.total))}
+          </p>
+        </div>
+        {summary && (
+          <p className="text-[13px] text-muted-foreground tabular-nums">
+            {summary}
+          </p>
+        )}
+      </div>
+
+      {/* Received against ordered: the bar reads at a glance what the line under
+          it states exactly. A fully received order replaces both with the shared
+          settled strip at the same height. */}
       {progress &&
         (fullyReceived ? (
           <SettledStrip
@@ -259,22 +241,12 @@ function PurchaseOrderCard({
                 Recibido {progress.percentage}%
               </span>
               <span className="truncate text-xs font-semibold text-foreground tabular-nums">
-                {progress.received} de {progress.ordered} und.
+                {progress.received.toLocaleString("es-CO")} de{" "}
+                {progress.ordered.toLocaleString("es-CO")} und.
               </span>
             </div>
           </div>
         ))}
-
-      <div
-        className={cn(
-          "grid divide-x divide-border/60",
-          amountGridColumns(amounts.length),
-        )}
-      >
-        {amounts.map((cell) => (
-          <AmountCell key={cell.label} label={cell.label} value={cell.value} />
-        ))}
-      </div>
 
       <div className="mt-auto border-t border-border/60 pt-3">
         <dl className="grid grid-cols-2 gap-x-3 gap-y-1.5">
@@ -287,23 +259,25 @@ function PurchaseOrderCard({
               {createdLabel}
             </dd>
           </div>
-          <div className="min-w-0">
-            <dt className="flex items-center gap-1 text-xs text-muted-foreground">
-              {deliveryLabel}
-              {overdue && (
-                <span className="font-semibold text-danger-text">Vencida</span>
-              )}
-            </dt>
-            <dd
-              className={cn(
-                "mt-0.5 truncate text-xs font-medium",
-                overdue ? "text-danger-text" : "text-foreground",
-              )}
-              title={deliveryValueLong ?? undefined}
-            >
-              {deliveryValue ?? "—"}
-            </dd>
-          </div>
+          {deliveryValue && (
+            <div className="min-w-0">
+              <dt className="flex items-center gap-1 text-xs text-muted-foreground">
+                {deliveryLabel}
+                {overdue && (
+                  <span className="font-semibold text-danger-text">Vencida</span>
+                )}
+              </dt>
+              <dd
+                className={cn(
+                  "mt-0.5 truncate text-xs font-medium",
+                  overdue ? "text-danger-text" : "text-foreground",
+                )}
+                title={deliveryValueLong ?? undefined}
+              >
+                {deliveryValue}
+              </dd>
+            </div>
+          )}
         </dl>
         {order.notes && (
           <p
@@ -456,27 +430,33 @@ function PurchaseOrdersContent() {
                 }))}
               />
               {/* Two equal tracks on phones so neither date can push past the card edge. */}
-              <div className="grid w-full grid-cols-2 gap-2 sm:flex sm:w-auto sm:items-center sm:gap-1.5">
-                <Input
-                  type="date"
-                  value={dateFrom}
-                  onChange={(e) => {
-                    setPage(1);
-                    setDateFrom(e.target.value);
-                  }}
-                  className="min-w-0 w-full sm:w-40"
-                  aria-label="Fecha inicial"
-                />
-                <Input
-                  type="date"
-                  value={dateTo}
-                  onChange={(e) => {
-                    setPage(1);
-                    setDateTo(e.target.value);
-                  }}
-                  className="min-w-0 w-full sm:w-40"
-                  aria-label="Fecha final"
-                />
+              <div className="grid w-full grid-cols-2 gap-2 sm:flex sm:w-auto sm:items-center">
+                {(
+                  [
+                    ["po-date-from", "Desde", dateFrom, setDateFrom],
+                    ["po-date-to", "Hasta", dateTo, setDateTo],
+                  ] as const
+                ).map(([id, label, value, setValue]) => (
+                  // The label sits above its field on phones: beside it, the date would be cut.
+                  <div key={id} className="min-w-0 sm:flex sm:items-center sm:gap-2">
+                    <label
+                      htmlFor={id}
+                      className="mb-1 block text-[13px] font-medium text-muted-foreground sm:mb-0"
+                    >
+                      {label}
+                    </label>
+                    <Input
+                      id={id}
+                      type="date"
+                      value={value}
+                      onChange={(e) => {
+                        setPage(1);
+                        setValue(e.target.value);
+                      }}
+                      className="min-w-0 w-full sm:w-36"
+                    />
+                  </div>
+                ))}
               </div>
 
               {hasFilters && <FilterClearButton onClick={clearFilters} />}
@@ -506,26 +486,27 @@ function PurchaseOrdersContent() {
             retryLabel="Reintentar"
             onRetry={() => void refetch()}
           />
+        ) : orders.length === 0 && hasFilters ? (
+          <div className="flex flex-col items-center gap-2">
+            <EmptyState
+              icon={<ClipboardList className="w-5 h-5 text-muted-foreground" />}
+              title="Sin resultados para los filtros aplicados"
+              subtitle="Prueba cambiando el rango de fechas, proveedor o estado."
+            />
+            <FilterClearButton label="Limpiar filtros" onClick={clearFilters} />
+          </div>
         ) : orders.length === 0 ? (
           <EmptyState
             icon={<ClipboardList className="w-5 h-5 text-muted-foreground" />}
-            title={
-              hasFilters
-                ? "Sin resultados para los filtros aplicados"
-                : "No hay órdenes de compra registradas"
-            }
-            subtitle={
-              hasFilters
-                ? "Prueba cambiando el rango de fechas, proveedor o estado."
-                : "Crea tu primera orden de compra para abastecer inventario."
-            }
+            title="No hay órdenes de compra registradas"
+            subtitle="Crea tu primera orden de compra para abastecer inventario."
           />
         ) : (
           <>
             {viewMode === "table" ? (
               <div
                 className={cn(
-                  "w-full rounded-xl border border-border/70 bg-card shadow-2xs overflow-hidden flex-1",
+                  "w-full rounded-xl border border-border/70 bg-card shadow-2xs overflow-hidden",
                   COLLECTION_CONTENT_ENTER_CLASSES,
                   COLLECTION_PENDING_CLASSES,
                   isFetching && COLLECTION_PENDING_OPACITY_CLASS,
@@ -539,7 +520,7 @@ function PurchaseOrdersContent() {
                         <TableCell as="th">Proveedor</TableCell>
                         <TableCell as="th">Fecha</TableCell>
                         <TableCell as="th">Estado</TableCell>
-                        <TableCell as="th" className="text-right">
+                        <TableCell as="th" numeric>
                           Total
                         </TableCell>
                       </TableRow>
@@ -570,13 +551,16 @@ function PurchaseOrdersContent() {
                             </span>
                           </TableCell>
                           <TableCell>
-                            <PurchaseOrderStatusBadge
-                              status={order.status}
-                              sent={Boolean(order.sentAt)}
-                              overdue={Boolean(order.overdue)}
-                            />
+                            {/* `flex`, not inline: an inline badge sits on the text baseline, above the row's center. */}
+                            <div className="flex items-center">
+                              <PurchaseOrderStatusBadge
+                                status={order.status}
+                                sent={Boolean(order.sentAt)}
+                                overdue={Boolean(order.overdue)}
+                              />
+                            </div>
                           </TableCell>
-                          <TableCell className="text-right">
+                          <TableCell numeric>
                             <span className="text-sm font-semibold text-foreground tabular-nums">
                               {formatCurrency(order.total)}
                             </span>

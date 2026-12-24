@@ -66,10 +66,14 @@ export function ExpenseCard({
   const remaining = Math.max(total - paidSum, 0);
   const percentage = paidPercentage(total, paidSum);
   // A salida with nothing left to pay reads settled: the bar has nothing to say,
-  // so it becomes one muted line. The status field can lag behind the payments
-  // table, hence the percentage check.
+  // so it becomes one muted line, which replaces the status badge too. The status
+  // field can lag behind the payments table, hence the percentage check.
   const settled = expense.status === "PAID" || percentage >= 100;
   const lastPaymentDate = settled ? latestPaymentDate(expense.payments) : null;
+  const paidOn = lastPaymentDate ? formatDateShort(lastPaymentDate) : null;
+  // "Fecha" already prints the expense day; the strip only adds a different one.
+  const paidOnAnotherDay =
+    paidOn !== null && paidOn !== formatDateShort(expense.date);
   const hasBalance = remaining > 0;
   const name = expenseName(expense);
   const groupName = expense.label?.group?.name;
@@ -90,7 +94,7 @@ export function ExpenseCard({
             {expense.label?.name ?? "Salida general"}
           </p>
         </div>
-        <ExpenseStatusBadge status={expense.status} />
+        {!settled && <ExpenseStatusBadge status={expense.status} />}
       </div>
 
       {/* Two lines are reserved whether the description fills them or not, so a
@@ -107,8 +111,8 @@ export function ExpenseCard({
       {settled ? (
         <SettledStrip
           testId="expense-settled-line"
-          label="Pagado completo"
-          date={lastPaymentDate ? formatDateShort(lastPaymentDate) : null}
+          label={paidOnAnotherDay ? "Pagado el" : "Pagado completo"}
+          date={paidOnAnotherDay ? paidOn : null}
         />
       ) : (
         <div>
@@ -132,7 +136,7 @@ export function ExpenseCard({
             </span>
             <span
               className={cn(
-                "truncate text-xs font-semibold tabular-nums",
+                "whitespace-nowrap text-xs font-semibold tabular-nums",
                 hasBalance ? "text-warning-text" : "text-muted-foreground",
               )}
             >
@@ -145,12 +149,14 @@ export function ExpenseCard({
       {/* One symmetric row: the supplier can truncate in its own cell without
           pushing the date, or the footer, around. */}
       <dl className="grid grid-cols-2 divide-x divide-border/60">
-        <div className="min-w-0 px-3 first:pl-0">
-          <dt className="text-xs text-muted-foreground">Proveedor</dt>
-          <dd className="mt-0.5 truncate text-[13px] font-medium text-foreground">
-            {expense.supplier?.name ?? "—"}
-          </dd>
-        </div>
+        {expense.supplier && (
+          <div className="min-w-0 px-3 first:pl-0">
+            <dt className="text-xs text-muted-foreground">Proveedor</dt>
+            <dd className="mt-0.5 truncate text-[13px] font-medium text-foreground">
+              {expense.supplier.name}
+            </dd>
+          </div>
+        )}
         <div className="min-w-0 px-3 first:pl-0">
           <dt className="text-xs text-muted-foreground">Fecha</dt>
           <dd

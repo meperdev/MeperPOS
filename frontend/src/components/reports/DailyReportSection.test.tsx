@@ -139,6 +139,21 @@ describe("Hoy (daily report)", () => {
     expect(twoGrid.className).not.toContain("md:grid-cols-3");
   });
 
+  it("divides the pulse and the pending groups without boxing them inside the card", () => {
+    const { container } = renderSection();
+
+    const pulse = screen.getByText("Ventas del día").closest(".gap-px")!;
+    for (const node of [pulse, ...container.querySelectorAll("[data-pending-group]")]) {
+      expect(node).not.toHaveClass("border");
+      expect(node.getAttribute("class")).not.toMatch(/(^| )rounded-/);
+    }
+    // The chips keep their marks.
+    for (const chip of container.querySelectorAll("[data-pending-chip]")) {
+      expect(chip).toHaveClass("border", "rounded-md");
+      expect(chip.querySelector("[data-severity]")).not.toBeNull();
+    }
+  });
+
   it("renders each pending item as a chip with its key value and a status dot", () => {
     renderSection();
 

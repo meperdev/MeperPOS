@@ -15,7 +15,6 @@ function renderFilter(overrides: Partial<Parameters<typeof PeriodFilter>[0]> = {
       presets={presets}
       startDate={presets[2].startDate}
       endDate={presets[2].endDate}
-      appliedLabel="1 mar 2026 - 15 mar 2026"
       onChange={onChange}
       {...overrides}
     />,
@@ -49,6 +48,17 @@ describe("filtro de período", () => {
     expect(screen.getByRole("button", { name: "Este mes" })).toHaveAttribute(
       "aria-pressed",
       "true",
+    );
+  });
+
+  it("names a window only when the server adjusted the requested one", () => {
+    renderFilter();
+    expect(screen.queryByText(/Período aplicado/)).toBeNull();
+    cleanup();
+
+    renderFilter({ adjustedLabel: "1 mar 2026 - 10 mar 2026" });
+    expect(screen.getByText(/Período aplicado/)).toHaveTextContent(
+      "Período aplicado: 1 mar 2026 - 10 mar 2026",
     );
   });
 
