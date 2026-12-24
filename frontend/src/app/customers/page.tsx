@@ -72,6 +72,16 @@ const segmentConfig: Record<string, { variant: "primary" | "default"; label: str
 /** Table view: a dense list keeps the page it always had. */
 const TABLE_PAGE_SIZE = 10;
 
+/** A group of the customer form under its quiet title. */
+function FormSection({ title, children }: { title: string; children: React.ReactNode }) {
+  return (
+    <div role="group" aria-label={title} className="space-y-3 border-t border-border/60 pt-3 first:border-t-0 first:pt-0">
+      <h3 className="text-[13px] font-semibold text-muted-foreground">{title}</h3>
+      {children}
+    </div>
+  );
+}
+
 function CustomerAvatar({ name }: { name: string }) {
   const initials = name
     .split(" ")
@@ -637,18 +647,46 @@ export default function CustomersPage() {
 
       <Modal isOpen={canCreate && showModal} onClose={() => setShowModal(false)} title={editingCustomer ? "Editar cliente" : "Nuevo cliente"} size="md">
         <form onSubmit={handleSubmit} className="space-y-4">
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <Input label="Nombre" value={formData.name || ""} onChange={(e) => setFormData({ ...formData, name: e.target.value })} required className="sm:col-span-2" />
-            <Select label="Tipo de documento" value={formData.documentType || "CC"} onChange={(value) => setFormData({ ...formData, documentType: value })} options={[{ value: "CC", label: "Cédula de ciudadanía" }, { value: "NIT", label: "NIT" }, { value: "CE", label: "Cédula de extranjería" }, { value: "TI", label: "Tarjeta de identidad" }]} />
-            <Input label="Número de documento" value={formData.documentNumber || ""} onChange={(e) => setFormData({ ...formData, documentNumber: e.target.value })} required />
-            <Input label="Teléfono" value={formData.phone || ""} onChange={(e) => setFormData({ ...formData, phone: e.target.value })} />
-            <Input label="Email" type="email" value={formData.email || ""} onChange={(e) => setFormData({ ...formData, email: e.target.value })} />
-            <Input label="Dirección" value={formData.address || ""} onChange={(e) => setFormData({ ...formData, address: e.target.value })} />
-            <Select label="Segmento" value={formData.segment || "OCCASIONAL"} onChange={(value) => setFormData({ ...formData, segment: value as Customer["segment"] })} options={[{ value: "OCCASIONAL", label: "Ocasional" }, { value: "FREQUENT", label: "Frecuente" }, { value: "VIP", label: "VIP" }, { value: "INACTIVE", label: "Inactivo" }]} />
-            <Input label="Referencia" value={formData.referencia || ""} onChange={(e) => setFormData({ ...formData, referencia: e.target.value })} />
-            {vehiclesEnabled && <div><Input label="Placa de la moto" value={formData.placaMoto || ""} onChange={(e) => setFormData({ ...formData, placaMoto: e.target.value })} /><p className="mt-1 text-[13px] text-muted-foreground">Placa anterior; se conserva por compatibilidad.</p></div>}
-          </div>
-          {vehiclesEnabled && editingCustomer && <CustomerVehicles key={editingCustomer.id} customerId={editingCustomer.id} />}
+          <FormSection title="Datos personales">
+            <Input label="Nombre" value={formData.name || ""} onChange={(e) => setFormData({ ...formData, name: e.target.value })} required />
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <Select label="Tipo de documento" value={formData.documentType || "CC"} onChange={(value) => setFormData({ ...formData, documentType: value })} options={[{ value: "CC", label: "Cédula de ciudadanía" }, { value: "NIT", label: "NIT" }, { value: "CE", label: "Cédula de extranjería" }, { value: "TI", label: "Tarjeta de identidad" }]} />
+              <Input label="Número de documento" value={formData.documentNumber || ""} onChange={(e) => setFormData({ ...formData, documentNumber: e.target.value })} required />
+            </div>
+          </FormSection>
+          <FormSection title="Contacto">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <Input label="Teléfono" value={formData.phone || ""} onChange={(e) => setFormData({ ...formData, phone: e.target.value })} />
+              <Input label="Email" type="email" value={formData.email || ""} onChange={(e) => setFormData({ ...formData, email: e.target.value })} />
+              <div className="sm:col-span-2">
+                <Input label="Dirección" value={formData.address || ""} onChange={(e) => setFormData({ ...formData, address: e.target.value })} />
+              </div>
+            </div>
+          </FormSection>
+          <FormSection title="Clasificación">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <Select label="Segmento" value={formData.segment || "OCCASIONAL"} onChange={(value) => setFormData({ ...formData, segment: value as Customer["segment"] })} options={[{ value: "OCCASIONAL", label: "Ocasional" }, { value: "FREQUENT", label: "Frecuente" }, { value: "VIP", label: "VIP" }, { value: "INACTIVE", label: "Inactivo" }]} />
+              <Input label="Referencia" value={formData.referencia || ""} onChange={(e) => setFormData({ ...formData, referencia: e.target.value })} />
+            </div>
+          </FormSection>
+          {/* Vehicles need a saved customer: a new one records its single plate. */}
+          {vehiclesEnabled && !editingCustomer && (
+            <FormSection title="Vehículos">
+              <Input label="Placa de la moto" value={formData.placaMoto || ""} onChange={(e) => setFormData({ ...formData, placaMoto: e.target.value })} />
+            </FormSection>
+          )}
+          {vehiclesEnabled && editingCustomer && (
+            <CustomerVehicles key={editingCustomer.id} customerId={editingCustomer.id}>
+              {/* The old single plate, only for who already has one; it stays
+                  while being edited and is saved with the customer. */}
+              {editingCustomer.placaMoto && (
+                <div>
+                  <Input label="Placa de la moto" value={formData.placaMoto || ""} onChange={(e) => setFormData({ ...formData, placaMoto: e.target.value })} />
+                  <p className="mt-1 text-[13px] text-muted-foreground">Placa anterior; se conserva por compatibilidad.</p>
+                </div>
+              )}
+            </CustomerVehicles>
+          )}
           <div className="flex flex-col sm:flex-row gap-2 justify-end pt-3.5 border-t border-border/60">
             <Button type="button" variant="secondary" onClick={() => setShowModal(false)} className="w-full sm:w-auto">Cancelar</Button>
             <Button type="submit" loading={createCustomer.isPending || updateCustomer.isPending} className="w-full sm:w-auto">{editingCustomer ? "Actualizar" : "Crear"}</Button>
