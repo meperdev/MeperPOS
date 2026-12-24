@@ -85,10 +85,10 @@ Constraints (project rules, they win over any skill default):
 - [x] T5b (S12, S13): sales. Route: worker. Commits 02690b8e.
 - [x] T5c (S12, S14): customers. Route: worker. Commits 4b8a4176.
 - [x] T5d (S12, S15, S16): suppliers and categories. Route: worker. Commits 0d63dd98.
-- [ ] T6a (S12, S19): purchase orders list. Route: worker. Status: in progress.
-- [ ] T6b (S12, S20): purchase order detail and form. Route: worker. Status: in progress.
-- [ ] T6c (S12, S21): expenses. Route: worker. Status: in progress.
-- [ ] T6d (S22): reports. Route: worker. Status: in progress.
+- [x] T6a (S12, S19): purchase orders list. Route: worker. Commit b1b55904.
+- [x] T6b (S12, S20): purchase order detail and form. Route: worker. Commit bb48098e.
+- [x] T6c (S12, S21): expenses. Route: worker. Commit 1bc150df.
+- [x] T6d (S22): reports. Route: worker. Commit c2cc5013.
 - [ ] T7 (S2): inventory. Status: pending.
 - [ ] T8 (S2): tasks, payroll, loans, employees, transfers. Status: pending.
 - [ ] T9 (S2): POS, locations, settings, admin. Status: blocked until `feat/suscripciones-cierre` is merged into master.
@@ -116,3 +116,5 @@ Constraints (project rules, they win over any skill default):
 - L19 (verification of T5a): counting, order and release of the scroll lock met; `Table` scope met. Known and older than this branch: below 1024px with a classic scrollbar the fixed top and tab bars still widen 15px behind a dialog, and going back leaves an open receipt on the new page. Found and fixed: "Siguiente" could get stuck in table view when rows differ in height (36d9c413).
 - L20 (bug in production, fixed): purchase order lines joined `subtotal` and `taxAmount` as text ($ 91.200 read $ 912.000). Own commit here and own branch `fix/purchase-order-line-total` from master.
 - L21 (evidence for S19-S22): `/tmp/ui-mejoras/shots/compras-antes` and `/tmp/ui-mejoras/shots/t6-antes`.
+- L22 (T6, parent review on screen at 1440, 1280, 1024 and 390): no table overflows; amounts and suppliers whole. The first launch of the workers was cut by a crash of the host process; the second reused the tests it had left. Full suite 2630 passed. Primary action for received or cancelled orders is "Repetir pedido" (worker's reading of S20, kept).
+- L23 (session fix, own branch `fix/session-transient-refresh`, 90410268): independent verifier met R1-R4 and found no way to duplicate or lose a sale. The login form no longer waits for retries. Pending: native review. Found, older than the fix and not changed: a non-POS write from a stale tab can be sent as another user who signed in in a second tab (`lib/api.ts` refresh-and-retry); proposed to the user as its own change.
