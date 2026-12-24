@@ -502,4 +502,49 @@ describe("useResponsivePageSize in table view", () => {
     settle();
     expect(result.current.pageSize).toBe(6);
   });
+
+  it("keeps one page size while the rows of each page differ in height", () => {
+    // Inventory at 1024px: 61px rows on one page, 85px ones on the next. Sizing
+    // from the first row changed `limit` on every page turn, the page was
+    // remapped, and "Siguiente" never got past page 2.
+    setViewportHeight(1000);
+    const scene = mountTable({ top: 260, headerHeight: 40, rowHeight: 61, footerHeight: 64 });
+    const { result } = renderHook(() => useResponsivePageSize(optionsFor(null, { enabled: false })));
+    const showRows = (...heights: number[]) => {
+      const body = scene.wrapper.querySelector("tbody")!;
+      body.replaceChildren(
+        ...heights.map((height) => {
+          const row = document.createElement("tr");
+          row.getBoundingClientRect = rect({ width: 1200, top: 300, height });
+          return row;
+        }),
+      );
+      act(() => result.current.tableRef(null));
+      act(() => result.current.tableRef(scene.wrapper));
+      settle();
+      return result.current.pageSize;
+    };
+    act(() => result.current.footerRef(scene.footer));
+
+    // 620px: 10 rows of 61px, or 7 of the tallest, wherever it sits in the page.
+    expect(showRows(61, 61)).toBe(10);
+    expect(showRows(61, 85)).toBe(7);
+    expect(showRows(61, 61)).toBe(7);
+  });
+
+  it("does not take the message row of an empty table for a tall row", () => {
+    setViewportHeight(1000);
+    const scene = mountTable({ top: 260, headerHeight: 40, rowHeight: 240, footerHeight: 64 });
+    const message = document.createElement("td");
+    message.colSpan = 5;
+    scene.row.appendChild(message);
+    const { result } = renderHook(() => useResponsivePageSize(optionsFor(null, { enabled: false })));
+    act(() => {
+      result.current.tableRef(scene.wrapper);
+      result.current.footerRef(scene.footer);
+    });
+    settle();
+    // 620px / 53px, the fallback row height.
+    expect(result.current.pageSize).toBe(11);
+  });
 });

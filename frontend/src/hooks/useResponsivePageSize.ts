@@ -125,6 +125,7 @@ export function useResponsivePageSize({
     rows: Math.max(1, minRows),
   }));
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const tallestRowRef = useRef({ width: 0, height: 0 });
 
   const containerRef = useCallback((element: HTMLElement | null) => {
     setContainer(element);
@@ -245,9 +246,18 @@ export function useResponsivePageSize({
     const measure = () => {
       const box = table.getBoundingClientRect();
       if (!(box.width > 0)) return;
-      const rowHeight =
-        table.querySelector("tbody tr")?.getBoundingClientRect().height ||
-        FALLBACK_TABLE_ROW_HEIGHT;
+      // Rows differ in height from page to page, and a new size remaps the page:
+      // following each one would move the reader on every turn. The tallest row
+      // seen at this width decides, so the size settles after the first pages.
+      if (tallestRowRef.current.width !== box.width) tallestRowRef.current = { width: box.width, height: 0 };
+      tallestRowRef.current.height = Math.max(
+        tallestRowRef.current.height,
+        ...Array.from(table.querySelectorAll<HTMLTableRowElement>("tbody tr"))
+          // A cell across the columns is a message, not a row of the list.
+          .filter((row) => !(row.cells[0]?.colSpan > 1))
+          .map((row) => row.getBoundingClientRect().height),
+      );
+      const rowHeight = tallestRowRef.current.height || FALLBACK_TABLE_ROW_HEIGHT;
       const headerHeight =
         table.querySelector("thead")?.getBoundingClientRect().height ||
         FALLBACK_TABLE_HEADER_HEIGHT;
