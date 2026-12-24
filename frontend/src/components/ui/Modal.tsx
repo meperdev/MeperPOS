@@ -76,11 +76,20 @@ export function Modal({
   useEffect(() => {
     if (!isOpen) return;
     openDialogs.push(token);
+    // Hiding the overflow removes the scrollbar and widens the page behind the
+    // dialog: hold its space. A dialog over another finds no scrollbar to hold.
+    const scrollbar = window.innerWidth - document.documentElement.clientWidth;
+    if (openDialogs.length === 1 && scrollbar > 0) {
+      document.body.style.paddingRight = `${scrollbar}px`;
+    }
     document.body.style.overflow = "hidden";
     return () => {
       const index = openDialogs.indexOf(token);
       if (index !== -1) openDialogs.splice(index, 1);
-      if (openDialogs.length === 0) document.body.style.overflow = "unset";
+      if (openDialogs.length === 0) {
+        document.body.style.overflow = "unset";
+        document.body.style.paddingRight = "";
+      }
     };
   }, [isOpen, token]);
 

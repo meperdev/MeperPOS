@@ -469,3 +469,42 @@ describe("a dialog opened from inside another", () => {
     expect(document.body.style.overflow).toBe("hidden");
   });
 });
+
+describe("page width while a dialog is open", () => {
+  const scrollbar = 15;
+
+  afterEach(() => {
+    cleanup();
+    vi.restoreAllMocks();
+    document.body.style.paddingRight = "";
+  });
+
+  it("fills the space the scrollbar leaves, and gives it back with the last dialog", () => {
+    vi.spyOn(document.documentElement, "clientWidth", "get").mockImplementation(() =>
+      document.body.style.overflow === "hidden" ? window.innerWidth : window.innerWidth - scrollbar,
+    );
+    const dialogs = (outer: boolean, inner: boolean) => (
+      <>
+        <Modal isOpen={outer} onClose={() => {}} title="Primero">uno</Modal>
+        <Modal isOpen={inner} onClose={() => {}} title="Segundo">dos</Modal>
+      </>
+    );
+
+    const { rerender } = render(dialogs(true, false));
+    expect(document.body.style.paddingRight).toBe("15px");
+    rerender(dialogs(true, true));
+    expect(document.body.style.paddingRight).toBe("15px");
+    rerender(dialogs(false, true));
+    expect(document.body.style.paddingRight).toBe("15px");
+    rerender(dialogs(false, false));
+    expect(document.body.style.paddingRight).toBe("");
+  });
+
+  it("adds nothing when the page has no scrollbar", () => {
+    vi.spyOn(document.documentElement, "clientWidth", "get").mockReturnValue(window.innerWidth);
+
+    render(<Modal isOpen onClose={() => {}} title="Primero">uno</Modal>);
+
+    expect(document.body.style.paddingRight).toBe("");
+  });
+});
