@@ -151,6 +151,17 @@ vi.mock("@/components/pos/PaymentConfirmationModal", () => ({
         <button
           type="button"
           onClick={() =>
+            onPaymentMethodChange([
+              { type: "CASH", amount: total },
+              { type: "TRANSFER", amount: total / 2 },
+            ])
+          }
+        >
+          Efectivo completo y transferencia parcial
+        </button>
+        <button
+          type="button"
+          onClick={() =>
             onPaymentMethodChange([{ type: "CASH", amount: 1000 }])
           }
         >
@@ -2089,6 +2100,8 @@ describe("POS behavior evidence (#19, #18)", () => {
     expect(second.requestKey).not.toBe(first.requestKey);
   });
 
+  // S49: the stand-in's transfer alone covers this total, so the cash is still
+  // the payment left over.
   it("refuses a mixed payment that overpays with a tender the sale does not need (S3)", async () => {
     useProductsMock.mockReturnValue({
       data: { data: [makeProduct("1", "Producto Checkout")], meta: { total: 1, page: 1, limit: 20, totalPages: 1 } },
@@ -2113,6 +2126,33 @@ describe("POS behavior evidence (#19, #18)", () => {
       );
     });
     expect(createSaleMutateMock).not.toHaveBeenCalled();
+  });
+
+  it("sends a bill that covers the total next to a transfer, with change (S49)", async () => {
+    useProductsMock.mockReturnValue({
+      data: { data: [makeProduct("1", "Producto Checkout")], meta: { total: 1, page: 1, limit: 20, totalPages: 1 } },
+      isLoading: false,
+      isFetching: false,
+    });
+
+    render(<POSPage />);
+
+    await userEvent.click(screen.getByRole("button", { name: "Producto Checkout" }));
+    await userEvent.click(screen.getByRole("button", { name: /finalizar venta/i }));
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Efectivo completo y transferencia parcial" }, { timeout: 3000 }),
+    );
+    await userEvent.click(screen.getByRole("button", { name: /confirmar pago/i }));
+
+    await waitFor(() =>
+      expect(createSaleMutateMock).toHaveBeenCalledWith(expect.objectContaining({
+        payments: [
+          { method: "CASH", amount: 1000 },
+          { method: "TRANSFER", amount: 500 },
+        ],
+      })),
+    );
+    expect(toastState.error).not.toHaveBeenCalled();
   });
 
   it.each([

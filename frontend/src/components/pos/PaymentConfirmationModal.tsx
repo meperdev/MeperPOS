@@ -129,17 +129,20 @@ export function PaymentConfirmationModal({
   const remaining = remainingCents / 100;
 
   // Mirrors SalesService.create: only cash can return change, and on a
-  // positive total every tender must be needed to cover the total.
+  // positive total card and transfer together must stay below it (S49).
+  const nonCashCents = tenders.reduce(
+    (sum, method) =>
+      method.type === "CASH" ? sum : sum + toCheckoutCents(method.amount),
+    0,
+  );
   const paymentProblem =
     overpaidCents <= 0
       ? null
       : !tenders.some((method) => method.type === "CASH")
         ? "Las tarjetas y transferencias no dan cambio"
-        : tenders.some((method) =>
-              totalCents > 0
-                ? toCheckoutCents(method.amount) <= overpaidCents
-                : method.type !== "CASH",
-            )
+        : (totalCents > 0
+              ? nonCashCents >= totalCents
+              : nonCashCents > 0)
           ? "Sobra un pago: con los demás métodos ya se cubre el total"
           : null;
   const change = overpaidCents > 0 && !paymentProblem ? overpaidCents / 100 : 0;
@@ -369,7 +372,7 @@ export function PaymentConfirmationModal({
                 </span>
               </div>
             )}
-            <div className="flex justify-between text-lg font-semibold pt-2 border-t border-border">
+            <div className="flex justify-between text-2xl font-semibold pt-2 border-t border-border">
               <span className="text-foreground">Total</span>
               <span className="text-primary-text tabular-nums">{formatCheckoutAmount(total)}</span>
             </div>
@@ -388,7 +391,7 @@ export function PaymentConfirmationModal({
               </div>
             )}
             {change > 0 && (
-              <div className="flex justify-between text-lg font-semibold text-success-text pt-2 border-t border-border">
+              <div className="flex justify-between rounded-md bg-success-text/10 px-2 py-1 text-xl font-semibold text-success-text">
                 <span>Cambio</span>
                 <span className="tabular-nums">{formatCheckoutAmount(change)}</span>
               </div>

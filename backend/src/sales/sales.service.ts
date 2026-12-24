@@ -489,11 +489,10 @@ export class SalesService {
     }
 
     // An overpaid sale hands money back, and change only leaves the drawer as
-    // cash: a card or a transfer can never return it. On a positive total every
-    // tender must also be needed. A tender that can be dropped while the rest
-    // covers the total would create an artificial overpayment (S3: cash 112.931 plus a
-    // 100.000 transfer on a 112.931 total used to be accepted as a 212.931
-    // payment). Change is the overpaid amount itself, in cents.
+    // cash: a card or a transfer can never return it. So on a positive total
+    // card and transfer together must stay below it (S49): if they already
+    // cover it, the cash is left over. A tender of zero next to change is
+    // refused too. Change is the overpaid amount itself, in cents.
     const overpaidCents = paidCents - totalCents;
     if (overpaidCents > 0) {
       if (!payments.some((p) => p.method === 'CASH')) {
@@ -501,9 +500,15 @@ export class SalesService {
           `Change (${overpaidCents / 100}) can only be handed back in cash: card and transfer payments never return change`,
         );
       }
+      const nonCashCents = payments.reduce(
+        (sum, p) => (p.method === 'CASH' ? sum : sum + p.cents),
+        0,
+      );
       // With nothing to collect (SEC-015), only cash may be handed back.
       const unneeded = payments.find((p) =>
-        totalCents > 0 ? p.cents <= overpaidCents : p.method !== 'CASH',
+        totalCents > 0
+          ? p.cents === 0 || (p.method === 'CASH' && nonCashCents >= totalCents)
+          : p.method !== 'CASH',
       );
       if (unneeded) {
         throw new BadRequestException(
