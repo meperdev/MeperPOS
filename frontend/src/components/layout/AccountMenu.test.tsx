@@ -107,7 +107,7 @@ describe("AccountMenu", () => {
 
     expect(labels).toEqual([
       "Mi perfil",
-      "Historial de alertas",
+      "Notificaciones",
       "Configuración",
       "Cerrar sesión",
     ]);
@@ -139,7 +139,7 @@ describe("AccountMenu", () => {
     openMenu();
 
     fireEvent.click(
-      screen.getByRole("menuitem", { name: "Historial de alertas" }),
+      screen.getByRole("menuitem", { name: "Notificaciones" }),
     );
 
     expect(pushMock).toHaveBeenCalledWith("/alerts");

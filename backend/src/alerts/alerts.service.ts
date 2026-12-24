@@ -16,6 +16,7 @@ import { isTaskOverdue } from '../tasks/task-due';
 import type { RequestUser } from '../common/interfaces/request-user.interface';
 import { alertVisibility, buildAlerts } from './alerts.logic';
 import type {
+  AlertCategory,
   OrgAlert,
   StockAlertEventKind,
   StockAlertHistoryItem,
@@ -49,9 +50,13 @@ export class AlertsService {
    * losing every category because one of four queries timed out is worse than
    * serving the categories that answered. Only the source name and the error type
    * are logged — never a tenant, a count or a query.
+   *
+   * The failed source is also reported to the caller: an empty category that
+   * could not be read is not the same as one with nothing to say.
    */
   private async settle<T>(
     source: 'limits' | 'stock' | 'loans' | 'tasks',
+    unavailable: Set<AlertCategory>,
     fallback: T,
     load: () => Promise<T>,
   ): Promise<T> {
@@ -63,6 +68,7 @@ export class AlertsService {
         source,
         reason: error instanceof Error ? error.name : 'unknown',
       });
+      unavailable.add(source);
       return fallback;
     }
   }
@@ -70,9 +76,13 @@ export class AlertsService {
   /**
    * Returns the caller's alerts. An account without an organization scope (a
    * super administrator before choosing one) has no feed rather than a partial
-   * one, because every signal here is tenant data.
+   * one, because every signal here is tenant data. Categories whose source
+   * failed are added to `unavailable`.
    */
-  async list(user: RequestUser): Promise<OrgAlert[]> {
+  async list(
+    user: RequestUser,
+    unavailable: Set<AlertCategory> = new Set(),
+  ): Promise<OrgAlert[]> {
     const organizationId = user.organizationId;
     if (!organizationId) return [];
 
@@ -95,8 +105,11 @@ export class AlertsService {
       visible.billing
         ? Promise.all(
             LIMIT_TYPES.map((type) =>
-              this.settle<PlanLimitResult | null>('limits', null, () =>
-                this.planLimits.getLimitStatus(type, organizationId),
+              this.settle<PlanLimitResult | null>(
+                'limits',
+                unavailable,
+                null,
+                () => this.planLimits.getLimitStatus(type, organizationId),
               ),
             ),
           ).then((rows) =>
@@ -104,13 +117,19 @@ export class AlertsService {
           )
         : Promise.resolve<PlanLimitResult[]>([]),
       visible.stock
-        ? this.settle('stock', [], () => this.lowStock(organizationId))
+        ? this.settle('stock', unavailable, [], () =>
+            this.lowStock(organizationId),
+          )
         : Promise.resolve([]),
       visible.operations
-        ? this.settle('loans', [], () => this.overdueLoans(organizationId, now))
+        ? this.settle('loans', unavailable, [], () =>
+            this.overdueLoans(organizationId, now),
+          )
         : Promise.resolve([]),
       visible.operations
-        ? this.settle('tasks', [], () => this.overdueTasks(organizationId, now))
+        ? this.settle('tasks', unavailable, [], () =>
+            this.overdueTasks(organizationId, now),
+          )
         : Promise.resolve([]),
     ]);
 
@@ -182,13 +201,15 @@ export class AlertsService {
    */
   private lowStock(
     organizationId: string,
-  ): Promise<Array<{ id: string; stock: number; minStock: number }>> {
+  ): Promise<
+    Array<{ id: string; name: string; stock: number; minStock: number }>
+  > {
     return this.prisma.product.findMany({
       where: lowStockProductWhere(
         organizationId,
         this.prisma.product.fields.minStock,
       ),
-      select: { id: true, stock: true, minStock: true },
+      select: { id: true, name: true, stock: true, minStock: true },
     });
   }
 

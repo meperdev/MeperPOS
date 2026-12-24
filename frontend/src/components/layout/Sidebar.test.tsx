@@ -722,7 +722,7 @@ describe("Sidebar", () => {
     // The mobile header renders its own bell in the DOM, so scope to the footer.
     const footer = within(screen.getByTestId("sidebar-user"));
     const menuTrigger = footer.getByRole("button", { name: "Opciones de cuenta" });
-    const bell = footer.getByRole("button", { name: "Alertas" });
+    const bell = footer.getByRole("button", { name: "Notificaciones" });
 
     // Bell first, then the ⋮ menu, both frameless icon buttons.
     expect(
@@ -747,7 +747,7 @@ describe("Sidebar", () => {
     // The rail half is lg-only, and the header now owns the bell and the account.
     expect(rail.className).toContain("hidden");
     expect(rail.className).toContain("lg:block");
-    expect(within(rail).queryByRole("button", { name: /Alertas/ })).not.toBeInTheDocument();
+    expect(within(rail).queryByRole("button", { name: /Notificaciones/ })).not.toBeInTheDocument();
     expect(
       within(rail).queryByRole("button", { name: "Opciones de cuenta" })
     ).not.toBeInTheDocument();
@@ -771,7 +771,7 @@ describe("Sidebar", () => {
     // The drawer is the account's only home below lg, so it loses nothing.
     expect(drawer.className).toContain("lg:hidden");
     expect(within(drawer).getByRole("button", { name: "Opciones de cuenta" })).toBeInTheDocument();
-    expect(within(drawer).getByRole("button", { name: /Alertas/ })).toBeInTheDocument();
+    expect(within(drawer).getByRole("button", { name: /Notificaciones/ })).toBeInTheDocument();
     expect(within(drawer).getByTestId("sidebar-clock")).toBeInTheDocument();
     expect(within(drawer).getByText("Ana Perez")).toBeInTheDocument();
   });
@@ -1266,17 +1266,17 @@ describe("one bell per surface (mobile shell)", () => {
     // The drawer carries it below lg…
     const drawer = screen.getByTestId("sidebar-user");
     expect(drawer.className).toContain("lg:hidden");
-    expect(within(drawer).getByRole("button", { name: /Alertas/ })).toBeInTheDocument();
+    expect(within(drawer).getByRole("button", { name: /Notificaciones/ })).toBeInTheDocument();
 
     // …the top bar keeps its own…
     expect(
-      within(screen.getByRole("banner")).getByRole("button", { name: /Alertas/ }),
+      within(screen.getByRole("banner")).getByRole("button", { name: /Notificaciones/ }),
     ).toBeInTheDocument();
 
     // …and the rail, which the desktop header now serves, has none.
     expect(
       within(screen.getByTestId("sidebar-user-rail")).queryByRole("button", {
-        name: /Alertas/,
+        name: /Notificaciones/,
       }),
     ).toBeNull();
   });
@@ -1452,7 +1452,7 @@ describe("alerts history in the account menu", () => {
       );
 
       const item = screen.queryByRole("menuitem", {
-        name: /Historial de alertas/,
+        name: /Notificaciones/,
       });
       if (permitted) expect(item).toBeInTheDocument();
       else expect(item).not.toBeInTheDocument();
@@ -1472,7 +1472,7 @@ describe("alerts history in the account menu", () => {
       .map((item) => item.textContent?.trim());
     expect(labels.slice(0, 3)).toEqual([
       "Mi perfil",
-      "Historial de alertas",
+      "Notificaciones",
       "Configuración",
     ]);
   });
@@ -1489,7 +1489,7 @@ describe("alerts history in the account menu", () => {
       within(drawer).getByRole("button", { name: "Opciones de cuenta" }),
     );
     await userEvent.click(
-      screen.getByRole("menuitem", { name: /Historial de alertas/ }),
+      screen.getByRole("menuitem", { name: /Notificaciones/ }),
     );
 
     expect(pushMock).toHaveBeenCalledWith("/alerts");

@@ -13,6 +13,24 @@ vi.mock("@/hooks/useAlertNotifications", () => ({
   useAlertNotifications: (params: unknown) => historyMock(params),
 }));
 
+vi.mock("@/hooks/useAlerts", () => ({
+  useAlerts: () => ({
+    alerts: [],
+    unavailable: [],
+    isError: false,
+    isAnswered: true,
+    hasScope: true,
+    isFetching: false,
+    refetch: vi.fn(),
+  }),
+}));
+
+vi.mock("@/contexts/AuthContext", () => ({
+  useAuth: () => ({
+    user: { id: "u1", role: "ADMIN", organizationId: "org-1" },
+  }),
+}));
+
 import AlertHistoryPage from "./page";
 
 const item = {
@@ -51,15 +69,17 @@ describe("AlertHistoryPage", () => {
     historyMock.mockReset();
   });
 
-  it("renders the episode with its kind and product", () => {
+  it("says in plain words what happened to which product", () => {
     historyMock.mockReturnValue(page());
 
     render(<AlertHistoryPage />);
 
-    expect(screen.getByText("Historial de alertas")).toBeInTheDocument();
-    expect(screen.getByText("Café molido 500 g")).toBeInTheDocument();
-    expect(screen.getByText("Enviado")).toBeInTheDocument();
-    expect(screen.getByText(/episodio 2/)).toBeInTheDocument();
+    expect(
+      screen.getByRole("heading", { name: "Historial de stock bajo" }),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("listitem")).toHaveTextContent(
+      "Se envió por WhatsApp el aviso de Café molido 500 g",
+    );
   });
 
   it("counts the whole history next to the title, not just the loaded page", () => {
@@ -109,7 +129,9 @@ describe("AlertHistoryPage", () => {
 
     render(<AlertHistoryPage />);
 
-    expect(screen.getByText("Falló")).toBeInTheDocument();
+    expect(screen.getByRole("listitem")).toHaveTextContent(
+      "No se pudo enviar por WhatsApp el aviso de Café molido 500 g",
+    );
     expect(screen.getByText(/Rechazado por el proveedor/)).toBeInTheDocument();
   });
 
@@ -136,7 +158,7 @@ describe("AlertHistoryPage", () => {
 
     render(<AlertHistoryPage />);
 
-    expect(screen.getByText("Sin notificaciones todavía")).toBeInTheDocument();
+    expect(screen.getByText("Sin eventos de stock bajo todavía")).toBeInTheDocument();
     expect(
       screen.getByText(
         "Cuando un producto llegue a su mínimo, verás el episodio aquí.",
@@ -156,11 +178,11 @@ describe("AlertHistoryPage", () => {
     await userEvent.click(screen.getByRole("button", { name: "Fallidas" }));
 
     expect(screen.getByText("Sin eventos con este filtro")).toBeInTheDocument();
-    expect(screen.queryByText("Sin notificaciones todavía")).not.toBeInTheDocument();
+    expect(screen.queryByText("Sin eventos de stock bajo todavía")).not.toBeInTheDocument();
 
     await userEvent.click(screen.getByRole("button", { name: "Ver todas" }));
     expect(historyMock).toHaveBeenLastCalledWith({ page: 1, limit: 20 });
-    expect(screen.getByText("Sin notificaciones todavía")).toBeInTheDocument();
+    expect(screen.getByText("Sin eventos de stock bajo todavía")).toBeInTheDocument();
   });
 
   it("shows the error state with a retry", async () => {
@@ -170,7 +192,7 @@ describe("AlertHistoryPage", () => {
     render(<AlertHistoryPage />);
 
     expect(
-      screen.getByText("No se pudo cargar el historial de notificaciones."),
+      screen.getByText("No se pudo cargar el historial de stock bajo."),
     ).toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: "Reintentar" }));
     expect(refetch).toHaveBeenCalled();

@@ -2165,7 +2165,7 @@ describe("POS behavior evidence (#19, #18)", () => {
     } else {
       expect(createSaleMutateMock).not.toHaveBeenCalled();
       expect(toastState.error).toHaveBeenCalledWith(
-        "Sobra un pago: con los demás métodos ya se cubre el total",
+        "Las tarjetas y transferencias no dan cambio",
       );
     }
   });

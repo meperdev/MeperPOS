@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import Image from "next/image";
 import { Modal } from "@/components/ui/Modal";
 import { Button } from "@/components/ui/Button";
@@ -10,6 +10,7 @@ import {
   CreditCard,
   DollarSign,
   Smartphone,
+  Split,
   Check,
   Package,
   Trash2,
@@ -19,6 +20,14 @@ import {
 import { CURRENCY, LOCALE } from "@/lib/constants";
 import { toCheckoutCents } from "@/lib/pos-checkout-money";
 import { formatCurrency } from "@/lib/utils";
+import {
+  balanceTenders,
+  realTenders,
+  restFor,
+  restTaker,
+  type PaymentMethod,
+  type PaymentType,
+} from "./tenders";
 
 const formatCheckoutAmount = new Intl.NumberFormat(LOCALE, {
   style: "currency",
@@ -27,8 +36,13 @@ const formatCheckoutAmount = new Intl.NumberFormat(LOCALE, {
   maximumFractionDigits: 2,
 }).format;
 
-type PaymentType = "CASH" | "CARD" | "TRANSFER";
-type PaymentMethod = { type: PaymentType; amount: number };
+const METHODS: Record<PaymentType, { label: string; Icon: typeof CreditCard }> = {
+  CASH: { label: "Efectivo", Icon: DollarSign },
+  CARD: { label: "Tarjeta", Icon: CreditCard },
+  TRANSFER: { label: "Transferencia", Icon: Smartphone },
+};
+const METHOD_TYPES = Object.keys(METHODS) as PaymentType[];
+const QUICK_CASH_AMOUNTS = [10000, 20000, 50000, 100000];
 
 interface CartItem {
   productId: string;
@@ -87,40 +101,26 @@ export function PaymentConfirmationModal({
     return [{ type: selectedMethod, amount: selectedMethod === "CASH" ? 0 : total }];
   }, [paymentMethods, selectedMethod, total]);
 
-  const setMethods = (nextMethods: PaymentMethod[]) => {
-    onPaymentMethodChange(nextMethods);
-  };
+  // The amounts somebody wrote. The dialog never changes them; the rest of the
+  // total goes to a method that is not here.
+  const [written, setWritten] = useState<ReadonlySet<PaymentType>>(new Set());
+  const rowsRef = useRef<HTMLUListElement>(null);
+  const focusNext = useRef<PaymentType | null>(null);
 
-  const getPaymentMethodLabel = (type: PaymentType) => {
-    switch (type) {
-      case "CASH":
-        return "Efectivo";
-      case "CARD":
-        return "Tarjeta";
-      case "TRANSFER":
-        return "Transferencia";
-      default:
-        return type;
-    }
-  };
-
-  const getPaymentMethodIcon = (type: PaymentType) => {
-    switch (type) {
-      case "CASH":
-        return <DollarSign className="w-5 h-5" />;
-      case "CARD":
-        return <CreditCard className="w-5 h-5" />;
-      case "TRANSFER":
-        return <Smartphone className="w-5 h-5" />;
-      default:
-        return null;
-    }
-  };
-
-  const quickCashAmounts = [10000, 20000, 50000, 100000];
+  // A method just added is the one the cashier is about to fill in.
+  useEffect(() => {
+    if (!focusNext.current) return;
+    const input = rowsRef.current?.querySelector<HTMLInputElement>(
+      `[data-method="${focusNext.current}"] input`,
+    );
+    focusNext.current = null;
+    input?.focus();
+    input?.select();
+  }, [methods]);
 
   const totalCents = toCheckoutCents(total);
-  const paidCents = methods.reduce(
+  const tenders = realTenders(methods);
+  const paidCents = tenders.reduce(
     (sum, method) => sum + toCheckoutCents(method.amount),
     0,
   );
@@ -133,9 +133,9 @@ export function PaymentConfirmationModal({
   const paymentProblem =
     overpaidCents <= 0
       ? null
-      : !methods.some((method) => method.type === "CASH")
+      : !tenders.some((method) => method.type === "CASH")
         ? "Las tarjetas y transferencias no dan cambio"
-        : methods.some((method) =>
+        : tenders.some((method) =>
               totalCents > 0
                 ? toCheckoutCents(method.amount) <= overpaidCents
                 : method.type !== "CASH",
@@ -145,214 +145,197 @@ export function PaymentConfirmationModal({
   const change = overpaidCents > 0 && !paymentProblem ? overpaidCents / 100 : 0;
   const canConfirm = remainingCents === 0 && !paymentProblem && paidCents > 0;
 
-  const updateMethodAmount = (index: number, amount: number) => {
-    const nextMethods = [...methods];
-    nextMethods[index] = {
-      ...nextMethods[index],
-      amount: Number.isFinite(amount) ? Math.max(0, amount) : 0,
-    };
-    setMethods(nextMethods);
+  const mixed = methods.length > 1;
+  const taker = mixed && written.size > 0 ? restTaker(methods, written) : undefined;
+  const isMixedPayment = tenders.length > 1;
+  const Kind = METHODS[tenders[0].type];
+
+  const commit = (nextMethods: PaymentMethod[], nextWritten: ReadonlySet<PaymentType>) => {
+    setWritten(nextWritten);
+    onPaymentMethodChange(nextMethods);
+  };
+
+  const withAmount = (type: PaymentType, amount: number) =>
+    methods.map((method) => (method.type === type ? { ...method, amount } : method));
+
+  /** An amount written by hand: it stays, and the rest moves to another method. */
+  const writeAmount = (type: PaymentType, raw: number) => {
+    const amount = Number.isFinite(raw) ? Math.max(0, raw) : 0;
+    const nextWritten = new Set(written).add(type);
+    commit(balanceTenders(withAmount(type, amount), nextWritten, totalCents), nextWritten);
+  };
+
+  /** Hands this method whatever the others leave, and lets it follow them again. */
+  const takeRest = (type: PaymentType) => {
+    const nextWritten = new Set(written);
+    nextWritten.delete(type);
+    commit(withAmount(type, restFor(type, methods, totalCents) / 100), nextWritten);
   };
 
   const addMethod = (type: PaymentType) => {
     if (methods.some((method) => method.type === type)) return;
-
-    const initialAmount = type === "CASH" ? 0 : Math.max(0, remaining);
-    setMethods([...methods, { type, amount: initialAmount }]);
+    focusNext.current = type;
+    commit([...methods, { type, amount: remaining }], written);
   };
 
-  const removeMethod = (index: number) => {
-    if (methods.length <= 1) return;
-    setMethods(methods.filter((_, currentIndex) => currentIndex !== index));
-  };
-
-  const applyExactToCash = () => {
-    const cashIndex = methods.findIndex((method) => method.type === "CASH");
-    if (cashIndex === -1) {
-      setMethods([...methods, { type: "CASH", amount: remaining }]);
-      return;
-    }
-
-    const cashCents = toCheckoutCents(methods[cashIndex].amount);
-    updateMethodAmount(cashIndex, (cashCents + remainingCents) / 100);
+  const removeMethod = (type: PaymentType) => {
+    if (!mixed) return;
+    const nextWritten = new Set(written);
+    nextWritten.delete(type);
+    commit(
+      balanceTenders(
+        methods.filter((method) => method.type !== type),
+        nextWritten,
+        totalCents,
+      ),
+      nextWritten,
+    );
   };
 
   return (
-    <Modal isOpen={isOpen} onClose={onClose} title="Confirmar pago" size="xl">
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        <div className="space-y-4">
-          <div>
-            <h3 className="text-lg font-semibold text-foreground mb-3">
-              Resumen de compra
-            </h3>
-            <div className="scrollbar-app space-y-2 max-h-[300px] overflow-y-auto pr-1">
-              {cart.map((item) => (
-                <div
-                  key={item.productId}
-                  className="flex items-start gap-3 p-3 bg-background rounded-lg border border-border"
-                >
-                  <div className="relative w-12 h-12 bg-muted/60 border border-border/50 rounded-lg flex items-center justify-center flex-shrink-0 overflow-hidden">
-                    {item.product.imageUrl ? (
-                      <Image
-                        src={item.product.imageUrl}
-                        alt={item.product.name}
-                        fill
-                        sizes="48px"
-                        className="object-cover"
-                      />
-                    ) : (
-                      <Package className="w-5 h-5 text-muted-foreground/50" />
-                    )}
-                  </div>
-                  <div className="flex-1 min-w-0">
-                    <h4 className="font-medium text-foreground text-sm break-words">
-                      {item.product.name}
-                    </h4>
-                    <div className="flex items-center gap-2 mt-1">
-                      <span className="text-[13px] text-muted-foreground tabular-nums">
-                        {formatCurrency(item.unitPrice)} x {item.quantity}
-                      </span>
-                      {item.discountAmount > 0 && (
-                        <Badge variant="success" className="text-[13px]">
-                          -{formatCurrency(item.discountAmount)}
-                          {item.discountPercent ? ` (${item.discountPercent.toLocaleString("es-CO")}%)` : ""}
-                        </Badge>
-                      )}
-                    </div>
-                  </div>
-                  <div className="text-right">
-                    <p className="font-semibold text-foreground text-sm tabular-nums">
-                      {formatCurrency(
-                        item.quantity * item.unitPrice - item.discountAmount,
-                      )}
-                    </p>
-                  </div>
-                </div>
-              ))}
-            </div>
-          </div>
-
-          <div className="flex items-center gap-3 pt-3 border-t border-border flex-wrap">
-              <div className="flex items-center gap-1.5 text-sm font-medium text-foreground">
-                <User className="w-3.5 h-3.5 text-muted-foreground shrink-0" />
-                <span>{customerName}</span>
-              </div>
-              <Badge variant="secondary" className="flex items-center gap-1">
-                {getPaymentMethodIcon(selectedMethod)}
-                {getPaymentMethodLabel(selectedMethod)}
-              </Badge>
-              {saleNumber && <Badge variant="secondary">#{saleNumber}</Badge>}
-          </div>
+    <Modal
+      isOpen={isOpen}
+      onClose={onClose}
+      title="Confirmar pago"
+      size="xl"
+      footer={
+        <div className="grid grid-cols-2 gap-3 lg:ml-auto lg:w-1/2 lg:pl-3">
+          <Button variant="secondary" onClick={onClose} className="h-11 sm:h-11" disabled={loading}>
+            Volver
+          </Button>
+          <Button
+            onClick={onConfirm}
+            className="h-11 text-sm sm:h-11"
+            disabled={!canConfirm || loading}
+            loading={loading}
+          >
+            <Check className="h-4 w-4" aria-hidden="true" />
+            Confirmar pago
+          </Button>
         </div>
+      }
+    >
+      <div className="grid grid-cols-1 gap-x-6 gap-y-5 lg:grid-cols-2">
+        <section className="min-w-0">
+          <h3 className="text-sm font-semibold text-foreground">Métodos de pago</h3>
+          <ul ref={rowsRef} className="mt-3 space-y-2">
+            {methods.map(({ type, amount }) => {
+              const { label, Icon } = METHODS[type];
+              const restCents = restFor(type, methods, totalCents);
+              // Every amount was written and they do not match: this one can fix it.
+              const canFix =
+                mixed &&
+                !taker &&
+                (remainingCents > 0 || paymentProblem !== null) &&
+                restCents > 0 &&
+                restCents !== toCheckoutCents(amount);
 
-        <div className="space-y-4">
-          <div>
-            <h3 className="text-lg font-semibold text-foreground mb-3">
-              Métodos de pago
-            </h3>
-            <div className="space-y-2">
-              {methods.map((method, index) => (
-                <div
-                  key={method.type}
-                  className="rounded-xl border border-border bg-background p-3"
+              return (
+                <li
+                  key={type}
+                  data-method={type}
+                  className="rounded-lg border border-border bg-background px-3 py-2"
                 >
-                  <div className="mb-2 flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-2 text-sm font-semibold text-foreground">
-                      {getPaymentMethodIcon(method.type)}
-                      {getPaymentMethodLabel(method.type)}
+                  <div className="flex items-center gap-2">
+                    <Icon className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+                    <div className="min-w-0 flex-1">
+                      <p className="text-sm font-semibold text-foreground">{label}</p>
+                      {type === taker && (
+                        <p className="text-xs text-muted-foreground">Toma el resto</p>
+                      )}
                     </div>
-                    {methods.length > 1 && (
+                    <div className="w-36 shrink-0 [&_input]:text-right [&_label]:sr-only sm:w-44">
+                      <CurrencyInput
+                        decimals
+                        label={`Importe en ${label}`}
+                        value={amount === 0 ? "" : String(amount)}
+                        onChange={(raw) => writeAmount(type, Number(raw))}
+                      />
+                    </div>
+                    {mixed && (
                       <Button
                         type="button"
                         size="sm"
                         variant="ghost"
-                        className="h-9 w-9 p-0"
-                        onClick={() => removeMethod(index)}
-                        aria-label={`Quitar ${getPaymentMethodLabel(method.type)}`}
+                        className="h-9 w-9 shrink-0 p-0"
+                        onClick={() => removeMethod(type)}
+                        aria-label={`Quitar ${label}`}
                       >
                         <Trash2 className="h-4 w-4 text-danger-text" />
                       </Button>
                     )}
                   </div>
+                  {canFix && (
+                    <div className="mt-1.5 flex justify-end">
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="secondary"
+                        className="tabular-nums"
+                        onClick={() => takeRest(type)}
+                        aria-label={`Poner ${formatCheckoutAmount(restCents / 100)} en ${label}`}
+                      >
+                        Poner {formatCheckoutAmount(restCents / 100)}
+                      </Button>
+                    </div>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
 
-                  <CurrencyInput
-                    decimals
-                    label="Importe"
-                    value={method.amount === 0 ? "" : String(method.amount)}
-                    onChange={(raw) => updateMethodAmount(index, Number(raw))}
-                  />
-                </div>
+          {methods.length < METHOD_TYPES.length && (
+            <div className="mt-2 flex flex-wrap items-center gap-2">
+              {METHOD_TYPES.filter(
+                (type) => !methods.some((method) => method.type === type),
+              ).map((type) => (
+                <Button
+                  key={type}
+                  type="button"
+                  size="sm"
+                  variant="secondary"
+                  onClick={() => addMethod(type)}
+                  aria-label={`Agregar ${METHODS[type].label}`}
+                >
+                  <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+                  {METHODS[type].label}
+                </Button>
               ))}
             </div>
+          )}
 
-            <div className="mt-3 flex flex-wrap gap-2">
-              <Button
-                type="button"
-                size="sm"
-                variant="secondary"
-                onClick={() => addMethod("CASH")}
-                disabled={methods.some((method) => method.type === "CASH")}
-              >
-                <Plus className="mr-1 h-4 w-4" /> Efectivo
-              </Button>
-              <Button
-                type="button"
-                size="sm"
-                variant="secondary"
-                onClick={() => addMethod("CARD")}
-                disabled={methods.some((method) => method.type === "CARD")}
-              >
-                <Plus className="mr-1 h-4 w-4" /> Tarjeta
-              </Button>
-              <Button
-                type="button"
-                size="sm"
-                variant="secondary"
-                onClick={() => addMethod("TRANSFER")}
-                disabled={methods.some((method) => method.type === "TRANSFER")}
-              >
-                <Plus className="mr-1 h-4 w-4" /> Transferencia
-              </Button>
-            </div>
+          {paymentProblem && (
+            <p
+              role="status"
+              className="mt-3 rounded-lg border border-warning-text/40 bg-warning-text/10 px-3 py-2 text-sm text-warning-text"
+            >
+              {paymentProblem}
+            </p>
+          )}
+        </section>
 
-            {selectedMethod !== "CASH" && methods.length === 1 && (
-              <p className="mt-3 rounded-lg border border-border bg-muted/60 px-3 py-2 text-sm text-muted-foreground">
-                Se infirió pago exacto para {getPaymentMethodLabel(selectedMethod)}.
-                Si deseas pago mixto, agrega otro método y ajusta montos.
-              </p>
-            )}
-          </div>
-
+        <section className="min-w-0 space-y-4">
           {methods.some((method) => method.type === "CASH") && (
             <div>
-              <h3 className="text-lg font-semibold text-foreground mb-3">
-                Atajos de efectivo
-              </h3>
-              <Button
-                variant="secondary"
-                size="lg"
-                onClick={applyExactToCash}
-                className="mb-3 w-full font-semibold"
-                disabled={remaining <= 0}
-              >
-                <DollarSign className="mr-2 h-5 w-5" />
-                Completar con efectivo ({formatCheckoutAmount(remaining)})
-              </Button>
-
-              <div className="grid grid-cols-4 gap-2">
-                {quickCashAmounts.map((amount) => (
+              <h3 className="text-sm font-semibold text-foreground">Atajos de efectivo</h3>
+              <div className="mt-3 grid grid-cols-4 gap-2">
+                <Button
+                  variant="secondary"
+                  onClick={() => takeRest("CASH")}
+                  className="col-span-4 font-semibold"
+                  disabled={remaining <= 0}
+                >
+                  <DollarSign className="h-4 w-4" aria-hidden="true" />
+                  Completar con efectivo
+                  {remaining > 0 && ` (${formatCheckoutAmount(remaining)})`}
+                </Button>
+                {QUICK_CASH_AMOUNTS.map((amount) => (
                   <Button
                     key={amount}
                     variant="secondary"
                     size="sm"
-                    onClick={() => {
-                      const cashIndex = methods.findIndex(
-                        (method) => method.type === "CASH",
-                      );
-                      if (cashIndex === -1) return;
-                      updateMethodAmount(cashIndex, amount);
-                    }}
-                    className="text-[13px]"
+                    onClick={() => writeAmount("CASH", amount)}
+                    className="px-1 text-[13px] tabular-nums"
                   >
                     {formatCurrency(amount)}
                   </Button>
@@ -361,7 +344,7 @@ export function PaymentConfirmationModal({
             </div>
           )}
 
-          <div className="space-y-2 pt-4 border-t border-border bg-background rounded-lg p-4">
+          <div className="space-y-1.5 rounded-lg border border-border/60 bg-background px-4 py-3">
             {subtotal !== 0 && (
               <div className="flex justify-between text-sm">
                 <span className="text-muted-foreground">Subtotal</span>
@@ -411,36 +394,69 @@ export function PaymentConfirmationModal({
               </div>
             )}
           </div>
+        </section>
 
-          {paymentProblem && (
-            <p
-              role="status"
-              className="rounded-lg border border-warning-text/40 bg-warning-text/10 px-3 py-2 text-sm text-warning-text"
-            >
-              {paymentProblem}
-            </p>
-          )}
-
-          <div className="flex gap-3 pt-4">
-            <Button
-              variant="secondary"
-              onClick={onClose}
-              className="flex-1"
-              disabled={loading}
-            >
-              Volver
-            </Button>
-            <Button
-              onClick={onConfirm}
-              className="flex-1"
-              disabled={!canConfirm || loading}
-              loading={loading}
-            >
-              <Check className="w-5 h-5 mr-2" />
-              Confirmar pago
-            </Button>
+        <section
+          data-testid="payment-order"
+          className="min-w-0 border-t border-border/60 pt-4 lg:col-span-2"
+        >
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
+            <h3 className="text-sm font-semibold text-foreground">Resumen de compra</h3>
+            <span className="flex min-w-0 items-center gap-1.5 text-sm text-foreground sm:ml-auto">
+              <User className="h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
+              <span className="min-w-0 break-words">{customerName}</span>
+            </span>
+            <Badge variant="secondary" className="flex items-center gap-1">
+              {isMixedPayment ? (
+                <Split className="h-3.5 w-3.5" aria-hidden="true" />
+              ) : (
+                <Kind.Icon className="h-3.5 w-3.5" aria-hidden="true" />
+              )}
+              <span data-testid="payment-kind">{isMixedPayment ? "Mixto" : Kind.label}</span>
+            </Badge>
+            {saleNumber && <Badge variant="secondary">#{saleNumber}</Badge>}
           </div>
-        </div>
+
+          {/* Two columns keep a long cart short; only a very long one scrolls. */}
+          <ul className="scrollbar-app mt-3 grid grid-cols-1 gap-x-6 gap-y-1 lg:max-h-[max(6.5rem,calc(100dvh-37rem))] lg:grid-cols-2 lg:overflow-y-auto lg:pr-1">
+            {cart.map((item) => (
+              <li key={item.productId} className="flex min-w-0 items-center gap-3 py-1.5">
+                <div className="relative flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-md border border-border/50 bg-muted/60">
+                  {item.product.imageUrl ? (
+                    <Image
+                      src={item.product.imageUrl}
+                      alt=""
+                      fill
+                      sizes="36px"
+                      className="object-cover"
+                    />
+                  ) : (
+                    <Package className="h-4 w-4 text-muted-foreground/50" aria-hidden="true" />
+                  )}
+                </div>
+                <div className="min-w-0 flex-1">
+                  <h4 className="break-words text-sm font-medium text-foreground">
+                    {item.product.name}
+                  </h4>
+                  <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                    <span className="text-[13px] text-muted-foreground tabular-nums">
+                      {formatCurrency(item.unitPrice)} x {item.quantity}
+                    </span>
+                    {item.discountAmount > 0 && (
+                      <Badge variant="success" className="text-[13px]">
+                        -{formatCurrency(item.discountAmount)}
+                        {item.discountPercent ? ` (${item.discountPercent.toLocaleString("es-CO")}%)` : ""}
+                      </Badge>
+                    )}
+                  </div>
+                </div>
+                <p className="shrink-0 text-right text-sm font-semibold text-foreground tabular-nums">
+                  {formatCurrency(item.quantity * item.unitPrice - item.discountAmount)}
+                </p>
+              </li>
+            ))}
+          </ul>
+        </section>
       </div>
     </Modal>
   );

@@ -1,11 +1,20 @@
 "use client";
 
+import { useCallback } from "react";
 import { useQuery } from "@tanstack/react-query";
+import { followAnswer, seenKey } from "@/components/alerts/read-notices";
 import { useAuth } from "@/contexts/AuthContext";
 import { api } from "@/lib/api";
 
 export type AlertSeverity = "critical" | "warning" | "info";
-export type AlertCategory = "billing" | "limits" | "stock" | "loans" | "tasks";
+export const ALERT_CATEGORIES = [
+  "billing",
+  "limits",
+  "stock",
+  "loans",
+  "tasks",
+] as const;
+export type AlertCategory = (typeof ALERT_CATEGORIES)[number];
 
 export interface AppAlert {
   /** Stable identity of the condition. */
@@ -21,18 +30,28 @@ export interface AppAlert {
    * is what makes the bell ring again without inventing a new alert id.
    */
   revision: string;
+  /** The ids behind a notice that stands for a set, such as low stock. */
+  members?: string[];
 }
 
 /**
- * What the bell needs: the feed, whether the last attempt failed, and a way to
- * ask again. `isError` with no alerts is a failure, not an all-clear — the panel
- * used to read both as "Todo en orden".
+ * What the bell and the notifications page need. An empty `alerts` is an
+ * all-clear only when `isAnswered`, nothing is `unavailable` and the session has
+ * a scope to ask for.
  */
 export interface AlertsFeed {
   alerts: AppAlert[];
+  /** Categories the server could not read for the answer being shown. */
+  unavailable: AlertCategory[];
   isError: boolean;
-  refetch: () => void;
+  isAnswered: boolean;
+  hasScope: boolean;
+  isFetching: boolean;
+  refetch: () => Promise<unknown>;
 }
+
+const NO_ALERTS: AppAlert[] = [];
+const NO_CATEGORIES: AlertCategory[] = [];
 
 /**
  * The alert feed is owned by the backend.
@@ -42,7 +61,7 @@ export interface AlertsFeed {
  * Now one tenant-scoped request answers it, visibility is decided on the server,
  * and the hook only asks again while the app is open.
  */
-export function useAlerts(): AlertsFeed {
+export function useAlerts(options: { askOnMount?: boolean } = {}): AlertsFeed {
   const { user } = useAuth();
 
   // The payload is tenant-scoped, so the cache key must be too: after an
@@ -53,21 +72,53 @@ export function useAlerts(): AlertsFeed {
   const organizationId = user?.organizationId;
   const enabled = Boolean(organizationId);
 
-  const { data, isError, refetch } = useQuery({
+  const query = useQuery({
     queryKey: ["alerts", organizationId ?? "none"],
-    queryFn: () => api.get<AppAlert[]>("/alerts").then((res) => res.data),
+    queryFn: async ({ signal }) => {
+      const res = await api.get<AppAlert[]>("/alerts");
+      // A 200 with an unexpected body (a proxy page) is a failure, not a feed.
+      if (!Array.isArray(res.data)) {
+        throw new Error("Unexpected alerts response");
+      }
+      const named = String(
+        res.headers?.["x-alerts-unavailable"] ?? "",
+      ).split(",");
+      const unavailable = ALERT_CATEGORIES.filter((category) =>
+        named.includes(category),
+      );
+      // An answer a newer request replaced is old news: it changes no mark.
+      if (!signal.aborted) {
+        followAnswer(
+          seenKey(user?.id, organizationId),
+          res.data,
+          unavailable,
+        );
+      }
+      return { alerts: res.data, unavailable };
+    },
     enabled,
     staleTime: 30_000,
     refetchInterval: 60_000,
+    refetchOnMount: options.askOnMount ? "always" : true,
+    refetchOnWindowFocus: "always",
   });
 
-  // A 200 with an unexpected body (a proxy page, a legacy deploy) must not take
-  // the whole chrome down: the bell renders the safe empty state instead. A
-  // retained payload (react-query keeps the last data on a later error) keeps
+  const { refetch: ask } = query;
+  // `refetch` ignores `enabled`, so the missing scope is checked here too.
+  const refetch = useCallback(
+    () => (enabled ? ask() : Promise.resolve()),
+    [enabled, ask],
+  );
+
+  // A retained payload (react-query keeps the last data on a later error) keeps
   // being shown; only a failure with nothing to show surfaces as an error.
   return {
-    alerts: Array.isArray(data) ? data : [],
-    isError,
+    alerts: query.data?.alerts ?? NO_ALERTS,
+    unavailable: query.data?.unavailable ?? NO_CATEGORIES,
+    isError: query.isError,
+    isAnswered: query.data !== undefined,
+    hasScope: enabled,
+    isFetching: query.isFetching,
     refetch,
   };
 }

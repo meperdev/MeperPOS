@@ -71,5 +71,9 @@ export function useAlertNotifications(params: {
         .then((res) => res.data),
     enabled: Boolean(organizationId),
     placeholderData: keepPreviousData,
+    // Events are written by the server's scan, so a cached page is never trusted
+    // when the page is opened or the tab comes back.
+    refetchOnMount: "always",
+    refetchOnWindowFocus: "always",
   });
 }
