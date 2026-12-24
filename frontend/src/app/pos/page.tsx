@@ -1095,22 +1095,23 @@ function POSWorkspace({
         toast.error("Debes seleccionar al menos un metodo de pago");
         return;
       }
-      // Mirrors `SalesService.create` (S3 / D1). The server is the authority and
+      // Mirrors `SalesService.create` (S49). The server is the authority and
       // rejects these splits anyway; answering here turns a 400 into the sentence
       // that tells the cashier what to fix. Change is only ever cash, and on a
-      // positive total no tender may be surplus on its own.
+      // positive total card and transfer together must stay below it.
       const overpaidCents = paidCents - totalCents;
       if (overpaidCents > 0 && !tenders.some((method) => method.type === "CASH")) {
         toast.error("Las tarjetas y transferencias no dan cambio");
         return;
       }
+      const nonCashCents = tenders.reduce(
+        (sum, method) =>
+          method.type === "CASH" ? sum : sum + toCheckoutCents(method.amount),
+        0,
+      );
       if (
         overpaidCents > 0 &&
-        tenders.some((method) =>
-          totalCents > 0
-            ? toCheckoutCents(method.amount) <= overpaidCents
-            : method.type !== "CASH",
-        )
+        (totalCents > 0 ? nonCashCents >= totalCents : nonCashCents > 0)
       ) {
         toast.error("Sobra un pago: con los demás métodos ya se cubre el total");
         return;

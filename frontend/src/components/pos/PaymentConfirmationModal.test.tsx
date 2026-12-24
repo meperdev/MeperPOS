@@ -356,19 +356,88 @@ describe("PaymentConfirmationModal change preview — server parity", () => {
     ).toBeEnabled();
   });
 
-  it("disables the confirm and explains a surplus tender the rest already covers", () => {
-    const paymentMethods = [
-      { type: "CASH", amount: 112931 },
-      { type: "TRANSFER", amount: 100000 },
-    ] as PaymentMethod[];
-
+  // S49 replaced the S3/D1 rule: the first row below used to be "Sobra un pago".
+  it.each([
+    {
+      name: "the reported S3/D1 split: exact cash plus a transfer",
+      total: 112931,
+      paymentMethods: [
+        { type: "CASH", amount: 112931 },
+        { type: "TRANSFER", amount: 100000 },
+      ],
+      change: "100.000",
+    },
+    {
+      name: "a card and a bill that covers the total",
+      total: 83300,
+      paymentMethods: [
+        { type: "CARD", amount: 20000 },
+        { type: "CASH", amount: 100000 },
+      ],
+      change: "36.700",
+    },
+    {
+      name: "card plus transfer one cent below the total",
+      total: 83300,
+      paymentMethods: [
+        { type: "CARD", amount: 40000 },
+        { type: "TRANSFER", amount: 43299.99 },
+        { type: "CASH", amount: 83300 },
+      ],
+      change: "83.299,99",
+    },
+    {
+      name: "three methods where the cash alone does not cover the total",
+      total: 83300,
+      paymentMethods: [
+        { type: "CARD", amount: 30000 },
+        { type: "TRANSFER", amount: 10000 },
+        { type: "CASH", amount: 60000 },
+      ],
+      change: "16.700",
+    },
+  ])("gives change for $name (S49)", ({ total, paymentMethods, change }) => {
     render(
       <PaymentConfirmationModal
         {...baseProps}
-        subtotal={112931}
+        subtotal={total}
         taxAmount={0}
-        total={112931}
-        paymentMethods={paymentMethods}
+        total={total}
+        paymentMethods={paymentMethods as PaymentMethod[]}
+      />,
+    );
+
+    expect(
+      screen.getByText("Cambio").parentElement?.textContent,
+    ).toContain(`$\u00A0${change}`);
+    expect(screen.queryByText(/no dan cambio|Sobra un pago/)).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Confirmar pago/i })).toBeEnabled();
+  });
+
+  it.each([
+    {
+      name: "card plus transfer equal the total with cash on top",
+      paymentMethods: [
+        { type: "CARD", amount: 40000 },
+        { type: "TRANSFER", amount: 43300 },
+        { type: "CASH", amount: 1000 },
+      ],
+    },
+    {
+      name: "the card alone exceeds the total",
+      paymentMethods: [
+        { type: "CARD", amount: 90000 },
+        { type: "CASH", amount: 10000 },
+      ],
+    },
+  ])("refuses cash that is left over when $name (S49)", ({ paymentMethods }) => {
+    render(
+      <PaymentConfirmationModal
+        {...baseProps}
+        subtotal={83300}
+        taxAmount={0}
+        total={83300}
+        paymentMethods={paymentMethods as PaymentMethod[]}
       />,
     );
 
@@ -377,9 +446,25 @@ describe("PaymentConfirmationModal change preview — server parity", () => {
     expect(
       screen.getByText("Sobra un pago: con los demás métodos ya se cubre el total"),
     ).toBeInTheDocument();
-    expect(
-      screen.getByRole("button", { name: /Confirmar pago/i }),
-    ).toBeDisabled();
+    expect(screen.getByRole("button", { name: /Confirmar pago/i })).toBeDisabled();
+  });
+
+  it("shows the change as the largest figure after the total (S49)", () => {
+    render(
+      <PaymentConfirmationModal
+        {...baseProps}
+        subtotal={83300}
+        taxAmount={0}
+        total={83300}
+        paymentMethods={[{ type: "CASH", amount: 100000 }]}
+      />,
+    );
+
+    expect(screen.getByText("Total").parentElement).toHaveClass("text-2xl");
+    expect(screen.getByText("Cambio").parentElement).toHaveClass(
+      "text-xl",
+      "bg-success-text/10",
+    );
   });
 
   it("disables the confirm when only a card overpays, since cards give no change", () => {
