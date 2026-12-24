@@ -95,6 +95,15 @@ Checks, in `frontend/`: `npx vitest run <files>`, `npm run test`, `npm run lint:
 - S43 new expense (user: "que el esqueleto del comprobante use el espacio y no quede ahi en una esquina nada mas"): the receipt area takes the full width of its column and the height left, empty and with an image; the picture is shown whole. Other users of `ImageUpload` do not change.
 - S44 sites (user: "Hazle modo lista tambien, ordena mejor los botones de renomabrar y el editar sacalo y dejalo cliceable mejor"): (a) the page has the same cards/list switch as the other sections, remembered the same way; the list uses the shared table: Sede with its marks, Tipo, Dirección, Teléfono, Cajas. (b) No "Editar" button: clicking the card or the row opens the edit dialog, with keyboard and a visible focus, and never when the click was on a register control. (c) Each register is one line: name and mark on the left, one actions menu on the right with Renombrar, Hacer principal, Desactivar or Activar. (d) A card is as tall as its content: a warehouse does not carry an empty block.
 - S45 settings (user: "Hay cosas de configuracion que siento hacen parte del negocio mas de cerca, deja en configuracion lo que creas que debe estar y lo demas lo regresas para la sidebar"). Stay in Configuración, because they are set once: General, Facturación y recibos, Órdenes de compra, WhatsApp. Go to the sidebar: "Usuarios" (Equipo y acceso) in Equipo; "Importar y exportar" and "Suscripción" in Administración. Addresses do not change, so links keep working. The three open as their own page: own title, no settings title or menu, their sidebar item active and Configuración not active, right name in the phone bar. Same audience as today. The command palette keeps finding everything once.
+- S46 notifications (user: "las notificaciones funcionan raro, como que no se mantinen o actualizan o refrescan. NO se siente como un buen sistema de notificaciones"). The bell keeps its server-owned feed (`odd/tasks/server-owned-alerts.md`, `odd/tasks/alerts-history-and-hardening.md`); its small backend changes are in scope and override "no backend changes" for this item only.
+  - S46.1 Updates: any successful change made in the app refreshes the bell and the history at once, from one single place, not one line per mutation. Existing invalidations stay.
+  - S46.2 Refreshes: coming back to the tab asks again; opening the panel and the history page ask again; the 60s poll stays. What was on screen stays while it asks.
+  - S46.3 Stays: opening the panel does not mark anything as read. A notice is read when the person opens it, or with "Marcar todas como leídas". Read notices stay in the list, quieter, while their cause exists; unread go first. This replaces mark-all-on-open.
+  - S46.4 The bell shows how many are unread ("9+" from ten), also in its accessible name; it disappears at zero. The number is live, also with the panel open.
+  - S46.5 Read marks belong to a user and an organization on that browser, and other open tabs follow at once. Marks made by another user are not inherited.
+  - S46.6 The low stock notice sounds again only when the set of low products changes, as `docs/referencias/alertas.md` says, not when one more unit of an already low product is sold. Its text still shows the current numbers.
+  - S46.7 A problem that is solved and comes back is unread again, even with the same revision. A source that failed to load is not "solved": the feed says which categories it could not read, their marks stay, and the panel says that part could not be checked instead of "Todo en orden".
+  - S46.8 No dead ends: "Ver historial" and each notice only link where that role can enter.
 
 Constraints (project rules, they win over any skill default):
 - `AGENTS.md` and `docs/design-system/POLISH_DECISIONS_2026_11.md`: palette tokens, 12px type floor, proportional dates, tabular money, sentence case Spanish copy, no gradients, no hover scale, no `transition-all`, no backdrop blur.
@@ -137,6 +146,7 @@ Constraints (project rules, they win over any skill default):
 - [x] T12b (S41-S43): customer, product and expense dialogs, one counter. Route: worker. Parent reviewed on screen.
 - [x] T12c (S44): sites. Route: worker. Parent reviewed on screen.
 - [x] T12d (S45): settings and sidebar. Route: worker. Parent reviewed on screen.
+- [ ] T13 (S46): notifications. Route: worker, then verification.
 
 ## Log
 
@@ -180,3 +190,4 @@ Constraints (project rules, they win over any skill default):
 - L38 (user, on the first S40 version, with a screenshot): "me sigue sin gustar"; then "hacerlo tipo dos columnas me gustaria".
 - L39 (user, on the two-column version, with a screenshot of the bill): "esa parte quedo mas pequeña de lo que pense o estaba en la imagen".
 - L40 (second round, final check on ecc33c33): tsc and lint clean, suite 2951 passed, e2e smoke 7 of 7 on a production build. Slice boundary of this round: a7e7b21e..ecc33c33, one commit per area.
+- L41 (user, 2026-12-24): "Ahora revisa que las notificaciones funcionan raro, como que no se mantinen o actualizan o refrescan. NO se siente como un buen sistema de notificaciones la verdad." Read-only map: no mutation invalidates `alerts`; focus refetch is off; opening marks all as read; the stock revision contains quantities (`alerts.logic.ts:235-238`); the ledger has no user in its key and no `storage` listener.
