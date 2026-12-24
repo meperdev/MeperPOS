@@ -133,11 +133,11 @@ export function DailyReportSection({
         </p>
       ) : (
         <div className="space-y-3">
-          <div className="grid grid-cols-2 gap-px overflow-hidden rounded-lg border border-border/60 bg-border/60 sm:grid-cols-4">
+          <div className="-mx-3 grid grid-cols-2 gap-px bg-border/60 sm:grid-cols-4">
             {pulse.map((item) => (
               <div key={item.label} className="bg-card px-3 py-2.5">
                 <p className="text-[13px] text-muted-foreground">{item.label}</p>
-                <p className="mt-0.5 truncate text-lg font-semibold tracking-tight text-foreground tabular-nums">
+                <p className="mt-0.5 whitespace-nowrap text-lg font-semibold tracking-tight text-foreground tabular-nums">
                   {item.value}
                 </p>
               </div>
@@ -153,7 +153,7 @@ export function DailyReportSection({
               data-pending-grid
               data-pending-count={pendingItems.length}
               className={cn(
-                "grid gap-2 md:gap-3",
+                "-mx-3 grid gap-px border-t border-border/60 bg-border/60",
                 PENDING_GRID_COLUMNS[Math.min(pendingItems.length, 3)],
               )}
             >
@@ -163,7 +163,7 @@ export function DailyReportSection({
                   <article
                     key={item.key}
                     data-pending-group={item.key}
-                    className="flex h-full flex-col rounded-lg border border-border/60 bg-card p-3"
+                    className="flex h-full flex-col bg-card p-3"
                   >
                     <div className="flex items-start justify-between gap-2">
                       <div className="flex min-w-0 items-start gap-2">

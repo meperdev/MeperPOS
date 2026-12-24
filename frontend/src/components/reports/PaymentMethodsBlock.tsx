@@ -1,10 +1,12 @@
 "use client";
 
+import { useState } from "react";
 import { visiblePaymentMethods } from "@/lib/reportPresentation";
 import { formatCurrency, formatPaymentMethod } from "@/lib/utils";
 import type { ReportEnvelope, SaleByPaymentMethod } from "@/types";
 import { chartSeriesColor } from "./chartColors";
 import { QueryBody, type ReportQuery } from "./QuerySection";
+import { SegmentedBar } from "./SegmentedBar";
 
 /**
  * How the period was paid: one segmented bar and the figures underneath.
@@ -21,6 +23,12 @@ export function PaymentMethodsBlock({
 }) {
   const methods = visiblePaymentMethods(query.data?.data ?? []);
   const total = methods.reduce((sum, method) => sum + method.total, 0);
+  const rows = methods.map((method, index) => ({
+    ...method,
+    color: chartSeriesColor(index),
+    percentage: total > 0 ? Math.round((method.total / total) * 100) : 0,
+  }));
+  const [active, setActive] = useState<string | null>(null);
 
   return (
     <QueryBody
@@ -33,58 +41,51 @@ export function PaymentMethodsBlock({
       emptyText="Sin pagos registrados en el período."
     >
       <div className="space-y-3">
-        <div
-          role="img"
-          aria-label="Mezcla de ventas por método de pago"
-          className="flex h-2.5 w-full overflow-hidden rounded-sm bg-muted"
-        >
-          {methods.map((method, index) => {
-            const share = total > 0 ? method.total / total : 0;
-            return (
-              <div
-                key={method.paymentMethod}
-                title={`${formatPaymentMethod(method.paymentMethod)}: ${Math.round(share * 100)}%`}
-                style={{
-                  width: `${share * 100}%`,
-                  backgroundColor: chartSeriesColor(index),
-                }}
-              />
-            );
-          })}
-        </div>
+        <SegmentedBar
+          label="Mezcla de ventas por método de pago"
+          active={active}
+          segments={rows.map((method) => ({
+            key: method.paymentMethod,
+            value: method.total,
+            color: method.color,
+            title: `${formatPaymentMethod(method.paymentMethod)}: ${method.percentage}%`,
+          }))}
+        />
 
         <ul className="divide-y divide-border/40">
-          {methods.map((method, index) => {
-            const share = total > 0 ? method.total / total : 0;
-            return (
-              <li
-                key={method.paymentMethod}
-                className="flex items-center justify-between gap-3 py-1.5"
-              >
-                <span className="flex min-w-0 items-center gap-2">
-                  <span
-                    aria-hidden="true"
-                    className="h-1.5 w-1.5 shrink-0 rounded-full"
-                    style={{ backgroundColor: chartSeriesColor(index) }}
-                  />
-                  <span className="truncate text-[13px] text-foreground">
-                    {formatPaymentMethod(method.paymentMethod)}
-                  </span>
-                  <span className="text-[13px] text-muted-foreground tabular-nums">
-                    {Math.round(share * 100)}%
-                  </span>
+          {rows.map((method) => (
+            <li
+              key={method.paymentMethod}
+              tabIndex={0}
+              onMouseEnter={() => setActive(method.paymentMethod)}
+              onMouseLeave={() => setActive(null)}
+              onFocus={() => setActive(method.paymentMethod)}
+              onBlur={() => setActive(null)}
+              className="flex items-center justify-between gap-3 py-1.5 focus-visible:rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+            >
+              <span className="flex min-w-0 items-center gap-2">
+                <span
+                  aria-hidden="true"
+                  className="h-1.5 w-1.5 shrink-0 rounded-full"
+                  style={{ backgroundColor: method.color }}
+                />
+                <span className="truncate text-[13px] text-foreground">
+                  {formatPaymentMethod(method.paymentMethod)}
                 </span>
-                <span className="flex shrink-0 items-baseline gap-2">
-                  <span className="text-[13px] text-muted-foreground tabular-nums">
-                    {method.count} {method.count === 1 ? "pago" : "pagos"}
-                  </span>
-                  <span className="text-[13px] font-semibold text-foreground tabular-nums">
-                    {formatCurrency(method.total)}
-                  </span>
+                <span className="text-[13px] text-muted-foreground tabular-nums">
+                  {method.percentage}%
                 </span>
-              </li>
-            );
-          })}
+              </span>
+              <span className="flex shrink-0 items-baseline gap-2">
+                <span className="text-[13px] text-muted-foreground tabular-nums">
+                  {method.count} {method.count === 1 ? "pago" : "pagos"}
+                </span>
+                <span className="text-[13px] font-semibold text-foreground tabular-nums">
+                  {formatCurrency(method.total)}
+                </span>
+              </span>
+            </li>
+          ))}
         </ul>
       </div>
     </QueryBody>

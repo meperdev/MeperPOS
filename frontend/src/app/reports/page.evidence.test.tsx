@@ -5,7 +5,7 @@ vi.mock("@/hooks/useLocations", () => ({
   useLocations: () => ({ data: [] }),
 }));
 
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import type { ReactNode } from "react";
 
 const useEconomicOverviewMock = vi.fn();
@@ -430,5 +430,53 @@ describe("Reports economics-first evidence", () => {
       .closest("section") as HTMLElement;
 
     expect(sellers.parentElement!.className).not.toContain("xl:grid-cols-2");
+  });
+
+  it("states the period in its filter alone", () => {
+    const thisMonth = reportPeriodPresets(getBogotaDateInputValue()).find(
+      (preset) => preset.id === "thisMonth",
+    )!;
+    const overview = useEconomicOverviewMock();
+    useEconomicOverviewMock.mockReturnValue({
+      ...overview,
+      data: {
+        ...overview.data,
+        appliedRange: { ...range, startDate: thisMonth.startDate, endDate: thisMonth.endDate },
+      },
+    });
+
+    render(<ReportsPage />);
+
+    // Neither the header badge nor the chip in the filter.
+    expect(screen.queryAllByText(/^\d{2}.*\d{4} - .*\d{4}$/)).toHaveLength(0);
+    expect(screen.queryByText(/Período aplicado/)).toBeNull();
+  });
+
+  it("keeps a range the server adjusted visible in the filter", () => {
+    render(<ReportsPage />);
+
+    // The fixture answers January 10 to 12, not the month the page asked for.
+    expect(screen.getByLabelText("Filtros del reporte")).toHaveTextContent(
+      /Período aplicado: 10.*ene.*2026 - 12.*ene.*2026/,
+    );
+  });
+
+  it("never reads a failed economic request as a period without profit", () => {
+    const refetch = vi.fn();
+    useEconomicOverviewMock.mockReturnValue({
+      data: undefined,
+      isLoading: false,
+      error: new Error("network"),
+      refetch,
+    });
+
+    render(<ReportsPage />);
+
+    expect(screen.queryByText("Sin ganancia por producto en el período.")).toBeNull();
+    const profit = screen
+      .getByRole("heading", { name: "Ganancia por producto" })
+      .closest("section")!;
+    fireEvent.click(within(profit).getByRole("button", { name: /Reintentar/ }));
+    expect(refetch).toHaveBeenCalled();
   });
 });

@@ -6,8 +6,8 @@ import { ErrorState } from "@/components/ui/ErrorState";
 import { MetricCard } from "@/components/ui/MetricCard";
 import { getApiErrorMessage } from "@/lib/api";
 import {
-  adaptiveReportGranularity,
   formatReportMoney,
+  formatReportPercent,
   safeDecimalNumber,
 } from "@/lib/reportPresentation";
 import { cn } from "@/lib/utils";
@@ -55,7 +55,7 @@ function NarrativeSummary({ report }: { report: FinancialReport }) {
   }
 
   return (
-    <div className="mb-4 flex items-center gap-2 rounded-lg bg-muted/40 px-3.5 py-2.5">
+    <div className="mb-4 flex items-center gap-2">
       <span className={cn("h-1.5 w-1.5 shrink-0 rounded-full", dotClass)} />
       <p className="text-[13px] font-medium leading-relaxed text-foreground tabular-nums">
         {message}
@@ -78,7 +78,7 @@ function BreakdownCard({ report }: { report: FinancialReport }) {
   const excludedItems = report.dataQuality.excludedItems;
 
   return (
-    <div className="rounded-lg bg-muted/40 p-4">
+    <div className="border-t border-border/60 pt-4 xl:border-l xl:border-t-0 xl:pl-5 xl:pt-0">
       <div>
         <p className="text-[13px] font-semibold text-foreground sm:text-sm">Desglose</p>
         <p className="mt-0.5 text-[13px] text-muted-foreground">El camino de tu plata</p>
@@ -92,9 +92,9 @@ function BreakdownCard({ report }: { report: FinancialReport }) {
           </span>
         </div>
 
-        <div className="flex items-center justify-between gap-3 text-danger-text">
-          <span>(-) Costo de productos</span>
-          <span className="font-semibold tabular-nums">
+        <div className="flex items-center justify-between gap-3">
+          <span className="text-muted-foreground">(-) Costo de productos</span>
+          <span className="font-semibold text-foreground tabular-nums">
             -{formatReportMoney(productCost)}
           </span>
         </div>
@@ -108,9 +108,9 @@ function BreakdownCard({ report }: { report: FinancialReport }) {
           </span>
         </div>
 
-        <div className="flex items-center justify-between gap-3 text-danger-text">
-          <span>(-) Gastos</span>
-          <span className="font-semibold tabular-nums">
+        <div className="flex items-center justify-between gap-3">
+          <span className="text-muted-foreground">(-) Gastos</span>
+          <span className="font-semibold text-foreground tabular-nums">
             -{formatReportMoney(expenses)}
           </span>
         </div>
@@ -151,7 +151,6 @@ function ComparisonChart({
   range: AppliedRange;
   comparisonRange?: AppliedRange;
 }) {
-  const granularity = adaptiveReportGranularity(range.startDate, range.endDate);
   const metrics = [
     {
       label: "Actual",
@@ -173,24 +172,15 @@ function ComparisonChart({
   const previousExpenses = safeDecimalNumber(previous.operatingExpenses);
 
   return (
-    <div
-      className="space-y-4"
-      aria-label={`Comparación económica por ${granularity === "day" ? "día" : "mes"}`}
-      role="img"
-    >
+    <div className="space-y-4">
       <div className="space-y-3.5">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div>
-            <p className="text-[13px] font-semibold text-foreground sm:text-sm">
-              Comparación con período anterior
-            </p>
-            <p className="mt-0.5 text-[13px] text-muted-foreground">
-              Comparando el total vendido entre ambos períodos
-            </p>
-          </div>
-          <span className="inline-flex items-center rounded-md border border-border/70 bg-muted/50 px-2 py-0.5 text-xs font-medium text-muted-foreground tabular-nums">
-            Granularidad: {granularity === "day" ? "día" : "mes"}
-          </span>
+        <div>
+          <p className="text-[13px] font-semibold text-foreground sm:text-sm">
+            Comparación con período anterior
+          </p>
+          <p className="mt-0.5 text-[13px] text-muted-foreground">
+            Comparando el total vendido entre ambos períodos
+          </p>
         </div>
         <div className="space-y-2">
           {metrics.map((item) => (
@@ -219,8 +209,8 @@ function ComparisonChart({
         </div>
       </div>
 
-      <div className="grid grid-cols-2 gap-2 border-t border-border/60 pt-3 text-[13px]">
-        <div className="rounded-lg bg-muted/40 px-3 py-2">
+      <div className="grid grid-cols-2 divide-x divide-border/60 border-t border-border/60 pt-3 text-[13px]">
+        <div className="pr-3">
           <span className="block text-[13px] text-muted-foreground">
             Ganancia anterior
           </span>
@@ -231,7 +221,7 @@ function ComparisonChart({
             Actual: {formatReportMoney(currentProfit)}
           </span>
         </div>
-        <div className="rounded-lg bg-muted/40 px-3 py-2">
+        <div className="pl-3">
           <span className="block text-[13px] text-muted-foreground">
             Gastos anteriores
           </span>
@@ -290,7 +280,11 @@ export function EconomySection({
       ) : (
         <>
           <NarrativeSummary report={current} />
-          <div className="grid gap-3 sm:grid-cols-2 lg:gap-4 xl:grid-cols-4">
+          {/* The shared KPI cards, flattened into columns divided by lines. */}
+          <div
+            data-kpi-columns
+            className="-mx-3 grid gap-px border-y border-border/60 bg-border/60 sm:-mx-4 sm:grid-cols-2 xl:grid-cols-4 [&>div]:rounded-none [&>div]:border-0 [&>div]:shadow-none"
+          >
             <MetricCard
               label="Total vendido"
               value={formatReportMoney(current.netIncome)}
@@ -300,20 +294,26 @@ export function EconomySection({
             <MetricCard
               label="Ganancia antes de gastos"
               value={formatReportMoney(current.grossProfit)}
-              helper={`${current.grossMarginPercentage?.toFixed(1) ?? "-"}% de margen sobre ventas`}
+              helper={`${formatReportPercent(current.grossMarginPercentage)} de margen sobre ventas`}
               delta={overview.deltas.grossProfit}
             />
             <MetricCard
               label="Ganancia real"
               value={formatReportMoney(current.netProfit)}
-              helper={`${current.netMarginPercentage?.toFixed(1) ?? "-"}% de margen neto`}
+              helper={`${formatReportPercent(current.netMarginPercentage)} de margen neto`}
               delta={overview.deltas.netProfit}
             />
             <MetricCard
               label="Gastos"
               value={formatReportMoney(current.operatingExpenses)}
               helper="Lo que pagas para que funcione el negocio"
-              delta={overview.deltas.operatingExpenses}
+              // Spending more or less is not a verdict: no red, no green.
+              delta={
+                overview.deltas.operatingExpenses && {
+                  ...overview.deltas.operatingExpenses,
+                  neutral: true,
+                }
+              }
             />
           </div>
           {current.dataQuality.excludedItems > 0 && (
@@ -336,7 +336,7 @@ export function EconomySection({
               </p>
             </div>
           )}
-          <div className="mt-4 grid items-start gap-4 xl:grid-cols-[minmax(0,1.2fr)_minmax(280px,0.8fr)]">
+          <div className="mt-4 grid gap-4 xl:grid-cols-[minmax(0,1.2fr)_minmax(280px,0.8fr)] xl:gap-5">
             <ComparisonChart
               current={current}
               previous={overview.previous}
