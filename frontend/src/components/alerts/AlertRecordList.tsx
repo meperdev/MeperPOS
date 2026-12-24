@@ -3,8 +3,7 @@
 import Link from "next/link";
 import { useAuth } from "@/contexts/AuthContext";
 import type { AlertRecordItem } from "@/hooks/useAlertNotifications";
-import { formatDateTime } from "@/lib/utils";
-import { formatAlertTime, groupByDay } from "./alert-history";
+import { formatAlertDateTime, formatAlertTime, groupByDay } from "./alert-history";
 import { CATEGORY_ICON, canEnter } from "./Notice";
 
 /**
@@ -64,7 +63,7 @@ export function AlertRecordList({ items }: { items: AlertRecordItem[] }) {
                         <span>
                           {"Resuelto "}
                           <time dateTime={item.resolvedAt}>
-                            {formatDateTime(item.resolvedAt)}
+                            {formatAlertDateTime(item.resolvedAt)}
                           </time>
                         </span>
                       ) : (
