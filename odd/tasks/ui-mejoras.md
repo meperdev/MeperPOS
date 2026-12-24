@@ -104,6 +104,12 @@ Checks, in `frontend/`: `npx vitest run <files>`, `npm run test`, `npm run lint:
   - S46.6 The low stock notice sounds again only when the set of low products changes, as `docs/referencias/alertas.md` says, not when one more unit of an already low product is sold. Its text still shows the current numbers.
   - S46.7 A problem that is solved and comes back is unread again, even with the same revision. A source that failed to load is not "solved": the feed says which categories it could not read, their marks stay, and the panel says that part could not be checked instead of "Todo en orden".
   - S46.8 No dead ends: "Ver historial" and each notice only link where that role can enter.
+- S47 notifications page `/alerts` (user: "REcuerda tambien darle soporte a la pagina del historial de notificacion para que todo quede 1A"). Today it lists only low stock events and none of the notices of the bell.
+  - S47.1 One title, "Notificaciones", and two parts. First "Ahora": the same notices as the bell, from the same query and the same read marks, each with its whole text, read state, its action, and "Marcar todas como leídas". Reading here clears the bell and the other way round. With nothing pending it is one short line, not a large empty box; with a source that failed it says so (S46.7).
+  - S47.2 Then "Historial de stock bajo": the events of today's page, with its server filters and pages. Rows are grouped by day ("Hoy", "Ayer", then the date) and say in plain words what happened to which product and at what time; a product links to the inventory. The title says it is stock only, so nobody looks for a loan there.
+  - S47.3 It refreshes as S46.1 and S46.2 say. Changing filter or page keeps the previous rows on screen while the next ones arrive. A new event never moves the reader from the page they are on. "Actualizar" refreshes both parts and shows that it is working.
+  - S47.4 One part failing or loading never hides the other. Usable at 390px without sideways scroll.
+  - S47.5 The bell's link reads "Ver todas". The phone bar and the account menu name the page "Notificaciones". Roles do not change (H3).
 
 Constraints (project rules, they win over any skill default):
 - `AGENTS.md` and `docs/design-system/POLISH_DECISIONS_2026_11.md`: palette tokens, 12px type floor, proportional dates, tabular money, sentence case Spanish copy, no gradients, no hover scale, no `transition-all`, no backdrop blur.
@@ -146,7 +152,7 @@ Constraints (project rules, they win over any skill default):
 - [x] T12b (S41-S43): customer, product and expense dialogs, one counter. Route: worker. Parent reviewed on screen.
 - [x] T12c (S44): sites. Route: worker. Parent reviewed on screen.
 - [x] T12d (S45): settings and sidebar. Route: worker. Parent reviewed on screen.
-- [ ] T13 (S46): notifications. Route: worker, then verification.
+- [ ] T13 (S46, S47): notifications, bell and page. Route: worker, then verification.
 
 ## Log
 
@@ -191,3 +197,4 @@ Constraints (project rules, they win over any skill default):
 - L39 (user, on the two-column version, with a screenshot of the bill): "esa parte quedo mas pequeña de lo que pense o estaba en la imagen".
 - L40 (second round, final check on ecc33c33): tsc and lint clean, suite 2951 passed, e2e smoke 7 of 7 on a production build. Slice boundary of this round: a7e7b21e..ecc33c33, one commit per area.
 - L41 (user, 2026-12-24): "Ahora revisa que las notificaciones funcionan raro, como que no se mantinen o actualizan o refrescan. NO se siente como un buen sistema de notificaciones la verdad." Read-only map: no mutation invalidates `alerts`; focus refetch is off; opening marks all as read; the stock revision contains quantities (`alerts.logic.ts:235-238`); the ledger has no user in its key and no `storage` listener.
+- L42 (user, 2026-12-24): "REcuerda tambien darle soporte a la pagina del historial de notificacion para que todo quede 1A".
