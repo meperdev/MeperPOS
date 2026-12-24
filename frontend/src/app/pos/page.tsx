@@ -36,7 +36,7 @@ import { prefetchOnIdle } from "@/lib/prefetch";
 import { shouldAutoFocusTextInput } from "@/lib/input-focus";
 import { useCartUndo } from "@/hooks/useCartUndo";
 import dynamic from "next/dynamic";
-import { PaymentMethodCards } from "@/components/pos/PaymentMethodCards";
+import { FinanceRow, PaymentMethodCards } from "@/components/pos/PaymentMethodCards";
 import { PausedSalesModal } from "@/components/pos/PausedSalesModal";
 import { CartLine } from "@/components/pos/CartLine";
 import { DiscountModal } from "@/components/pos/DiscountModal";
@@ -53,7 +53,6 @@ import {
   Play,
   User,
   Wrench,
-  HandCoins,
   Store,
   ArrowLeftRight,
   Wallet,
@@ -1866,99 +1865,98 @@ function POSWorkspace({
 
             {/* Cart Footer */}
             <div className="p-4 border-t border-border/60 bg-muted/10 space-y-3 shrink-0">
-              {/* Customer and financed sale share one compact horizontal utility row. */}
-              <div className="grid grid-cols-[1fr_auto] gap-2">
-                <button
-                  type="button"
-                  onClick={() => setShowCustomerModal(true)}
-                  title={selectedCustomerName || undefined}
-                  className={cn(
-                    "flex h-9 min-w-0 items-center gap-2 rounded-lg border px-3 text-[13px] font-medium transition-colors duration-150 ease-out",
-                    "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 focus-visible:ring-offset-1 focus-visible:ring-offset-background",
-                    selectedCustomer
-                      ? "border-primary/40 bg-primary/10 text-foreground"
-                      : "border-border/80 bg-muted/20 dark:bg-background/50 text-muted-foreground hover:border-foreground/25 hover:bg-muted/50 hover:text-foreground",
-                  )}
+              {/*
+                Two columns: who pays and how on the left, the bill and its
+                button on the right. The 18rem panel at 1024px cannot hold both,
+                so there they stack.
+              */}
+              <div
+                data-testid="pos-checkout-block"
+                className="grid gap-3 @[20rem]:grid-cols-2 @[20rem]:gap-0"
+              >
+                <div
+                  data-testid="pos-payer"
+                  className="min-w-0 space-y-2 @[20rem]:border-r @[20rem]:border-border/60 @[20rem]:pr-3"
                 >
-                  <span className={cn("shrink-0", selectedCustomer ? "text-primary-text" : "text-muted-foreground")}>
-                    <User className="w-4 h-4" />
-                  </span>
-                  <span className="min-w-0 truncate tracking-tight">
-                    {selectedCustomerName || "Sin cliente"}
-                  </span>
-                </button>
+                  <button
+                    type="button"
+                    onClick={() => setShowCustomerModal(true)}
+                    title={selectedCustomerName || undefined}
+                    className={cn(
+                      "flex h-10 w-full min-w-0 items-center gap-2 rounded-lg border px-3 text-[13px] font-medium transition-colors duration-150 ease-out",
+                      "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 focus-visible:ring-offset-1 focus-visible:ring-offset-background",
+                      selectedCustomer
+                        ? "border-primary/40 bg-primary/10 text-foreground"
+                        : "border-border/80 bg-muted/20 dark:bg-background/50 text-muted-foreground hover:border-foreground/25 hover:bg-muted/50 hover:text-foreground",
+                    )}
+                  >
+                    <span className={cn("shrink-0", selectedCustomer ? "text-primary-text" : "text-muted-foreground")}>
+                      <User className="w-4 h-4" />
+                    </span>
+                    <span className="min-w-0 truncate tracking-tight">
+                      {selectedCustomerName || "Sin cliente"}
+                    </span>
+                  </button>
+                  <div className="grid grid-cols-2 @[20rem]:grid-cols-1">
+                    <PaymentMethodCards
+                      selectedMethod={selectedPaymentMethod}
+                      onMethodChange={selectPaymentMethod}
+                    />
+                    <FinanceRow
+                      label="Financiar"
+                      onClick={openFinanceConfirm}
+                      disabled={cart.length === 0 || !selectedCustomer || cartLocked}
+                      title={
+                        !selectedCustomer
+                          ? "Selecciona un cliente para financiar"
+                          : undefined
+                      }
+                    />
+                  </div>
+                </div>
 
-                {/* Financed sale: quiet secondary action, far from the checkout button */}
-                <button
-                  type="button"
-                  onClick={openFinanceConfirm}
-                  disabled={cart.length === 0 || !selectedCustomer || cartLocked}
-                  title={
-                    !selectedCustomer
-                      ? "Selecciona un cliente para financiar"
-                      : undefined
-                  }
-                  className="flex h-9 shrink-0 items-center justify-center gap-1.5 rounded-lg border border-dashed border-border/80 px-3 text-[13px] font-medium text-muted-foreground transition-colors duration-150 ease-out hover:border-primary/50 hover:text-foreground disabled:pointer-events-none disabled:opacity-40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 focus-visible:ring-offset-1 focus-visible:ring-offset-background"
+                <div
+                  data-testid="pos-summary"
+                  className="flex min-w-0 flex-col gap-3 @[20rem]:pl-3"
                 >
-                  <span className="shrink-0">
-                    <HandCoins className="w-4 h-4" />
-                  </span>
-                  <span className="tracking-tight whitespace-nowrap">
-                    Financiar
-                  </span>
-                </button>
-              </div>
-
-              {/* Payment Method Segmented Control */}
-              <PaymentMethodCards
-                selectedMethod={selectedPaymentMethod}
-                onMethodChange={selectPaymentMethod}
-              />
-
-              {/* Totals Breakdown */}
-              <div className="rounded-lg bg-muted/25 px-3.5 py-2.5 border border-border/60">
-                {discountAmount > 0 && (
-                  <div className="mb-1.5 space-y-0.5 border-b border-border/40 pb-1.5 text-[13px] tabular-nums">
-                    <div className="flex justify-between text-muted-foreground">
+                  <div className="space-y-1.5 text-sm text-muted-foreground tabular-nums @[20rem]:pt-2 @[28rem]:text-base">
+                    <div className="flex flex-wrap justify-between gap-x-2">
                       <span>Subtotal</span>
-                      <span>{formatCurrency(subtotalBeforeDiscounts)}</span>
+                      <span className="ml-auto">{formatCurrency(subtotalBeforeDiscounts)}</span>
                     </div>
-                    <div className="flex justify-between text-success-text">
-                      <span>Descuento</span>
-                      <span className="font-medium">-{formatCurrency(footerDiscount)}</span>
-                    </div>
+                    {footerDiscount > 0 && (
+                      <div className="flex flex-wrap justify-between gap-x-2 text-success-text">
+                        <span>Descuento</span>
+                        <span className="ml-auto font-medium">-{formatCurrency(footerDiscount)}</span>
+                      </div>
+                    )}
                     {Math.round(taxAmount) !== 0 && (
-                      <div className="flex justify-between text-muted-foreground">
+                      <div className="flex flex-wrap justify-between gap-x-2">
                         <span>Impuestos</span>
-                        <span>{formatCurrency(taxAmount)}</span>
+                        <span className="ml-auto">{formatCurrency(taxAmount)}</span>
                       </div>
                     )}
                   </div>
-                )}
-                <div className="flex justify-between items-center">
-                  <span className="text-[13px] font-medium text-muted-foreground">
-                    Total
-                  </span>
-                  <span
-                    data-testid="pos-cart-total"
-                    className="stat-number text-xl font-semibold tracking-tight text-primary-text tabular-nums"
+                  <div className="mt-auto flex flex-wrap items-baseline justify-between gap-x-2 gap-y-1 border-t border-border/60 pt-3">
+                    <span className="text-sm font-semibold text-foreground @[28rem]:text-base">Total</span>
+                    <span
+                      data-testid="pos-cart-total"
+                      className="stat-number ml-auto whitespace-nowrap text-2xl font-semibold leading-none tracking-tight text-foreground tabular-nums @[28rem]:text-3xl"
+                    >
+                      {formatCurrency(total)}
+                    </span>
+                  </div>
+                  <Button
+                    className="h-14 w-full whitespace-nowrap rounded-lg px-2 text-base font-semibold sm:h-14"
+                    onClick={openPaymentModal}
+                    disabled={cart.length === 0 || cartLocked}
+                    loading={checkingOut || createSale.isPending}
                   >
-                    {formatCurrency(total)}
-                  </span>
+                    <ShoppingCart className="h-5 w-5" aria-hidden="true" />
+                    Finalizar venta
+                  </Button>
                 </div>
               </div>
-
-              {/* Checkout */}
-              <Button
-                className="w-full h-10 rounded-lg text-sm font-semibold"
-                size="lg"
-                onClick={openPaymentModal}
-                disabled={cart.length === 0 || cartLocked}
-                loading={checkingOut || createSale.isPending}
-              >
-                <ShoppingCart className="w-4 h-4 mr-1.5" />
-                Finalizar venta
-              </Button>
             </div>
           </div>
         </div>
