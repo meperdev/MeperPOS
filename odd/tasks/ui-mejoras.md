@@ -120,12 +120,12 @@ Constraints (project rules, they win over any skill default):
 - [x] T8d (S12, S26, S30): employees. Route: worker. Commit df8dcb07.
 - [x] T8e (S12, S30): transfers. Route: worker. Commit a3205807.
 - [x] T9a (S31-S33): POS screen and dialogs. Route: worker. Parent reviewed on screen.
-- [ ] T9b (S34): POS cart pieces. Route: worker. Status: in progress.
+- [x] T9b (S34): POS cart pieces. Route: worker. Parent reviewed on screen.
 - [x] T9c (S31, S35): sites. Route: worker. Parent reviewed on screen.
-- [ ] T9d (S31, S36): settings forms, data and WhatsApp. Route: worker. Status: in progress.
-- [ ] T9e (S31, S36): team and billing. Route: worker. Status: in progress.
-- [ ] T9f (S31, S37): admin. Route: worker. Status: in progress.
-- [ ] T9g (S31, S38): sale detail, alerts, profile, access pages. Route: worker. Status: in progress.
+- [x] T9d (S31, S36): settings forms, data and WhatsApp. Route: worker. Parent reviewed on screen.
+- [x] T9e (S31, S36): team and billing. Route: worker. Parent reviewed on screen.
+- [x] T9f (S31, S37): admin. Route: worker. Parent reviewed on screen.
+- [x] T9g (S31, S38): sale detail, alerts, profile, access pages. Route: worker. Parent reviewed on screen.
 
 ## Log
 
@@ -163,3 +163,4 @@ Constraints (project rules, they win over any skill default):
 - L32 (user, verbatim): "Mergealo y continúa". PRs #435 and #436 cannot be merged yet: master requires four checks, enforced for admins too, and GitHub starts no job because of billing. The protection is not bypassed. T9 no longer waits for the merge of `feat/suscripciones-cierre`: this branch, `feat/ui-mejoras-operacion`, joins it with `feat/ui-mejoras` locally (c718e3aa, no conflicts).
 - L33 (evidence for S31-S38): `/tmp/ui-mejoras/shots/op-antes`, preview on ports 3300 and 3301 with its own database (55435).
 - L34 (2026-12-24, crashes explained): the host ran out of memory at 21:53 and 01:42 (11 GB, no swap) because too many workers, the suite, two previews and a browser ran at once. Now two workers at a time, no suite beside them, and previews in their own capped units (`/tmp/ui-mejoras/preview.sh`).
+- L35 (T9, parent review on screen at 1440, 1280, 1024 and 390): no overflow. POS with a line discount: 94.700 - 10 + 17.991,1 = 112.681,1, equal to the total. Found and fixed: the profile form never loaded the account (older than this branch). Not covered: `StatusBadge` has no Spanish label for `OPEN` and `CLOSED` sales.
