@@ -2,8 +2,10 @@ import { describe, expect, it, vi } from "vitest";
 import { render, screen } from "@testing-library/react";
 import type { ReactNode } from "react";
 
+const route = vi.hoisted(() => ({ pathname: "/settings/general" }));
+
 vi.mock("next/navigation", () => ({
-  usePathname: () => "/settings/general",
+  usePathname: () => route.pathname,
 }));
 
 vi.mock("next/link", () => ({
@@ -45,15 +47,13 @@ describe("settings sub-sidebar layout", () => {
     expect(
       screen.getByRole("link", { name: "Facturación y recibos" })
     ).toBeInTheDocument();
-    expect(
-      screen.getByRole("link", { name: "Equipo y acceso" })
-    ).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Órdenes de compra" })).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "WhatsApp" })).toHaveAttribute(
       "href",
       "/settings/whatsapp"
     );
-    expect(screen.getByRole("link", { name: "Importar y exportar datos" })).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "Suscripción" })).toBeInTheDocument();
+    // S45: the three that moved to the sidebar leave this menu.
+    expect(screen.getAllByRole("link")).toHaveLength(4);
     expect(screen.queryByRole("link", { name: "Avanzado" })).not.toBeInTheDocument();
     expect(screen.queryByRole("link", { name: "Facturación" })).not.toBeInTheDocument();
     expect(screen.queryByRole("link", { name: "Localización" })).not.toBeInTheDocument();
@@ -77,6 +77,23 @@ describe("settings sub-sidebar layout", () => {
     expect(invoicingLink).not.toHaveAttribute("aria-current");
     expect(invoicingLink).toHaveAttribute("data-scroll", "false");
   });
+
+  it.each(["/settings/team", "/settings/data", "/settings/billing"])(
+    "leaves %s as its own page, with no settings title or menu (S45)",
+    (pathname) => {
+      route.pathname = pathname;
+      render(
+        <SettingsLayout>
+          <div>Contenido</div>
+        </SettingsLayout>
+      );
+      route.pathname = "/settings/general";
+
+      expect(screen.getByText("Contenido")).toBeInTheDocument();
+      expect(screen.queryByRole("heading", { name: "Configuración" })).toBeNull();
+      expect(screen.queryByRole("navigation")).toBeNull();
+    },
+  );
 
   it("switches to side-by-side by the shell's container width, not the viewport", () => {
     render(

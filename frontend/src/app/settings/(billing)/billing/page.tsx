@@ -13,6 +13,7 @@ import { Select } from "@/components/ui/Select";
 import { Input } from "@/components/ui/Input";
 import { Badge } from "@/components/ui/Badge";
 import { SettingsCard } from "../../_components/SettingsCard";
+import { PageHeader } from "@/components/ui/PageHeader";
 import { LoadingState } from "@/components/ui/LoadingState";
 import { ErrorState } from "@/components/ui/ErrorState";
 import {
@@ -219,330 +220,342 @@ export default function BillingSettingsPage() {
     }
   };
 
+  const pageHeader = (actions?: React.ReactNode) => (
+    <PageHeader
+      title="Suscripción"
+      subtitle="Plan, límites de uso e historial de pagos"
+      actions={actions}
+    />
+  );
+
   // Only the subscription holds the page back: plan limits are shared with the
   // layout banner and load inside their own card.
   if (statusLoading) {
     return (
-      <LoadingState icon={<CreditCard className="w-4 h-4 text-muted-foreground" />} message="Cargando información de suscripción…" />
+      <div className="space-y-4">
+        {pageHeader()}
+        <LoadingState icon={<CreditCard className="w-4 h-4 text-muted-foreground" />} message="Cargando información de suscripción…" />
+      </div>
     );
   }
 
   if (!billingStatus) {
     return (
-      <ErrorState
-        message="No se pudo cargar la información de facturación."
-        retryLabel="Reintentar"
-        onRetry={refetchStatus}
-      />
+      <div className="space-y-4">
+        {pageHeader()}
+        <ErrorState
+          message="No se pudo cargar la información de facturación."
+          retryLabel="Reintentar"
+          onRetry={refetchStatus}
+        />
+      </div>
     );
   }
 
   return (
     <div className="space-y-4">
-      <div>
-        <h2 className="text-base sm:text-lg font-semibold tracking-tight text-foreground">
-          Suscripción
-        </h2>
-        <p className="mt-0.5 text-[13px] text-muted-foreground">
-          Plan, límites de uso e historial de pagos
-        </p>
-      </div>
-
-      {/* Plan Card */}
-      <SettingsCard title="Plan actual" icon={<Shield className="w-4 h-4" />}>
-        <div className="space-y-4">
-          <div className="flex items-center justify-between gap-3">
-            <div>
-              <p className="text-[13px] font-medium text-muted-foreground">Plan</p>
-              <p
-                className={cn(
-                  "mt-0.5 text-base sm:text-lg font-semibold tracking-tight",
-                  planConfig[billingStatus.plan]?.color,
-                )}
-              >
-                {planConfig[billingStatus.plan]?.label ?? billingStatus.plan}
-              </p>
-            </div>
-            <div className="text-right">
-              <p className="text-[13px] font-medium text-muted-foreground">Estado</p>
-              <Badge
-                variant={statusConfig[billingStatus.status].variant}
-                dot
-                className="mt-1"
-              >
-                {statusConfig[billingStatus.status].label}
-              </Badge>
-            </div>
-          </div>
-
-          {billingStatus?.trialEndsAt && (
-            <div className="flex items-center gap-2 text-[13px] text-muted-foreground">
-              <Calendar className="w-3.5 h-3.5 shrink-0" />
-              <span>
-                Fin de prueba:{" "}
-                <span className="font-semibold text-foreground">
-                  {formatDate(billingStatus.trialEndsAt)}
-                </span>
-              </span>
-            </div>
-          )}
-
-          <div className="flex items-center gap-2 text-[13px] text-muted-foreground">
-            <CreditCard className="w-3.5 h-3.5 shrink-0" />
-            <span>
-              Precio del plan:{" "}
-              <span className="font-semibold text-foreground">
-                {billingStatus.planPrice != null
-                  ? formatCurrency(billingStatus.planPrice)
-                  : "Por definir"}
-              </span>
-            </span>
-          </div>
-        </div>
-      </SettingsCard>
-
-      {/* Downgrade Banner: only on BASIC with a flag actually set (S5) */}
-      {showDowngradeBanner && downgradeFlags && (
-        <div className="rounded-xl border border-warning/30 bg-warning/10 p-4 space-y-2">
-          <div className="flex items-center gap-2">
-            <AlertTriangle className="w-4 h-4 text-warning-text shrink-0" />
-            <h3 className="text-sm font-semibold text-warning-text">
-              Ajuste de plan requerido
-            </h3>
-          </div>
-          <div className="space-y-2">
-            <p className="text-[13px] text-warning-text">
-              Tu plan cambió a <span className="font-semibold">Básico</span> y algunos recursos exceden los nuevos límites:
-            </p>
-            <ul className="text-[13px] text-warning-text space-y-1 list-disc list-inside">
-              {downgradeFlags.usersOverLimit && <li>Usuarios sobre el límite</li>}
-              {downgradeFlags.productsOverLimit && <li>Productos sobre el límite</li>}
-              {downgradeFlags.customersOverLimit && <li>Clientes sobre el límite</li>}
-              {Array.isArray(downgradeFlags.cashRegistersDisabled) &&
-                downgradeFlags.cashRegistersDisabled.length > 0 && (
-                  <li>
-                    {downgradeFlags.cashRegistersDisabled.length} caja(s) excedentes deshabilitadas; se reactivarán al volver al plan Profesional
-                  </li>
-                )}
-            </ul>
-          </div>
-        </div>
+      {pageHeader(
+        isSuperAdmin ? (
+          <Button onClick={handleTogglePaymentForm} className="w-full sm:w-auto">
+            {showPaymentForm ? "Cancelar" : "Registrar pago"}
+          </Button>
+        ) : undefined,
       )}
 
-      {/* Limits Card */}
-      <SettingsCard title="Uso y límites" icon={<TrendingUp className="w-4 h-4" />}>
-        <div className="space-y-3">
-          {limitsLoading && !planLimits ? (
-            <p className="text-[13px] text-muted-foreground">Cargando límites…</p>
-          ) : isLimitsError && !planLimits ? (
-            <ErrorState
-              message="No se pudo cargar los límites del plan."
-              retryLabel="Reintentar"
-              onRetry={refetchLimits}
-              className="min-h-0"
-            />
-          ) : (
-            planLimits?.limits.map((limit) => {
-              const pct = limit.limit > 0 ? (limit.current / limit.limit) * 100 : 0;
-              const isUnlimited = limit.limit === -1;
-              // The API reports `exceeded` from `current >= limit` so the guard can
-              // block the next creation; presentation separates "no capacity left"
-              // from "past the limit".
-              const isOverLimit = !isUnlimited && limit.current > limit.limit;
-              const isAtLimit = !isUnlimited && !isOverLimit && limit.current === limit.limit;
-              const isWarning =
-                !isUnlimited &&
-                !isOverLimit &&
-                !isAtLimit &&
-                limit.current >= limit.warningAt;
-
-              return (
-                <div key={limit.type} className="space-y-1.5">
-                  <div className="flex items-center justify-between text-[13px]">
-                    <span className="flex items-center gap-1.5 text-foreground">
-                      <span className="text-muted-foreground [&_svg]:w-3.5 [&_svg]:h-3.5">
-                        {typeIcons[limit.type]}
-                      </span>
-                      {typeLabels[limit.type]}
-                    </span>
-                    <span className="text-[13px] tabular-nums">
-                      {isUnlimited ? (
-                        <span className="text-muted-foreground">Ilimitado</span>
-                      ) : (
-                        <span
-                          className={cn(
-                            "text-foreground",
-                            isOverLimit && "text-danger-text font-semibold",
-                            (isAtLimit || isWarning) && "text-warning-text font-semibold"
-                          )}
-                        >
-                          {limit.current} / {limit.limit}
-                        </span>
-                      )}
-                    </span>
-                  </div>
-                  {!isUnlimited && (
-                    <div className="h-2 rounded-sm bg-muted/60 overflow-hidden">
-                      <div
-                        className={cn(
-                          "h-full rounded-sm transition-[width] duration-150",
-                          isOverLimit
-                            ? "bg-danger"
-                            : isAtLimit || isWarning
-                            ? "bg-warning"
-                            : "bg-foreground/80"
-                        )}
-                        style={{ width: `${Math.min(pct, 100)}%` }}
-                      />
-                    </div>
-                  )}
-                </div>
-              );
-            })
-          )}
-        </div>
-      </SettingsCard>
-
-      {/* Payments History */}
-      <SettingsCard
-        title="Historial de pagos"
-        icon={<CreditCard className="w-4 h-4" />}
-        actions={
-          isSuperAdmin ? (
-            <Button
-              size="sm"
-              variant="secondary"
-              onClick={handleTogglePaymentForm}
-            >
-              {showPaymentForm ? "Cancelar" : "Registrar pago"}
-            </Button>
-          ) : undefined
-        }
-      >
-        {showPaymentForm && isSuperAdmin && (
-          <div className="mb-4 rounded-lg bg-muted/40 p-4">
-            <form onSubmit={handleRegisterPayment} className="space-y-3">
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                <Input
-                  label="Monto (COP)"
-                  type="number"
-                  min={0.01}
-                  step="any"
-                  required
-                  value={paymentForm.amount}
-                  onChange={(e) =>
-                    setPaymentForm({ ...paymentForm, amount: e.target.value })
-                  }
-                />
-                <Select
-                  label="Método"
-                  value={paymentForm.method}
-                  onChange={(value) =>
-                    setPaymentForm({
-                      ...paymentForm,
-                      method: value as "CASH" | "CARD" | "TRANSFER",
-                    })
-                  }
-                  options={[
-                    { value: "CASH", label: "Efectivo" },
-                    { value: "CARD", label: "Tarjeta" },
-                    { value: "TRANSFER", label: "Transferencia" },
-                  ]}
-                />
-                <Input
-                  label="Fecha"
-                  type="date"
-                  required
-                  value={paymentForm.date}
-                  onChange={(e) =>
-                    setPaymentForm({ ...paymentForm, date: e.target.value })
-                  }
-                />
-              </div>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <Input
-                  label="Inicio del periodo"
-                  type="date"
-                  required
-                  value={paymentForm.periodStart}
-                  onChange={(e) =>
-                    setPaymentForm({
-                      ...paymentForm,
-                      periodStart: e.target.value,
-                    })
-                  }
-                />
-                <Input
-                  label="Fin del periodo"
-                  type="date"
-                  required
-                  value={paymentForm.periodEnd}
-                  onChange={(e) =>
-                    setPaymentForm({
-                      ...paymentForm,
-                      periodEnd: e.target.value,
-                    })
-                  }
-                />
-              </div>
-              <div className="flex justify-end">
-                <Button type="submit" loading={registerPayment.isPending} size="sm">
-                  Guardar pago
-                </Button>
-              </div>
-            </form>
-          </div>
-        )}
-
-        {paymentsLoading ? (
-          <p className="text-[13px] text-muted-foreground">Cargando pagos…</p>
-        ) : isPaymentsError && !payments ? (
-          <ErrorState
-            message="No se pudo cargar el historial de pagos."
-            retryLabel="Reintentar"
-            onRetry={refetchPayments}
-            className="min-h-0"
-          />
-        ) : !payments ? null : payments.length === 0 ? (
-          <p className="text-[13px] text-muted-foreground text-center py-4">
-            No hay pagos registrados.
-          </p>
-        ) : (
-          <ul className="divide-y divide-border/60">
-            {payments.map((payment) => (
-              <li
-                key={payment.id}
-                className="flex items-center justify-between gap-3 py-2.5 first:pt-0 last:pb-0"
-              >
+      {/* Plan and limits beside the payment history when the column has room
+          for both, so no card stretches across the whole shell. */}
+      <div className="@container">
+        <div className="grid items-start gap-4 @4xl:grid-cols-2">
+          <div className="space-y-4">
+          {/* Plan Card */}
+          <SettingsCard title="Plan actual" icon={<Shield className="w-4 h-4" />}>
+            <div className="space-y-4">
+              <div className="flex items-center justify-between gap-3">
                 <div>
-                  <p className="text-[13px] font-semibold text-foreground tabular-nums">
-                    {formatCurrency(Number(payment.amount))}
-                  </p>
-                  <p className="text-[13px] text-muted-foreground">
-                    {formatCalendarDayShort(payment.date)}
+                  <p className="text-[13px] font-medium text-muted-foreground">Plan</p>
+                  <p
+                    className={cn(
+                      "mt-0.5 text-base sm:text-lg font-semibold tracking-tight",
+                      planConfig[billingStatus.plan]?.color,
+                    )}
+                  >
+                    {planConfig[billingStatus.plan]?.label ?? billingStatus.plan}
                   </p>
                 </div>
-                <Badge
-                  dot
-                  variant={
-                    payment.status === "PAID"
-                      ? "success"
-                      : payment.status === "PENDING"
-                      ? "warning"
-                      : "danger"
-                  }
-                >
-                  {payment.status === "PAID"
-                    ? "Pagado"
-                    : payment.status === "PENDING"
-                    ? "Pendiente"
-                    : "Fallido"}
-                </Badge>
-              </li>
-            ))}
-          </ul>
-        )}
-      </SettingsCard>
+                <div className="text-right">
+                  <p className="text-[13px] font-medium text-muted-foreground">Estado</p>
+                  <Badge
+                    variant={statusConfig[billingStatus.status].variant}
+                    dot
+                    className="mt-1"
+                  >
+                    {statusConfig[billingStatus.status].label}
+                  </Badge>
+                </div>
+              </div>
+
+              {billingStatus?.trialEndsAt && (
+                <div className="flex items-center gap-2 text-[13px] text-muted-foreground">
+                  <Calendar className="w-3.5 h-3.5 shrink-0" />
+                  <span>
+                    Fin de prueba:{" "}
+                    <span className="font-semibold text-foreground">
+                      {formatDate(billingStatus.trialEndsAt)}
+                    </span>
+                  </span>
+                </div>
+              )}
+
+              <div className="flex items-center gap-2 text-[13px] text-muted-foreground">
+                <CreditCard className="w-3.5 h-3.5 shrink-0" />
+                <span>
+                  Precio del plan:{" "}
+                  <span className="font-semibold text-foreground">
+                    {billingStatus.planPrice != null
+                      ? formatCurrency(billingStatus.planPrice)
+                      : "Por definir"}
+                  </span>
+                </span>
+              </div>
+            </div>
+          </SettingsCard>
+
+          {/* Downgrade Banner: only on BASIC with a flag actually set (S5) */}
+          {showDowngradeBanner && downgradeFlags && (
+            <div className="rounded-xl border border-warning/30 bg-warning/10 p-4 space-y-2">
+              <div className="flex items-center gap-2">
+                <AlertTriangle className="w-4 h-4 text-warning-text shrink-0" />
+                <h3 className="text-sm font-semibold text-warning-text">
+                  Ajuste de plan requerido
+                </h3>
+              </div>
+              <div className="space-y-2">
+                <p className="text-[13px] text-warning-text">
+                  Tu plan cambió a <span className="font-semibold">Básico</span> y algunos recursos exceden los nuevos límites:
+                </p>
+                <ul className="text-[13px] text-warning-text space-y-1 list-disc list-inside">
+                  {downgradeFlags.usersOverLimit && <li>Usuarios sobre el límite</li>}
+                  {downgradeFlags.productsOverLimit && <li>Productos sobre el límite</li>}
+                  {downgradeFlags.customersOverLimit && <li>Clientes sobre el límite</li>}
+                  {Array.isArray(downgradeFlags.cashRegistersDisabled) &&
+                    downgradeFlags.cashRegistersDisabled.length > 0 && (
+                      <li>
+                        {downgradeFlags.cashRegistersDisabled.length} caja(s) excedentes deshabilitadas; se reactivarán al volver al plan Profesional
+                      </li>
+                    )}
+                </ul>
+              </div>
+            </div>
+          )}
+
+          {/* Limits Card */}
+          <SettingsCard title="Uso y límites" icon={<TrendingUp className="w-4 h-4" />}>
+            <div className="space-y-3">
+              {limitsLoading && !planLimits ? (
+                <p className="text-[13px] text-muted-foreground">Cargando límites…</p>
+              ) : isLimitsError && !planLimits ? (
+                <ErrorState
+                  message="No se pudo cargar los límites del plan."
+                  retryLabel="Reintentar"
+                  onRetry={refetchLimits}
+                  className="min-h-0"
+                />
+              ) : (
+                planLimits?.limits.map((limit) => {
+                  const pct = limit.limit > 0 ? (limit.current / limit.limit) * 100 : 0;
+                  const isUnlimited = limit.limit === -1;
+                  // The API reports `exceeded` from `current >= limit` so the guard can
+                  // block the next creation; presentation separates "no capacity left"
+                  // from "past the limit".
+                  const isOverLimit = !isUnlimited && limit.current > limit.limit;
+                  const isAtLimit = !isUnlimited && !isOverLimit && limit.current === limit.limit;
+                  const isWarning =
+                    !isUnlimited &&
+                    !isOverLimit &&
+                    !isAtLimit &&
+                    limit.current >= limit.warningAt;
+
+                  return (
+                    <div key={limit.type} className="space-y-1.5">
+                      <div className="flex items-center justify-between text-[13px]">
+                        <span className="flex items-center gap-1.5 text-foreground">
+                          <span className="text-muted-foreground [&_svg]:w-3.5 [&_svg]:h-3.5">
+                            {typeIcons[limit.type]}
+                          </span>
+                          {typeLabels[limit.type]}
+                        </span>
+                        <span className="text-[13px] tabular-nums">
+                          {isUnlimited ? (
+                            <span className="text-muted-foreground">Ilimitado</span>
+                          ) : (
+                            <span
+                              className={cn(
+                                "text-foreground",
+                                isOverLimit && "text-danger-text font-semibold",
+                                (isAtLimit || isWarning) && "text-warning-text font-semibold"
+                              )}
+                            >
+                              {limit.current} / {limit.limit}
+                            </span>
+                          )}
+                        </span>
+                      </div>
+                      {!isUnlimited && (
+                        <div className="h-2 rounded-sm bg-muted/60 overflow-hidden">
+                          <div
+                            className={cn(
+                              "h-full rounded-sm transition-[width] duration-150",
+                              isOverLimit
+                                ? "bg-danger"
+                                : isAtLimit || isWarning
+                                ? "bg-warning"
+                                : "bg-foreground/80"
+                            )}
+                            style={{ width: `${Math.min(pct, 100)}%` }}
+                          />
+                        </div>
+                      )}
+                    </div>
+                  );
+                })
+              )}
+            </div>
+          </SettingsCard>
+          </div>
+
+          {/* Payments History */}
+          <SettingsCard
+            title="Historial de pagos"
+            icon={<CreditCard className="w-4 h-4" />}
+          >
+            {showPaymentForm && isSuperAdmin && (
+              <div className="mb-4 rounded-lg bg-muted/40 p-4">
+                <form onSubmit={handleRegisterPayment} className="space-y-3">
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    <Input
+                      label="Monto (COP)"
+                      // The form opens far from the header button on a phone.
+                      autoFocus
+                      type="number"
+                      min={0.01}
+                      step="any"
+                      required
+                      value={paymentForm.amount}
+                      onChange={(e) =>
+                        setPaymentForm({ ...paymentForm, amount: e.target.value })
+                      }
+                    />
+                    <Select
+                      label="Método"
+                      value={paymentForm.method}
+                      onChange={(value) =>
+                        setPaymentForm({
+                          ...paymentForm,
+                          method: value as "CASH" | "CARD" | "TRANSFER",
+                        })
+                      }
+                      options={[
+                        { value: "CASH", label: "Efectivo" },
+                        { value: "CARD", label: "Tarjeta" },
+                        { value: "TRANSFER", label: "Transferencia" },
+                      ]}
+                    />
+                    <Input
+                      label="Fecha"
+                      type="date"
+                      required
+                      value={paymentForm.date}
+                      onChange={(e) =>
+                        setPaymentForm({ ...paymentForm, date: e.target.value })
+                      }
+                    />
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <Input
+                      label="Inicio del periodo"
+                      type="date"
+                      required
+                      value={paymentForm.periodStart}
+                      onChange={(e) =>
+                        setPaymentForm({
+                          ...paymentForm,
+                          periodStart: e.target.value,
+                        })
+                      }
+                    />
+                    <Input
+                      label="Fin del periodo"
+                      type="date"
+                      required
+                      value={paymentForm.periodEnd}
+                      onChange={(e) =>
+                        setPaymentForm({
+                          ...paymentForm,
+                          periodEnd: e.target.value,
+                        })
+                      }
+                    />
+                  </div>
+                  <div className="flex justify-end">
+                    <Button type="submit" loading={registerPayment.isPending} size="sm">
+                      Guardar pago
+                    </Button>
+                  </div>
+                </form>
+              </div>
+            )}
+
+            {paymentsLoading ? (
+              <p className="text-[13px] text-muted-foreground">Cargando pagos…</p>
+            ) : isPaymentsError && !payments ? (
+              <ErrorState
+                message="No se pudo cargar el historial de pagos."
+                retryLabel="Reintentar"
+                onRetry={refetchPayments}
+                className="min-h-0"
+              />
+            ) : !payments ? null : payments.length === 0 ? (
+              <p className="text-[13px] text-muted-foreground text-center py-4">
+                No hay pagos registrados.
+              </p>
+            ) : (
+              <ul className="divide-y divide-border/60">
+                {payments.map((payment) => (
+                  <li
+                    key={payment.id}
+                    className="flex items-center justify-between gap-3 py-2.5 first:pt-0 last:pb-0"
+                  >
+                    <div>
+                      <p className="text-[13px] font-semibold text-foreground tabular-nums">
+                        {formatCurrency(Number(payment.amount))}
+                      </p>
+                      <p className="text-[13px] text-muted-foreground">
+                        {formatCalendarDayShort(payment.date)}
+                      </p>
+                    </div>
+                    <Badge
+                      dot
+                      variant={
+                        payment.status === "PAID"
+                          ? "success"
+                          : payment.status === "PENDING"
+                          ? "warning"
+                          : "danger"
+                      }
+                    >
+                      {payment.status === "PAID"
+                        ? "Pagado"
+                        : payment.status === "PENDING"
+                        ? "Pendiente"
+                        : "Fallido"}
+                    </Badge>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </SettingsCard>
+        </div>
+      </div>
     </div>
   );
 }

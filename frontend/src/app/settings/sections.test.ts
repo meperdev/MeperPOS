@@ -7,10 +7,7 @@ describe("settings sections registry", () => {
       "general",
       "invoicing",
       "purchase-orders",
-      "team",
       "whatsapp",
-      "data",
-      "billing",
     ]);
   });
 

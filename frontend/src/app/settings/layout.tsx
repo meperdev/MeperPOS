@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { DashboardLayout } from "@/components/layout/DashboardLayout";
+import { isNavItemActive, navItems } from "@/components/layout/nav-routes";
 import { settingsSections } from "./sections";
 import { cn } from "@/lib/utils";
 import { PageHeader } from "@/components/ui/PageHeader";
@@ -13,6 +14,12 @@ export default function SettingsLayout({
   children: React.ReactNode;
 }) {
   const pathname = usePathname();
+
+  // A page with its own sidebar row is not a part of Configuración: it brings
+  // its own title, and neither the settings title nor its menu.
+  if (navItems.some((item) => isNavItemActive(pathname, item.href))) {
+    return <DashboardLayout>{children}</DashboardLayout>;
+  }
 
   return (
     <DashboardLayout>

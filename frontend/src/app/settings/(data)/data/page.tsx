@@ -13,6 +13,7 @@ import { Badge } from "@/components/ui/Badge";
 import { Select } from "@/components/ui/Select";
 import { ErrorState } from "@/components/ui/ErrorState";
 import { Input } from "@/components/ui/Input";
+import { PageHeader } from "@/components/ui/PageHeader";
 import { SettingsCard } from "../../_components/SettingsCard";
 import {
   CheckCircle2,
@@ -231,15 +232,13 @@ export default function ImportDataSettingsPage() {
   };
 
   return (
-    <div className="space-y-4">
-      <div>
-        <h2 className="text-base sm:text-lg font-semibold tracking-tight text-foreground">
-          Importar y exportar datos
-        </h2>
-        <p className="mt-0.5 text-[13px] text-muted-foreground">
-          Carga masiva en Excel y descarga de respaldos operativos
-        </p>
-      </div>
+    // One readable column: the progress and error rows of an import do not gain
+    // from the full width of the shell.
+    <div className="max-w-4xl space-y-4">
+      <PageHeader
+        title="Importar y exportar"
+        subtitle="Carga masiva en Excel y descarga de respaldos operativos"
+      />
 
       <SettingsCard
         title="Importación multi-hoja"

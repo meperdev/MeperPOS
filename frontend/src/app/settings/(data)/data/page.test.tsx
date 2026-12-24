@@ -131,7 +131,11 @@ describe("ImportDataSettingsPage", () => {
 
     render(<ImportDataSettingsPage />);
 
-    expect(screen.getByText("Importar y exportar datos")).toBeInTheDocument();
+    // S45: its own page, titled like its sidebar row.
+    expect(
+      screen.getByRole("heading", { level: 1, name: "Importar y exportar" }),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { level: 2 })).toBeNull();
     expect(screen.getByText("Importación multi-hoja")).toBeInTheDocument();
     expect(screen.getByText(/Arrastra un archivo o haz clic para subir/i)).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /Plantilla/i })).toBeInTheDocument();

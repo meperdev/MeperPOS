@@ -129,6 +129,22 @@ describe("Billing settings page", () => {
     cleanup();
   });
 
+  it("is its own page with one title, and keeps it while failing (S45)", () => {
+    mockQueries();
+    render(<BillingSettingsPage />);
+    expect(
+      screen.getByRole("heading", { level: 1, name: "Suscripción" }),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { level: 2 })).toBeNull();
+    cleanup();
+
+    mockQueries(failedState());
+    render(<BillingSettingsPage />);
+    expect(
+      screen.getByRole("heading", { level: 1, name: "Suscripción" }),
+    ).toBeInTheDocument();
+  });
+
   it("shows a full-page error when billing status fails, hiding plan/status defaults and the register form (S5)", async () => {
     mockQueries(failedState(), okState(limitsData), okState([]));
     render(<BillingSettingsPage />);

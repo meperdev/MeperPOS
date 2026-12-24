@@ -183,7 +183,7 @@ describe("Sidebar", () => {
     expect(idle.firstElementChild).toHaveClass("text-muted-foreground");
   });
 
-  it("uses the approved operational order and keeps users out of the main sidebar", async () => {
+  it("uses the approved operational order and keeps account destinations out of the sidebar", async () => {
     (api.get as ReturnType<typeof vi.fn>).mockResolvedValue({
       data: { organizations },
     });
@@ -209,9 +209,11 @@ describe("Sidebar", () => {
       "Empleados",
       "Nómina",
       "Tareas",
+      "Usuarios",
       "Sedes",
+      "Importar y exportar",
+      "Suscripción",
     ]);
-    expect(screen.queryByRole("link", { name: "Usuarios" })).not.toBeInTheDocument();
     // Account destinations live in the account menu, not in the rail spine.
     expect(screen.queryByRole("link", { name: "Mi perfil" })).not.toBeInTheDocument();
     expect(screen.queryByRole("link", { name: "Configuración" })).not.toBeInTheDocument();
@@ -281,7 +283,7 @@ describe("Sidebar", () => {
     else expect(link).not.toBeInTheDocument();
   });
 
-  it("hides the Importar nav item now that it lives under Configuración", async () => {
+  it("carries import and export as one row at its own address (S45)", async () => {
     (api.get as ReturnType<typeof vi.fn>).mockResolvedValue({
       data: { organizations },
     });
@@ -292,7 +294,9 @@ describe("Sidebar", () => {
       expect(api.get).toHaveBeenCalledWith("/auth/organizations");
     });
 
-    expect(screen.queryByRole("link", { name: "Importar" })).not.toBeInTheDocument();
+    expect(
+      screen.getByRole("link", { name: "Importar y exportar" }),
+    ).toHaveAttribute("href", "/settings/data");
   });
 
   it("hides the Salidas nav item for CASHIER users", async () => {
