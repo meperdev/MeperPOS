@@ -40,6 +40,7 @@ Checks, in `frontend/`: `npx vitest run <files>`, `npm run test`, `npm run lint:
   4. With 7 days or fewer each bar with sales shows its total above ("$98k", "$1,4M"), only when the label fits its day, so amounts never overlap on a phone.
   5. Grid lines are solid and faint, the baseline is clearer. "Últimos 7 días" is plain muted text, not a badge.
   6. Everything in S7 and S8 still holds.
+- S11 (user): "Mejora el modal que dfespliega el grafico de barras y hazlo mas grande para evitar generar scroll y organizalo".
 
 Constraints (project rules, they win over any skill default):
 - `AGENTS.md` and `docs/design-system/POLISH_DECISIONS_2026_11.md`: palette tokens, 12px type floor, proportional dates, tabular money, sentence case Spanish copy, no gradients, no hover scale, no `transition-all`, no backdrop blur.
@@ -52,8 +53,9 @@ Constraints (project rules, they win over any skill default):
 - [x] T1 (S3, S5): baseline screenshots of the dashboard, light and dark, desktop and phone. Route: parent. Evidence: `/tmp/ui-mejoras/shots/before`, no horizontal overflow at 1440 or 390.
 - [x] T2 (S7, S8): category chart and its tooltip. Route: worker, parent reviewed on screen. Commit f0f891f9.
 - [x] T3 (S5, S9): KPI cards and the remaining dashboard cards. Route: worker, parent reviewed on screen. Commits c59b90a9, c6035496.
-- [x] T10 (S10): separated blocks in the category chart. Route: worker, parent reviewed on screen (1440, 1280, 390, light, dark, amounts in millions, 7 to 30 days and back). 123 dashboard tests green. Not committed yet.
-- [ ] T4 (S4, S5, S6): pilot review with before/after screenshots; the user sees the pilot before it becomes the standard. Route: parent. Status: blocked until the user looks at the pilot.
+- [x] T10 (S10): separated blocks in the category chart. Route: worker, parent reviewed on screen (1440, 1280, 390, light, dark, amounts in millions, 7 to 30 days and back). 123 dashboard tests green. Commit 5b439eaf.
+- [x] T4 (S4, S5, S6): pilot review with before/after screenshots; the user sees the pilot before it becomes the standard. Route: parent. Approved by the user (L14).
+- [x] T11 (S11): day detail dialog. Route: parent. RED 3, GREEN 126 dashboard tests; on screen at 1440, 1366 (12 categories) and 390 without scroll.
 - [ ] T5 (S2): sales, customers, suppliers, categories; shared `Table` improvements land with sales. Status: pending.
 - [ ] T6 (S2): purchase orders, expenses, reports. Status: pending.
 - [ ] T7 (S2): inventory. Status: pending.
@@ -75,3 +77,4 @@ Constraints (project rules, they win over any skill default):
 - L11 (user, verbatim): "UNa cosa, hay un mejor tipo de barra para las categorias? o sea algo que no se vea como una barra de word 2012". Three artboards in `MeperPOS-worktrees/design/grafico-categorias/` (outside the repository): 01-bloques-separados (recommended), 02-una-categoria, 03-areas. Waiting for the user's choice.
 - L12 (user): handed off `design/grafico-categorias/01-bloques-separados.html`; 02 and 03 stay as alternatives. Added S10 and T10. The due native review and the verification of the `Modal` fix (aff907a2) run after T10.
 - L13 (review of 49f67758..1eedcee9, `Modal` escalated as item 3): independent verifier met 6/6 in a browser and could not break it. Native review approved with the reliability lens, no findings (lineage review-264685610f0b5c69). Pre-existing, not changed: the receipt sheet (`useReceipt.ts:217`), `BottomSheet` and the mobile drawer lock the scroll on their own, so the page can still jump there; take the receipt sheet with the sales section (T5).
+- L14 (user, verbatim): "Mejora el modal que dfespliega el grafico de barras y hazlo mas grande para evitar generar scroll y organizalo[Image #1] de resto todo bien." The rest of the pilot is approved as the standard. Added S11 and T11.
