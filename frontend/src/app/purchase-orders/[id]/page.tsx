@@ -25,14 +25,10 @@ import {
   PackageCheck,
   XCircle,
   StickyNote,
-  Building2,
-  CalendarDays,
-  UserRound,
   Pencil,
   Send,
   FileDown,
   Repeat2,
-  Truck,
 } from "lucide-react";
 import {
   formatCurrency,
@@ -54,7 +50,7 @@ export default function PurchaseOrderDetailPage() {
   const { user } = useAuth();
   const canManage = hasAnyRole(user?.role, ["ADMIN", "INVENTORY_USER"]);
 
-  const { data: order, isLoading, error } = usePurchaseOrder(id ?? "");
+  const { data: order, isLoading, error, refetch } = usePurchaseOrder(id ?? "");
 
   const [showReceive, setShowReceive] = useState(false);
   const [showCancel, setShowCancel] = useState(false);
@@ -74,7 +70,7 @@ export default function PurchaseOrderDetailPage() {
 
     if (axios.isAxiosError(error)) {
       if (error.response?.status === 403) {
-        return "No tenes permisos para ver esta orden de compra.";
+        return "No tienes permisos para ver esta orden de compra.";
       }
 
       if (error.response?.status === 404) {
@@ -84,6 +80,10 @@ export default function PurchaseOrderDetailPage() {
 
     return getApiErrorMessage(error, "No se pudo cargar la orden de compra.");
   }, [error]);
+
+  // A missing order or a missing permission is an answer; retrying cannot change it.
+  const errorStatus = axios.isAxiosError(error) ? error.response?.status : undefined;
+  const canRetry = Boolean(error) && errorStatus !== 403 && errorStatus !== 404;
 
   const handleDownload = async () => {
     if (!order) return;
@@ -118,7 +118,10 @@ export default function PurchaseOrderDetailPage() {
             </p>
           </div>
 
-          <div className="flex justify-center">
+          <div className="flex flex-wrap justify-center gap-2">
+            {canRetry && (
+              <Button onClick={() => void refetch()}>Reintentar</Button>
+            )}
             <Button variant="secondary" onClick={() => router.push("/purchase-orders")}>
               Ir a órdenes
             </Button>
@@ -140,6 +143,17 @@ export default function PurchaseOrderDetailPage() {
   // sent, or once cancelled, the document can only be downloaded again.
   const canSend = canManage && !isDraft && !isCancelled && !order.sentAt;
   const canDownload = !isDraft && !canSend;
+  // One action is primary per state: the one that moves the order forward. A
+  // received or cancelled order only moves forward as a new one.
+  const primaryAction = canConfirm
+    ? "confirm"
+    : canSend && isPending
+      ? "send"
+      : canReceive
+        ? "receive"
+        : "repeat";
+  const variantFor = (action: typeof primaryAction) =>
+    action === primaryAction ? "primary" : "outline";
 
   return (
     <DashboardLayout>
@@ -177,40 +191,44 @@ export default function PurchaseOrderDetailPage() {
           {canManage && (
             <div className="flex flex-wrap gap-2">
               {isDraft && (
-                <Button variant="secondary" onClick={() => setShowEdit(true)}>
+                <Button variant="outline" onClick={() => setShowEdit(true)}>
                   <Pencil className="w-4 h-4" /> Editar
                 </Button>
               )}
               {canConfirm && (
-                <Button onClick={() => setShowConfirmSend(true)}>
+                <Button variant={variantFor("confirm")} onClick={() => setShowConfirmSend(true)}>
                   <CheckCircle2 className="w-4 h-4" /> Confirmar y enviar
                 </Button>
               )}
               {canSend && (
-                <Button onClick={() => setShowConfirmSend(true)}>
+                <Button variant={variantFor("send")} onClick={() => setShowConfirmSend(true)}>
                   <Send className="w-4 h-4" /> Enviar al proveedor
                 </Button>
               )}
               {canReceive && (
-                <Button onClick={() => setShowReceive(true)}>
+                <Button variant={variantFor("receive")} onClick={() => setShowReceive(true)}>
                   <PackageCheck className="w-4 h-4" />{" "}
                   {isPartial ? "Recibir pendientes" : "Recibir productos"}
                 </Button>
               )}
               {canDownload && (
                 <Button
-                  variant="secondary"
+                  variant="outline"
                   onClick={handleDownload}
                   loading={isDownloading}
                 >
                   <FileDown className="w-4 h-4" /> Descargar PDF
                 </Button>
               )}
-              <Button variant="secondary" onClick={() => setShowRepeat(true)}>
+              <Button variant={variantFor("repeat")} onClick={() => setShowRepeat(true)}>
                 <Repeat2 className="w-4 h-4" /> Repetir pedido
               </Button>
               {canCancel && (
-                <Button variant="danger" onClick={() => setShowCancel(true)}>
+                <Button
+                  variant="outline"
+                  className="text-danger-text"
+                  onClick={() => setShowCancel(true)}
+                >
                   <XCircle className="w-4 h-4" /> Cancelar OC
                 </Button>
               )}
@@ -218,7 +236,7 @@ export default function PurchaseOrderDetailPage() {
           )}
           {!canManage && canDownload && (
             <Button
-              variant="secondary"
+              variant="outline"
               onClick={handleDownload}
               loading={isDownloading}
             >
@@ -231,67 +249,36 @@ export default function PurchaseOrderDetailPage() {
         <div className="@container">
         <div className="grid grid-cols-1 @4xl:grid-cols-3 gap-4 lg:gap-5">
           <div className="@4xl:col-span-2 space-y-4">
-            <div className="rounded-xl border border-border/70 bg-card p-4 shadow-2xs">
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <InfoField
-                  icon={<Building2 className="w-3.5 h-3.5" />}
+            <div className="@container rounded-xl border border-border/70 bg-card px-4 py-1 shadow-2xs">
+              <dl data-testid="po-facts" className="grid grid-cols-1 gap-x-8 @2xl:grid-cols-2">
+                <Fact
                   label="Proveedor"
                   value={order.supplier?.name ?? "—"}
                   sub={order.supplier?.documentNumber ? `NIT · ${order.supplier.documentNumber}` : undefined}
                 />
-                <InfoField
-                  icon={<CalendarDays className="w-3.5 h-3.5" />}
-                  label="Fecha de creación"
-                  value={formatDateTime(order.createdAt)}
-                  isDate
-                />
-                <InfoField
-                  icon={<UserRound className="w-3.5 h-3.5" />}
-                  label="Creado por"
-                  value={order.createdBy?.name ?? "—"}
-                />
+                <Fact label="Fecha de creación" value={formatDateTime(order.createdAt)} isDate />
+                <Fact label="Creado por" value={order.createdBy?.name ?? "—"} />
                 {order.confirmedAt && (
-                  <InfoField
-                    icon={<CheckCircle2 className="w-3.5 h-3.5 text-success-text" />}
-                    label="Confirmada"
-                    value={formatDateTime(order.confirmedAt)}
-                    isDate
-                  />
+                  <Fact label="Confirmada" value={formatDateTime(order.confirmedAt)} isDate />
                 )}
                 {order.expectedDeliveryDate && (
-                  <InfoField
-                    icon={<Truck className="w-3.5 h-3.5" />}
-                    label="Entrega esperada"
-                    value={formatCalendarDay(order.expectedDeliveryDate)}
-                    isDate
-                  />
+                  <Fact label="Entrega esperada" value={formatCalendarDay(order.expectedDeliveryDate)} isDate />
                 )}
                 {order.sentAt && (
-                  <InfoField
-                    icon={<Send className="w-3.5 h-3.5 text-primary" />}
-                    label="Enviada al proveedor"
-                    value={formatDateTime(order.sentAt)}
-                    isDate
-                  />
+                  <Fact label="Enviada al proveedor" value={formatDateTime(order.sentAt)} isDate />
                 )}
                 {order.receivedAt && (
-                  <InfoField
-                    icon={<PackageCheck className="w-3.5 h-3.5 text-success-text" />}
-                    label="Recibida"
-                    value={formatDateTime(order.receivedAt)}
-                    isDate
-                  />
+                  <Fact label="Recibida" value={formatDateTime(order.receivedAt)} isDate />
                 )}
                 {order.cancelledAt && (
-                  <InfoField
-                    icon={<XCircle className="w-3.5 h-3.5 text-danger-text" />}
+                  <Fact
                     label="Cancelada"
                     value={formatDateTime(order.cancelledAt)}
                     sub={order.cancelReason ?? undefined}
                     isDate
                   />
                 )}
-              </div>
+              </dl>
             </div>
 
             <div className="@container rounded-xl border border-border/70 bg-card shadow-2xs overflow-hidden">
@@ -305,16 +292,16 @@ export default function PurchaseOrderDetailPage() {
                   <TableHeader>
                     <TableRow>
                       <TableCell as="th">Producto</TableCell>
-                      <TableCell as="th" className="text-right">
+                      <TableCell as="th" numeric>
                         Recibido / Ordenado
                       </TableCell>
-                      <TableCell as="th" className="text-right">
+                      <TableCell as="th" numeric>
                         Costo unit.
                       </TableCell>
-                      <TableCell as="th" className="text-right">
+                      <TableCell as="th" numeric>
                         IVA
                       </TableCell>
-                      <TableCell as="th" className="text-right">
+                      <TableCell as="th" numeric>
                         Subtotal
                       </TableCell>
                     </TableRow>
@@ -323,25 +310,25 @@ export default function PurchaseOrderDetailPage() {
                     {(order.items ?? []).map((it) => (
                       <TableRow key={it.id}>
                         <TableCell>
-                          <p className="text-sm font-semibold text-foreground truncate max-w-[280px]">
+                          <p className="text-sm font-semibold text-foreground break-words">
                             {it.product?.name ?? "Producto eliminado"}
                           </p>
                           <p className="text-[13px] text-muted-foreground id-text">
                             {it.product?.sku}
                           </p>
                         </TableCell>
-                        <TableCell className="text-right text-sm tabular-nums">
+                        <TableCell numeric>
                           <span className={receivedToneClass(it.qtyReceived, it.qtyOrdered)}>
                             {it.qtyReceived} / {it.qtyOrdered}
                           </span>
                         </TableCell>
-                        <TableCell className="text-right text-sm text-foreground tabular-nums">
+                        <TableCell numeric className="text-foreground">
                           {formatCurrency(it.unitCost)}
                         </TableCell>
-                        <TableCell className="text-right text-sm text-muted-foreground tabular-nums">
+                        <TableCell numeric className="text-muted-foreground">
                           {it.taxRate}%
                         </TableCell>
-                        <TableCell className="text-right text-sm font-semibold text-foreground tabular-nums whitespace-nowrap">
+                        <TableCell numeric className="font-semibold text-foreground whitespace-nowrap">
                           {formatCurrency(toFiniteNumber(it.subtotal) + toFiniteNumber(it.taxAmount))}
                         </TableCell>
                       </TableRow>
@@ -493,35 +480,26 @@ function receivedToneClass(qtyReceived: number, qtyOrdered: number) {
   return "text-muted-foreground";
 }
 
-function InfoField({
-  icon,
+/** One row of the order's facts; a narrow phone wraps the label, never a date. */
+function Fact({
   label,
   value,
   sub,
   isDate,
 }: {
-  icon: React.ReactNode;
   label: string;
   value: string;
   sub?: string;
   isDate?: boolean;
 }) {
   return (
-    <div className="p-3 rounded-lg bg-muted/30 border border-border/60">
-      <p className="text-[13px] font-medium text-muted-foreground mb-1 flex items-center gap-1.5">
-        {icon} <span>{label}</span>
-      </p>
-      <p
-        className={cn(
-          "text-sm font-semibold text-foreground",
-          // D7: a date value reads in proportional figures, so `isDate` only
-          // keeps it on one line instead of adding tabular-nums.
-          isDate && "whitespace-nowrap",
-        )}
-      >
-        {value}
-      </p>
-      {sub && <p className="text-[13px] text-muted-foreground mt-0.5">{sub}</p>}
+    <div className="flex items-baseline justify-between gap-4 border-t border-border/60 py-2.5 first:border-t-0 @2xl:[&:nth-child(2)]:border-t-0">
+      <dt className="text-[13px] text-muted-foreground">{label}</dt>
+      <dd className={cn("text-right text-sm font-medium text-foreground", !isDate && "min-w-0 break-words")}>
+        {/* D7: a date reads in proportional figures and stays on one line. */}
+        <span className={cn(isDate && "whitespace-nowrap")}>{value}</span>
+        {sub && <span className="block text-[13px] font-normal text-muted-foreground">{sub}</span>}
+      </dd>
     </div>
   );
 }

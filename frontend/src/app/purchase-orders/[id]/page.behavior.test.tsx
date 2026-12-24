@@ -47,12 +47,22 @@ vi.mock("@/components/ui/Button", () => ({
     children,
     onClick,
     disabled,
+    variant = "primary",
+    className,
   }: {
     children: ReactNode;
     onClick?: () => void;
     disabled?: boolean;
+    variant?: string;
+    className?: string;
   }) => (
-    <button type="button" onClick={onClick} disabled={disabled}>
+    <button
+      type="button"
+      onClick={onClick}
+      disabled={disabled}
+      data-variant={variant}
+      className={className}
+    >
       {children}
     </button>
   ),
@@ -332,6 +342,138 @@ describe("Purchase order detail page behavior", () => {
     expect(screen.queryByText("edit modal")).toBeNull();
   });
 
+  // S20: one primary action per state, the one that moves the order forward.
+  // Every action stays where it was; only its weight changes.
+  const SENT = "2026-04-19T11:00:00.000Z";
+  it.each([
+    ["a draft", { status: "DRAFT", confirmedAt: null }, "Confirmar y enviar",
+      ["Editar", "Confirmar y enviar", "Repetir pedido", "Cancelar OC"]],
+    ["a confirmed order not sent yet", { status: "PENDING", sentAt: null }, "Enviar al proveedor",
+      ["Enviar al proveedor", "Recibir productos", "Repetir pedido", "Cancelar OC"]],
+    ["a sent order", { status: "PENDING", sentAt: SENT }, "Recibir productos",
+      ["Recibir productos", "Descargar PDF", "Repetir pedido", "Cancelar OC"]],
+    ["a partial receipt not sent", { status: "PARTIAL_RECEIVED", sentAt: null }, "Recibir pendientes",
+      ["Enviar al proveedor", "Recibir pendientes", "Repetir pedido"]],
+    ["a partial receipt already sent", { status: "PARTIAL_RECEIVED", sentAt: SENT }, "Recibir pendientes",
+      ["Recibir pendientes", "Descargar PDF", "Repetir pedido"]],
+    ["a received order never sent", { status: "RECEIVED", sentAt: null }, "Repetir pedido",
+      ["Enviar al proveedor", "Repetir pedido"]],
+    ["a received order", { status: "RECEIVED", sentAt: SENT }, "Repetir pedido",
+      ["Descargar PDF", "Repetir pedido"]],
+    ["a cancelled order", { status: "CANCELLED" }, "Repetir pedido",
+      ["Descargar PDF", "Repetir pedido"]],
+  ] as const)("has a single primary action on %s", (_name, overrides, primary, actions) => {
+    usePurchaseOrderMock.mockReturnValue({
+      data: makeOrder(overrides),
+      isLoading: false,
+      error: null,
+    });
+
+    render(<PurchaseOrderDetailPage />);
+
+    const buttons = screen.getAllByRole("button");
+    expect(buttons.map((button) => button.textContent?.trim())).toEqual(actions);
+    expect(
+      buttons.filter((button) => button.dataset.variant === "primary").map((button) => button.textContent?.trim()),
+    ).toEqual([primary]);
+    for (const button of buttons.filter((b) => b.dataset.variant !== "primary")) {
+      expect(button.dataset.variant).toBe("outline");
+    }
+  });
+
+  it("lists every fact in one divided definition list, two columns when wide", () => {
+    usePurchaseOrderMock.mockReturnValue({
+      data: makeOrder({
+        status: "CANCELLED",
+        expectedDeliveryDate: "2026-04-25T00:00:00.000Z",
+        sentAt: SENT,
+        receivedAt: "2026-04-21T15:00:00.000Z",
+        cancelledAt: "2026-04-22T15:00:00.000Z",
+        cancelReason: "Proveedor sin stock",
+      }),
+      isLoading: false,
+      error: null,
+    });
+
+    render(<PurchaseOrderDetailPage />);
+
+    const facts = screen.getByTestId("po-facts");
+    expect(facts.tagName).toBe("DL");
+    expect(Array.from(facts.querySelectorAll("dt"), (term) => term.textContent)).toEqual([
+      "Proveedor",
+      "Fecha de creación",
+      "Creado por",
+      "Confirmada",
+      "Entrega esperada",
+      "Enviada al proveedor",
+      "Recibida",
+      "Cancelada",
+    ]);
+    expect(within(facts).getByText("Proveedor Andino")).toBeTruthy();
+    expect(within(facts).getByText("NIT · 900123456")).toBeTruthy();
+    expect(within(facts).getByText("Admin")).toBeTruthy();
+    expect(within(facts).getByText("Proveedor sin stock")).toBeTruthy();
+    expect(facts.querySelectorAll("dd")).toHaveLength(8);
+    for (const row of Array.from(facts.children)) {
+      expect(row).toHaveClass("border-t");
+      expect(row.className).not.toMatch(/rounded|bg-/);
+    }
+    expect(facts).toHaveClass("grid-cols-1", "@2xl:grid-cols-2");
+    expect(facts.parentElement).toHaveClass("@container");
+  });
+
+  it("offers a retry when the order request fails", async () => {
+    const user = userEvent.setup();
+    const refetch = vi.fn();
+    axiosIsAxiosErrorMock.mockReturnValue(true);
+    usePurchaseOrderMock.mockReturnValue({
+      data: undefined,
+      isLoading: false,
+      error: { response: { status: 500 } },
+      refetch,
+    });
+
+    render(<PurchaseOrderDetailPage />);
+
+    expect(screen.getByText("No se pudo cargar la orden de compra.")).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "Reintentar" }));
+
+    expect(refetch).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole("button", { name: /Ir a órdenes/i })).toBeTruthy();
+  });
+
+  it("words the missing permission with tú", () => {
+    axiosIsAxiosErrorMock.mockReturnValue(true);
+    usePurchaseOrderMock.mockReturnValue({
+      data: undefined,
+      isLoading: false,
+      error: { response: { status: 403 } },
+    });
+
+    render(<PurchaseOrderDetailPage />);
+
+    expect(screen.getByText("No tienes permisos para ver esta orden de compra.")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Reintentar" })).toBeNull();
+  });
+
+  // S12.1 and S12.6: a long name wraps instead of pushing the table sideways,
+  // and the figure columns are numeric cells.
+  it("wraps product names and marks the figure columns as numeric", () => {
+    usePurchaseOrderMock.mockReturnValue({
+      data: makeOrder(),
+      isLoading: false,
+      error: null,
+    });
+
+    render(<PurchaseOrderDetailPage />);
+
+    const table = within(screen.getByRole("table"));
+    expect(table.getByText("Producto Uno")).not.toHaveClass("truncate");
+    for (const name of ["Recibido / Ordenado", "Costo unit.", "IVA", "Subtotal"]) {
+      expect(table.getByRole("columnheader", { name })).toHaveClass("text-right", "tabular-nums");
+    }
+  });
+
   it("shows a clean unavailable state on 404 errors", () => {
     const notFoundError = { response: { status: 404 } };
     axiosIsAxiosErrorMock.mockReturnValue(true);
@@ -348,6 +490,8 @@ describe("Purchase order detail page behavior", () => {
       screen.getByText("La orden de compra no existe o fue eliminada."),
     ).toBeTruthy();
     expect(screen.getByRole("button", { name: /Ir a órdenes/i })).toBeTruthy();
+    // A deleted order stays deleted: there is nothing to retry.
+    expect(screen.queryByRole("button", { name: "Reintentar" })).toBeNull();
   });
 
   // S1.2: below lg the fixed top bar carries the back chevron, so the in-content

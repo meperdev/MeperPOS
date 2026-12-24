@@ -7,6 +7,7 @@ import { Input } from "@/components/ui/Input";
 import { CurrencyInput } from "@/components/ui/CurrencyInput";
 import { Stepper } from "@/components/ui/Stepper";
 import { EmptyState } from "@/components/ui/EmptyState";
+import { ErrorState } from "@/components/ui/ErrorState";
 import { Table, TableHeader, TableRow, TableCell } from "@/components/ui/Table";
 import { useProducts } from "@/hooks/useProducts";
 import { useToast } from "@/contexts/ToastContext";
@@ -103,12 +104,20 @@ export function PurchaseOrderItemEditor({
     bottom?: number;
   } | null>(null);
 
-  const { data: productsData } = useProducts({
+  const {
+    data: productsData,
+    isError,
+    isFetching,
+    refetch,
+  } = useProducts({
     limit: 25,
     search: term.trim() || undefined,
     status: "active",
   });
   const products = useMemo(() => productsData?.data ?? [], [productsData]);
+  // A search that failed is not a search without matches.
+  const searchFailed = isError && products.length === 0;
+  const resultsOpen = open && !searchFailed;
 
   // A click anywhere outside the card (or the portalled results) closes them,
   // without touching the rows behind.
@@ -317,7 +326,7 @@ export function PurchaseOrderItemEditor({
     >
       {products.length === 0 ? (
         <li className="px-3 py-4 text-center text-sm text-muted-foreground">
-          Sin resultados para esa búsqueda
+          {isFetching ? "Buscando…" : "Sin resultados para esa búsqueda"}
         </li>
       ) : (
         products.map((product, index) => {
@@ -389,8 +398,8 @@ export function PurchaseOrderItemEditor({
             inputMode="search"
             role="combobox"
             aria-label="Buscar producto"
-            aria-expanded={open}
-            aria-controls={open ? resultsId : undefined}
+            aria-expanded={resultsOpen}
+            aria-controls={resultsOpen ? resultsId : undefined}
             aria-autocomplete="list"
             aria-activedescendant={open && products[activeIndex] ? optionId(activeIndex) : undefined}
             autoComplete="off"
@@ -406,10 +415,19 @@ export function PurchaseOrderItemEditor({
             onKeyDown={handleSearchKeyDown}
           />
 
-          {open && placement && resultsPanel
+          {resultsOpen && placement && resultsPanel
             ? createPortal(resultsPanel, document.body)
             : null}
         </div>
+        {/* In the flow, not in the floating results, so Tab reaches the retry. */}
+        {searchFailed && (
+          <ErrorState
+            className="mt-3 min-h-0 py-4 shadow-none"
+            message="No se pudieron cargar los productos."
+            retryLabel="Reintentar"
+            onRetry={() => void refetch()}
+          />
+        )}
       </div>
 
       {rows.length === 0 ? (
@@ -426,16 +444,16 @@ export function PurchaseOrderItemEditor({
               <TableHeader>
                 <TableRow>
                   <TableCell as="th" className="pl-4">Producto</TableCell>
-                  <TableCell as="th" className="w-28 min-w-28 px-2 2xl:px-2 text-right">
+                  <TableCell as="th" numeric className="w-28 min-w-28 px-2 2xl:px-2">
                     Cant.
                   </TableCell>
-                  <TableCell as="th" className="w-40 min-w-40 px-2 2xl:px-2 text-right">
+                  <TableCell as="th" numeric className="w-40 min-w-40 px-2 2xl:px-2">
                     Costo unit.
                   </TableCell>
-                  <TableCell as="th" className="w-28 min-w-28 px-2 2xl:px-2 text-right">
+                  <TableCell as="th" numeric className="w-28 min-w-28 px-2 2xl:px-2">
                     IVA %
                   </TableCell>
-                  <TableCell as="th" className="w-32 px-2 2xl:px-2 text-right">
+                  <TableCell as="th" numeric className="w-32 px-2 2xl:px-2">
                     Subtotal
                   </TableCell>
                   <TableCell as="th" className="w-12 px-2 2xl:px-2">
@@ -447,17 +465,17 @@ export function PurchaseOrderItemEditor({
                 {rows.map((row) => (
                   <TableRow key={row.tempId}>
                     <TableCell className="pl-4">
-                      <p className="max-w-[260px] truncate text-sm font-semibold text-foreground">
+                      <p className="break-words text-sm font-semibold text-foreground">
                         {row.productName}
                       </p>
                       <p className="text-[13px] id-text text-muted-foreground">
                         {row.productSku}
                       </p>
                     </TableCell>
-                    <TableCell className="w-28 min-w-28 px-2 2xl:px-2 text-right">{qtyInput(row, "table")}</TableCell>
-                    <TableCell className="w-40 min-w-40 px-2 2xl:px-2">{costInput(row, "table")}</TableCell>
-                    <TableCell className="w-28 min-w-28 px-2 2xl:px-2 text-right">{taxInput(row, "table")}</TableCell>
-                    <TableCell className="whitespace-nowrap px-2 2xl:px-2 text-right text-sm font-semibold text-foreground tabular-nums">
+                    <TableCell numeric className="w-28 min-w-28 px-2 2xl:px-2">{qtyInput(row, "table")}</TableCell>
+                    <TableCell numeric className="w-40 min-w-40 px-2 2xl:px-2">{costInput(row, "table")}</TableCell>
+                    <TableCell numeric className="w-28 min-w-28 px-2 2xl:px-2">{taxInput(row, "table")}</TableCell>
+                    <TableCell numeric className="whitespace-nowrap px-2 2xl:px-2 font-semibold text-foreground">
                       {formatCurrency(lineTotal(row))}
                     </TableCell>
                     <TableCell className="px-2 2xl:px-2 text-right">{removeButton(row)}</TableCell>
