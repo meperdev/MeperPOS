@@ -31,14 +31,14 @@ const STATES: Record<PaymentStateKey, PaymentState> = {
     key: "CASH",
     label: "Efectivo",
     short: "Efec",
-    className: "text-success-text",
+    className: "text-foreground",
     Icon: DollarSign,
   },
   CARD: {
     key: "CARD",
     label: "Tarjeta",
     short: "Tarj",
-    className: "text-info-text",
+    className: "text-foreground",
     Icon: CreditCard,
   },
   TRANSFER: {
