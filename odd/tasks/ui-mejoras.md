@@ -165,9 +165,9 @@ Constraints (project rules, they win over any skill default):
 - [x] T12d (S45): settings and sidebar. Route: worker. Parent reviewed on screen.
 - [x] T13 (S46, S47): notifications, bell and page. Route: worker. Parent ran nine steps on the running app.
 - [x] T14 (S48): payment dialog. Route: parent. On screen: no scroll with three methods and four products at 1440x900, 1280x720 and 1024x768.
-- [ ] T15 (S49): change in mixed payments. Risk item 1.
-- [ ] T16 (S52): writes tied to the user who started them. Risk items 2 and 3.
-- [ ] T17 (S51): cost and profit hidden from cashiers. Risk items 2 and 3.
+- [x] T15 (S49): change in mixed payments. Risk item 1. Commits a776fa8a, 38036e16.
+- [x] T16 (S52): writes tied to the user who started them. Risk items 2 and 3. Commit: fix(session).
+- [x] T17 (S51): cost and profit hidden from cashiers. Risk items 2 and 3. Commit: feat(security).
 - [ ] T18 (S50): notifications kept on the server. Risk item 1 (migration).
 
 ## Log
