@@ -23,6 +23,11 @@ export interface OrgAlert {
   detail: string;
   href: string;
   revision: string;
+  /**
+   * The ids behind a notice that stands for a set (low stock). It is news only
+   * when an id joins the set the person read.
+   */
+  members?: string[];
 }
 
 /** Which categories a role may see. Decided on the server, never by the client. */
@@ -54,7 +59,12 @@ export interface AlertSignals {
     exceeded: boolean;
     warningAt: number;
   }>;
-  lowStock: Array<{ id: string; stock: number; minStock: number }>;
+  lowStock: Array<{
+    id: string;
+    name: string;
+    stock: number;
+    minStock: number;
+  }>;
   overdueLoans: Array<{ id: string; dueAt: Date }>;
   overdueTasks: Array<{ id: string }>;
 }

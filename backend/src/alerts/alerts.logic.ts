@@ -6,6 +6,7 @@ import {
   bogotaToday,
   toCalendarDay,
 } from '../purchase-orders/purchase-order-status';
+import { cleanCatalogText, STOCK_ALERT_NAME_LIMIT } from './stock-alerts.logic';
 import type {
   AlertCategory,
   AlertSeverity,
@@ -72,6 +73,23 @@ const CATEGORY_RANK: Record<AlertCategory, number> = {
 
 const plural = (count: number, one: string, many: string): string =>
   count === 1 ? one : many;
+
+/**
+ * "Café, Arroz y 2 más". The depleted go first, because the title counts them,
+ * and the rest by name so the text does not shuffle between requests.
+ */
+function namedProducts(items: AlertSignals['lowStock']): string {
+  const names = [...items]
+    .sort(
+      (a, b) =>
+        Number(b.stock === 0) - Number(a.stock === 0) ||
+        a.name.localeCompare(b.name, 'es'),
+    )
+    .map((item) => cleanCatalogText(item.name, STOCK_ALERT_NAME_LIMIT));
+  if (names.length === 1) return names[0];
+  if (names.length === 2) return `${names[0]} y ${names[1]}`;
+  return `${names[0]}, ${names[1]} y ${names.length - 2} más`;
+}
 
 /**
  * Whole calendar days in Bogotá from the day of `from` to the day of `to`.
@@ -202,8 +220,7 @@ export function buildAlerts(signals: AlertSignals): OrgAlert[] {
     const depleted = items.filter((item) => item.stock === 0).length;
     alerts.push({
       // The id names the condition, not the event: a product crossing to zero
-      // flips severity and title but must not look like a new alert, so the
-      // depleted count rides in the revision instead.
+      // flips severity and title but must not look like a new alert.
       id: 'stock:low',
       category: 'stock',
       severity: depleted > 0 ? 'critical' : 'warning',
@@ -211,12 +228,12 @@ export function buildAlerts(signals: AlertSignals): OrgAlert[] {
         depleted > 0
           ? `${depleted} ${plural(depleted, 'producto', 'productos')} ${plural(depleted, 'agotado', 'agotados')}`
           : 'Stock bajo',
-      detail: `${items.length} ${plural(items.length, 'producto', 'productos')} por debajo del mínimo.`,
+      detail: namedProducts(items),
       href: '/inventory?filter=lowStock',
-      revision: fingerprint([
-        ...items.map((item) => `${item.id}:${item.stock}:${item.minStock}`),
-        `depleted:${depleted}`,
-      ]),
+      // Only the set of low products: one more unit sold of an already low one
+      // is not news, and the title and detail carry the current numbers anyway.
+      revision: fingerprint(items.map((item) => item.id)),
+      members: items.map((item) => item.id).sort(),
     });
   }
 

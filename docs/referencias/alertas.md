@@ -1,7 +1,7 @@
 # Alertas y notificaciones de stock bajo
 
 Este documento cubre las dos mitades del sistema de alertas: el feed que alimenta
-la campanita de la aplicación y el aviso que sale de la aplicación por WhatsApp.
+la campanita de la aplicación (y la página «Notificaciones») y el aviso que sale de la aplicación por WhatsApp.
 
 ## 1. El feed (`GET /api/alerts`)
 
@@ -14,9 +14,10 @@ La campanita ya no calcula nada. El backend arma la lista y la entrega completa:
     "category": "stock",
     "severity": "warning",
     "title": "Stock bajo",
-    "detail": "3 productos por debajo del mínimo.",
+    "detail": "Café molido 500 g, Suavizante 3 L y 1 más",
     "href": "/inventory?filter=lowStock",
-    "revision": "9f2c1a3b7d4e5f60"
+    "revision": "9f2c1a3b7d4e5f60",
+    "members": ["p1", "p2", "p3"]
   }
 ]
 ```
@@ -25,7 +26,10 @@ La campanita ya no calcula nada. El backend arma la lista y la entrega completa:
   productos bajos en una sola fila.
 - **`revision`** es la huella de los hechos detrás de la alerta. Cambia cuando
   cambia el conjunto de productos bajos, los contadores del plan, los préstamos
-  vencidos o la fecha de la prueba.
+  vencidos o la fecha de la prueba. En stock cuenta solo **qué** productos están
+  bajos: vender una unidad más de uno que ya lo está no la cambia.
+- **`members`** (solo en stock bajo) son los ids de los productos del conjunto.
+  El detalle los nombra: hasta dos, los agotados primero, y «y N más».
 - **Visibilidad**: la decide el servidor. `ADMIN` ve
   facturación, límites, stock, préstamos y tareas; `INVENTORY_USER` ve stock,
   préstamos y tareas; `CASHIER` ve préstamos y tareas. Un rol sin permiso no
@@ -33,21 +37,40 @@ La campanita ya no calcula nada. El backend arma la lista y la entrega completa:
 - **Degradación por fuente**: si una consulta falla (por ejemplo, un timeout en
   préstamos), se pierde solo esa categoría; las demás se siguen sirviendo. Cada
   fallo queda en el log como `alerts_signal_failed` con el nombre de la fuente y
-  el tipo de error, nunca con datos del tenant.
+  el tipo de error, nunca con datos del tenant. La respuesta nombra las
+  categorías que no se pudieron leer en el encabezado
+  `X-Alerts-Unavailable` (por ejemplo `loans,tasks`), que solo se envía si algo
+  falló. El cuerpo sigue siendo el mismo arreglo.
 
 ### El ledger de leídos
 
-`AlertCenter` guarda en `localStorage`, por organización
-(`meperpos:alerts-seen:<organizationId>`), un mapa `id -> revision`. La consulta
-del feed también está indexada por organización en la caché del cliente, así que
-cambiar de organización en la misma sesión no puede mostrar el feed de la
-anterior. Una alerta está **sin leer** cuando su `revision` no coincide con la
-guardada. Al abrir el panel se guardan las revisiones actuales.
+El cliente guarda en `localStorage`, por usuario y organización
+(`meperpos:alerts-seen:<userId>:<organizationId>`), la `revision` leída de cada
+aviso, su categoría y, en stock bajo, los `members` leídos. Las otras pestañas se actualizan al instante y las marcas
+de otro usuario no se heredan. La consulta del feed también está indexada por
+organización en la caché del cliente.
 
-Consecuencia importante: si mañana entra un producto nuevo a stock bajo, la fila
-sigue siendo `stock:low` pero su `revision` cambia, y la campanita vuelve a sonar.
-La versión anterior guardaba solo el `id`, así que una condición vista una vez
-quedaba muda para siempre.
+Una notificación está **sin leer** cuando su `revision` no coincide con la
+guardada. El stock bajo, que trae `members`, está sin leer solo cuando entra un
+producto que no estaba en el conjunto leído: reponer uno no suena, y la marca
+olvida al repuesto, así que si vuelve a bajar es noticia. Abrir el panel no marca nada: se marca al abrir el aviso o con
+«Marcar todas como leídas». Las leídas siguen en la lista mientras exista su
+causa, después de las no leídas.
+
+Cuando una respuesta ya no trae un aviso, su marca se borra: si el problema
+vuelve, suena otra vez aunque tenga la misma `revision`. Si su categoría vino en
+`X-Alerts-Unavailable`, o la petición falló, la marca se conserva, y el panel
+dice qué parte no se pudo revisar en lugar de «Todo en orden».
+
+### Cuándo se vuelve a pedir
+
+Cada 60 segundos, al volver a la pestaña, al abrir el panel o la página, y
+después de cualquier cambio guardado en la aplicación (un solo punto:
+`QueryProvider`). Lo que está en pantalla se mantiene mientras llega la
+respuesta.
+
+Cada aviso enlaza solo si el rol puede entrar a su destino; si no puede, al
+pulsarlo queda leído.
 
 ## 2. El aviso por WhatsApp
 
@@ -146,15 +169,16 @@ reciente primero:
 - `limit` se acota a 100 y `page` a un mínimo de 1; un `kind` fuera del conjunto
   cerrado responde 400.
 
-En la aplicación, `/alerts` muestra ese historial con filtro por estado,
-paginación y enlace desde el panel de alertas. Es la pantalla para responder "¿a
-quién le llegó qué y cuándo?" sin mirar la base.
+En la aplicación, `/alerts` es la página «Notificaciones» (enlace «Ver todas»
+en la campanita) y tiene dos partes: «Ahora», con los mismos avisos y marcas de
+leído de la campanita, y «Historial de stock bajo», con estos eventos agrupados
+por día de Bogotá, filtro por estado y paginación. El historial es solo de stock.
 
 ## 4. Operación
 
 | Síntoma | Causa probable | Qué mirar |
 | --- | --- | --- |
-| La campanita está vacía | el rol no ve ninguna categoría, o el usuario no tiene organización | rol y membresía en `OrganizationUser` |
+| La campanita dice «Todo en orden» | el rol no ve ninguna categoría, o el usuario no tiene organización | rol y membresía en `OrganizationUser` |
 | El mensaje no llegó | `SKIPPED` / `no_recipient` | `ProductStockAlert.notificationStatus` y `notificationFailure` |
 | El mensaje falló | `FAILED` / `provider_rejected` | sesión WAHA `INTELLIGENCE` conectada y credenciales |
 | Llegó dos veces por el mismo producto | no debería: un episodio, un envío | `episode` y `notificationAttempts` de la fila |

@@ -1,3 +1,4 @@
+import { STOCK_ALERT_NAME_LIMIT } from './stock-alerts.logic';
 import { OrgRole } from '@prisma/client';
 import {
   alertVisibility,
@@ -52,8 +53,8 @@ describe('alerts.logic — stock', () => {
     const [alert] = buildAlerts(
       signals({
         lowStock: [
-          { id: 'p1', stock: 0, minStock: 5 },
-          { id: 'p2', stock: 3, minStock: 5 },
+          { id: 'p1', name: 'Producto 1', stock: 0, minStock: 5 },
+          { id: 'p2', name: 'Producto 2', stock: 3, minStock: 5 },
         ],
       }),
     );
@@ -63,32 +64,38 @@ describe('alerts.logic — stock', () => {
       category: 'stock',
       severity: 'critical',
       title: '1 producto agotado',
-      detail: '2 productos por debajo del mínimo.',
+      detail: 'Producto 1 y Producto 2',
       href: '/inventory?filter=lowStock',
     });
   });
 
   it('keeps a non-zero low product as a warning', () => {
     const [alert] = buildAlerts(
-      signals({ lowStock: [{ id: 'p1', stock: 3, minStock: 5 }] }),
+      signals({
+        lowStock: [{ id: 'p1', name: 'Producto 1', stock: 3, minStock: 5 }],
+      }),
     );
 
     expect(alert).toMatchObject({
       id: 'stock:low',
       severity: 'warning',
       title: 'Stock bajo',
-      detail: '1 producto por debajo del mínimo.',
+      detail: 'Producto 1',
     });
   });
 
   // The id identifies the condition, not the event: one product crossing to
   // zero must not read as a different alert, only as a changed revision.
-  it('keeps the id when a product crosses to depleted and re-alerts through the revision', () => {
+  it('keeps the id and the revision when an already low product runs out', () => {
     const before = buildAlerts(
-      signals({ lowStock: [{ id: 'p1', stock: 1, minStock: 5 }] }),
+      signals({
+        lowStock: [{ id: 'p1', name: 'Producto 1', stock: 1, minStock: 5 }],
+      }),
     )[0];
     const after = buildAlerts(
-      signals({ lowStock: [{ id: 'p1', stock: 0, minStock: 5 }] }),
+      signals({
+        lowStock: [{ id: 'p1', name: 'Producto 1', stock: 0, minStock: 5 }],
+      }),
     )[0];
 
     expect(before.id).toBe('stock:low');
@@ -97,14 +104,80 @@ describe('alerts.logic — stock', () => {
     expect(after.severity).toBe('critical');
     expect(before.title).toBe('Stock bajo');
     expect(after.title).toBe('1 producto agotado');
-    expect(after.revision).not.toBe(before.revision);
+    expect(after.revision).toBe(before.revision);
+  });
+
+  // S46.6: one more unit sold of an already low product is not news.
+  it('keeps the revision while the set of low products is the same, with current numbers', () => {
+    const before = buildAlerts(
+      signals({
+        lowStock: [{ id: 'p1', name: 'Producto 1', stock: 3, minStock: 5 }],
+      }),
+    )[0];
+    const after = buildAlerts(
+      signals({
+        lowStock: [{ id: 'p1', name: 'Producto 1', stock: 2, minStock: 8 }],
+      }),
+    )[0];
+
+    expect(after.revision).toBe(before.revision);
+  });
+
+  // S46.6: the text names the products; title and severity stay.
+  it('names up to two products, the depleted first, and counts the rest', () => {
+    const [alert] = buildAlerts(
+      signals({
+        lowStock: [
+          { id: 'p1', name: 'Suavizante 3 L', stock: 2, minStock: 5 },
+          { id: 'p2', name: 'Arroz 1 kg', stock: 4, minStock: 5 },
+          { id: 'p3', name: ' Café\nmolido\t500 g ', stock: 0, minStock: 5 },
+          { id: 'p4', name: 'Jabón', stock: 1, minStock: 5 },
+        ],
+      }),
+    );
+
+    expect(alert).toMatchObject({
+      severity: 'critical',
+      title: '1 producto agotado',
+      detail: 'Café molido 500 g, Arroz 1 kg y 2 más',
+    });
+  });
+
+  it('bounds a long name the way the message does', () => {
+    const [alert] = buildAlerts(
+      signals({
+        lowStock: [{ id: 'p1', name: 'x'.repeat(200), stock: 2, minStock: 5 }],
+      }),
+    );
+
+    expect(alert.detail).toBe('x'.repeat(STOCK_ALERT_NAME_LIMIT));
+  });
+
+  it('lists the ids in the set, on the stock notice only', () => {
+    const alerts = buildAlerts(
+      signals({
+        lowStock: [
+          { id: 'p2', name: 'B', stock: 2, minStock: 5 },
+          { id: 'p1', name: 'A', stock: 2, minStock: 5 },
+        ],
+        overdueTasks: [{ id: 't1' }],
+      }),
+    );
+
+    expect(alerts.find((alert) => alert.id === 'stock:low')?.members).toEqual([
+      'p1',
+      'p2',
+    ]);
+    expect(
+      alerts.find((alert) => alert.id === 'tasks:overdue'),
+    ).not.toHaveProperty('members');
   });
 
   it('hides stock from a role without the inventory capability', () => {
     const alerts = buildAlerts(
       signals({
         role: OrgRole.CASHIER,
-        lowStock: [{ id: 'p1', stock: 3, minStock: 5 }],
+        lowStock: [{ id: 'p1', name: 'Producto 1', stock: 3, minStock: 5 }],
       }),
     );
 
@@ -115,25 +188,25 @@ describe('alerts.logic — stock', () => {
     const first = buildAlerts(
       signals({
         lowStock: [
-          { id: 'p1', stock: 1, minStock: 5 },
-          { id: 'p2', stock: 2, minStock: 5 },
+          { id: 'p1', name: 'Producto 1', stock: 1, minStock: 5 },
+          { id: 'p2', name: 'Producto 2', stock: 2, minStock: 5 },
         ],
       }),
     )[0];
     const reordered = buildAlerts(
       signals({
         lowStock: [
-          { id: 'p2', stock: 2, minStock: 5 },
-          { id: 'p1', stock: 1, minStock: 5 },
+          { id: 'p2', name: 'Producto 2', stock: 2, minStock: 5 },
+          { id: 'p1', name: 'Producto 1', stock: 1, minStock: 5 },
         ],
       }),
     )[0];
     const changed = buildAlerts(
       signals({
         lowStock: [
-          { id: 'p1', stock: 1, minStock: 5 },
-          { id: 'p2', stock: 2, minStock: 5 },
-          { id: 'p3', stock: 0, minStock: 5 },
+          { id: 'p1', name: 'Producto 1', stock: 1, minStock: 5 },
+          { id: 'p2', name: 'Producto 2', stock: 2, minStock: 5 },
+          { id: 'p3', name: 'Producto 3', stock: 0, minStock: 5 },
         ],
       }),
     )[0];
@@ -144,13 +217,15 @@ describe('alerts.logic — stock', () => {
 
   it('renders an id that a new low product can reuse with a different revision', () => {
     const before = buildAlerts(
-      signals({ lowStock: [{ id: 'p1', stock: 3, minStock: 5 }] }),
+      signals({
+        lowStock: [{ id: 'p1', name: 'Producto 1', stock: 3, minStock: 5 }],
+      }),
     )[0];
     const after = buildAlerts(
       signals({
         lowStock: [
-          { id: 'p1', stock: 3, minStock: 5 },
-          { id: 'p2', stock: 3, minStock: 5 },
+          { id: 'p1', name: 'Producto 1', stock: 3, minStock: 5 },
+          { id: 'p2', name: 'Producto 2', stock: 3, minStock: 5 },
         ],
       }),
     )[0];
@@ -392,7 +467,7 @@ describe('alerts.logic — operations', () => {
     const alerts = buildAlerts(
       signals({
         organization: { status: 'TRIAL', trialEndsAt: NOW },
-        lowStock: [{ id: 'p1', stock: 0, minStock: 5 }],
+        lowStock: [{ id: 'p1', name: 'Producto 1', stock: 0, minStock: 5 }],
         overdueTasks: [{ id: 't1' }],
       }),
     );

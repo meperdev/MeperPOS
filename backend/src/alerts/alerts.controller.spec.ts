@@ -1,5 +1,6 @@
 import { PATH_METADATA } from '@nestjs/common/constants';
 import { OrgRole, ProductStockAlertEventKind } from '@prisma/client';
+import type { Response } from 'express';
 import { ROLES_KEY } from '../common/decorators/roles.decorator';
 import type { RequestUser } from '../common/interfaces/request-user.interface';
 import { AlertsController } from './alerts.controller';
@@ -37,14 +38,46 @@ describe('AlertsController', () => {
     );
   });
 
+  const response = () => {
+    const res = { setHeader: jest.fn(), append: jest.fn() };
+    return { res, asResponse: res as unknown as Response };
+  };
+
   it('delegates to the service with the authenticated user', async () => {
     const alerts = {
       list: jest.fn().mockResolvedValue([{ id: 'stock:low' }]),
     } as unknown as AlertsService;
     const controller = new AlertsController(alerts);
+    const { res, asResponse } = response();
 
-    await expect(controller.list(user)).resolves.toEqual([{ id: 'stock:low' }]);
-    expect(alerts.list).toHaveBeenCalledWith(user);
+    await expect(controller.list(user, asResponse)).resolves.toEqual([
+      { id: 'stock:low' },
+    ]);
+    expect(alerts.list).toHaveBeenCalledWith(user, expect.any(Set));
+    expect(res.setHeader).not.toHaveBeenCalled();
+    expect(res.append).not.toHaveBeenCalled();
+  });
+
+  it('names the unread categories in a header the browser may read', async () => {
+    const alerts = {
+      list: jest.fn((_user: RequestUser, unavailable: Set<string>) => {
+        unavailable.add('loans').add('tasks');
+        return Promise.resolve([]);
+      }),
+    } as unknown as AlertsService;
+    const controller = new AlertsController(alerts);
+    const { res, asResponse } = response();
+
+    await expect(controller.list(user, asResponse)).resolves.toEqual([]);
+    expect(res.setHeader).toHaveBeenCalledWith(
+      'X-Alerts-Unavailable',
+      'loans,tasks',
+    );
+    // Appended, so the headers the global CORS setup exposes stay exposed.
+    expect(res.append).toHaveBeenCalledWith(
+      'Access-Control-Expose-Headers',
+      'X-Alerts-Unavailable',
+    );
   });
 
   it('serves the notification history under /alerts/notifications', () => {

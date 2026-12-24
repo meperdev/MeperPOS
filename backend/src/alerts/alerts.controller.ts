@@ -3,10 +3,12 @@ import {
   Get,
   ParseEnumPipe,
   Query,
+  Res,
   UseGuards,
 } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiQuery, ApiTags } from '@nestjs/swagger';
 import { OrgRole, ProductStockAlertEventKind } from '@prisma/client';
+import type { Response } from 'express';
 import { JwtAuthGuard } from '../auth/jwt.strategy';
 import { CurrentUser } from '../common/decorators/current-user.decorator';
 import { Roles } from '../common/decorators/roles.decorator';
@@ -14,7 +16,14 @@ import { OrganizationRequiredGuard } from '../common/guards/organization-require
 import { RolesGuard } from '../common/guards/roles.guard';
 import type { RequestUser } from '../common/interfaces/request-user.interface';
 import { AlertsService } from './alerts.service';
-import type { OrgAlert, StockAlertHistoryPage } from './alerts.types';
+import type {
+  AlertCategory,
+  OrgAlert,
+  StockAlertHistoryPage,
+} from './alerts.types';
+
+/** Comma-separated `AlertCategory` names whose source could not be read. */
+const UNAVAILABLE_HEADER = 'X-Alerts-Unavailable';
 
 /**
  * The alert feed for the caller's organization.
@@ -33,8 +42,18 @@ export class AlertsController {
   @Get()
   @Roles(OrgRole.ADMIN, OrgRole.CASHIER, OrgRole.INVENTORY_USER)
   @ApiOperation({ summary: 'Get the organization alert feed' })
-  list(@CurrentUser() user: RequestUser): Promise<OrgAlert[]> {
-    return this.alerts.list(user);
+  async list(
+    @CurrentUser() user: RequestUser,
+    @Res({ passthrough: true }) res: Response,
+  ): Promise<OrgAlert[]> {
+    const unavailable = new Set<AlertCategory>();
+    const alerts = await this.alerts.list(user, unavailable);
+    // A header, so the body stays the same array every reader already knows.
+    if (unavailable.size > 0) {
+      res.setHeader(UNAVAILABLE_HEADER, [...unavailable].join(','));
+      res.append('Access-Control-Expose-Headers', UNAVAILABLE_HEADER);
+    }
+    return alerts;
   }
 
   /**
