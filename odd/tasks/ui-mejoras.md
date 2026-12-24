@@ -49,7 +49,7 @@ Checks, in `frontend/`: `npx vitest run <files>`, `npm run test`, `npm run lint:
   5. An empty result under a search or filter says so and offers to clear it; only a truly empty list says there is nothing registered. A failed request shows `ErrorState` with retry.
   6. Column headers carry `scope="col"`. Money and counts use `TableCell numeric`.
   7. The default view, the view toggle, permissions, click targets, filters and queries do not change. No client-side sorting.
-- S13 sales: the row fits by folding the date under the number and the method under the total below `xl`, where seller and site leave the table; the header reads "N°". Cards lead with number, customer and total; date, seller, site and method are quiet lines without a label each, one line long. "Efectivo" and "Tarjeta" use neutral ink. A page of cards is always whole rows (today 9 cards over 4 columns).
+- S13 sales: the row fits by folding the date under the number and the method under the total below `xl`, where seller and site leave the table (from 1400px since the parent review: nine columns cut the names at 1280); the header reads "N°". Cards lead with number, customer and total; date, seller, site and method are quiet lines without a label each, one line long. "Efectivo" and "Tarjeta" use neutral ink. A page of cards is always whole rows (today 9 cards over 4 columns).
 - S14 customers: segment badges are neutral except VIP, in the brand tint; "Inactivo" is muted, never red. The badge does not take room from the name or the document.
 - S15 suppliers: S12.5 for the failed request, which today reads "No hay proveedores registrados". The bank chip sits above, and account type, number and copy button share one line. Phone and email take one line each. In cards the status shows only for an inactive supplier, so names have room.
 - S16 categories: one neutral icon treatment for all. In the table the product count and the tax are plain figures; the count still opens the products dialog. The tax does not repeat the percent sign with an icon.
@@ -69,10 +69,10 @@ Constraints (project rules, they win over any skill default):
 - [x] T10 (S10): separated blocks in the category chart. Route: worker, parent reviewed on screen (1440, 1280, 390, light, dark, amounts in millions, 7 to 30 days and back). 123 dashboard tests green. Commit 5b439eaf.
 - [x] T4 (S4, S5, S6): pilot review with before/after screenshots; the user sees the pilot before it becomes the standard. Route: parent. Approved by the user (L14).
 - [x] T11 (S11): day detail dialog. Route: parent. RED 3, GREEN 126 dashboard tests; on screen at 1440, 1366 (12 categories) and 390 without scroll.
-- [ ] T5a (S17, S12.6): shared scroll lock and `Table` header scope. Route: worker. Status: in progress.
-- [ ] T5b (S12, S13): sales. Route: worker. Status: in progress.
-- [ ] T5c (S12, S14): customers. Route: worker. Status: in progress.
-- [ ] T5d (S12, S15, S16): suppliers and categories. Route: worker. Status: in progress.
+- [x] T5a (S17, S12.6): shared scroll lock and `Table` header scope. Route: worker. Commits 0ad26372, 2009af56.
+- [x] T5b (S12, S13): sales. Route: worker. Commits 02690b8e.
+- [x] T5c (S12, S14): customers. Route: worker. Commits 4b8a4176.
+- [x] T5d (S12, S15, S16): suppliers and categories. Route: worker. Commits 0d63dd98.
 - [ ] T6 (S2): purchase orders, expenses, reports. Status: pending.
 - [ ] T7 (S2): inventory. Status: pending.
 - [ ] T8 (S2): tasks, payroll, loans, employees, transfers. Status: pending.
@@ -96,3 +96,4 @@ Constraints (project rules, they win over any skill default):
 - L14 (user, verbatim): "Mejora el modal que dfespliega el grafico de barras y hazlo mas grande para evitar generar scroll y organizalo[Image #1] de resto todo bien." The rest of the pilot is approved as the standard. Added S11 and T11.
 - L15 (evidence for S12-S17): `/tmp/ui-mejoras/shots/ventas-antes`. At 1024px the tables overflow by 404 (sales), 169 (customers) and 177px (suppliers). Kept as a suggestion for the user, not changed: opening sales as a table by default on desktop.
 - L16 (follow-up, out of scope): a 429 or a dropped connection on `/auth/refresh` closes the session, because `lib/api.ts` treats every refresh failure as a dead session.
+- L17 (parent review on screen, 1920 to 390): no table overflows at 1440, 1280 or 1024. Fixed after the workers: sales columns fold below 1400px, "Sin sede" is not printed on cards, customers' email has room, and table mode no longer scrolls the page (the row count ignored the 32px page padding). Full suite 2562 passed. Pending: independent verification and native review of the shared units (T5a), and the user's answer on opening sales as a table on desktop.
