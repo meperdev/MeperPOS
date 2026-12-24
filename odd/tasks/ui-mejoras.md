@@ -111,6 +111,11 @@ Checks, in `frontend/`: `npx vitest run <files>`, `npm run test`, `npm run lint:
   - S47.4 One part failing or loading never hides the other. Usable at 390px without sideways scroll.
   - S47.5 The bell's link reads "Ver todas". The phone bar and the account menu name the page "Notificaciones". Roles do not change (H3).
 - S48 payment dialog (user, with a screenshot; L43, L44). (a) On top, two parts: "Métodos de pago" on the left with room for three methods, and on the right the cash shortcuts and the bill. Below, across both, the products, the customer and the kind of payment. The buttons stay in the dialog's footer. With three methods and up to four products it does not scroll at 1440x900. (b) The kind of payment follows the amounts: one method with money shows its name, two or more show "Mixto". (c) Mixed payments fill themselves: a method that is added takes what is missing and gets the focus; writing an amount in one method moves the rest to a method nobody wrote in, which says so; an amount written by hand is never changed. When every amount was written and they do not match, each method that can fix it offers "Poner $ X". Removing a method gives its amount back to the rest. (d) A method left at zero is not a payment: it is not sent, does not count for "Mixto" and does not block. The rules of the server for change and surplus do not change.
+- S49 to S52 come from the four questions the user answered with "Si a todo" (L48). They need backend changes, which are in scope for them.
+- S49 change in a mixed payment: cash that by itself covers the total is accepted next to a card or a transfer. Example: total 83.300, card 20.000, cash 100.000 gives change 36.700. Change still comes only from cash: card and transfer together may never reach the total when there is also cash, nor exceed it alone. Server and dialog apply the same rule; reports and cash counts keep adding only the money that stayed.
+- S50 notifications kept on the server: every kind of notice of the bell (stock, loans, tasks, subscription, plan limits) leaves a record of when it appeared and when it was solved, shown on the page; and what a user read is the same on every device of that user. Organizations and roles only see their own. The bell keeps working when the record fails.
+- S51 cashiers do not see product cost nor profit, in any screen or answer of the API, export included. Administrators and inventory users see what they see today. Selling, returning and paying do not change.
+- S52 a change started by one user is never saved under another one who signed in on the same browser in between: it is stopped and explained, as POS sales already do.
 
 Constraints (project rules, they win over any skill default):
 - `AGENTS.md` and `docs/design-system/POLISH_DECISIONS_2026_11.md`: palette tokens, 12px type floor, proportional dates, tabular money, sentence case Spanish copy, no gradients, no hover scale, no `transition-all`, no backdrop blur.
@@ -155,6 +160,10 @@ Constraints (project rules, they win over any skill default):
 - [x] T12d (S45): settings and sidebar. Route: worker. Parent reviewed on screen.
 - [x] T13 (S46, S47): notifications, bell and page. Route: worker. Parent ran nine steps on the running app.
 - [x] T14 (S48): payment dialog. Route: parent. On screen: no scroll with three methods and four products at 1440x900, 1280x720 and 1024x768.
+- [ ] T15 (S49): change in mixed payments. Risk item 1.
+- [ ] T16 (S52): writes tied to the user who started them. Risk items 2 and 3.
+- [ ] T17 (S51): cost and profit hidden from cashiers. Risk items 2 and 3.
+- [ ] T18 (S50): notifications kept on the server. Risk item 1 (migration).
 
 ## Log
 
@@ -205,3 +214,4 @@ Constraints (project rules, they win over any skill default):
 - L45 (parent, on the running app, 2026-12-24): opening does not mark, "marcar todas" reaches the other tab at once and survives a reload, selling one more of a low product is silent, one that reaches its minimum shows at once. Found: restocking one product made the notice unread; the dots of the stock history look like unread marks; its times are 24h while the app uses 12h.
 - L46 (parent, after the refinements): a product solved elsewhere is silent when the person comes back to the tab, the same one falling again is unread. The marks of two users were checked by tests, not on screen.
 - L47 (final check on f9dc0833): frontend tsc and lint clean, 3003 tests; e2e smoke 7 of 7; backend with the CI job recipe on a throwaway database 5824 passed and 1 failed, `locations/site-operational.int.spec.ts`, a serialization conflict in `loans.service.ts:898` while other suites shared the database; alone it passed 3 of 3 (21 tests each). That code is not part of this change.
+- L48 (user, 2026-12-24): "Si a todo", to: accept a bill that covers the whole sale when part goes by card; keep the history of every notification and share what was read between computer and phone; hide cost and profit from cashiers; keep an expense from being saved under another person when two users share a browser.
