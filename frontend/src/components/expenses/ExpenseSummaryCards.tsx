@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { ChevronLeft, ChevronRight } from "lucide-react";
+import { ErrorState } from "@/components/ui/ErrorState";
 import { CATEGORY_CHART_PALETTE } from "@/lib/dashboard";
 import { LOCALE } from "@/lib/constants";
 import { cn, formatCurrency, toFiniteNumber } from "@/lib/utils";
@@ -10,6 +11,9 @@ import type { ExpenseMonthlySummary } from "@/types";
 interface Props {
   month?: string;
   summary?: ExpenseMonthlySummary;
+  /** Set when the request failed; figures already loaded stay on screen. */
+  errorMessage?: string;
+  onRetry?: () => void;
 }
 
 /** Three labels fit beside their amounts; the remainder collapses into a count. */
@@ -29,7 +33,7 @@ const monthFormatter = new Intl.DateTimeFormat(LOCALE, {
  * `YYYY-MM` is a form value, not something to read: the block states the month
  * in words. Anything else the caller passes is rendered as it came.
  */
-function formatMonthLabel(month?: string | null) {
+export function formatMonthLabel(month?: string | null) {
   if (!month) return null;
   const match = /^(\d{4})-(\d{2})$/.exec(month);
   if (!match) return month;
@@ -85,7 +89,12 @@ function ExpenseSummaryPlaceholder() {
  * discreet overflow arrows and an alpha edge fade, so any number of groups
  * stays on one row without vertical stacking or numbered pagination.
  */
-export function ExpenseSummaryCards({ month, summary }: Props) {
+export function ExpenseSummaryCards({
+  month,
+  summary,
+  errorMessage,
+  onRetry,
+}: Props) {
   const railRef = useRef<HTMLOListElement | null>(null);
   const [scrollState, setScrollState] = useState({ left: false, right: false });
 
@@ -136,7 +145,19 @@ export function ExpenseSummaryCards({ month, summary }: Props) {
     };
   }, [entries.length, total]);
 
-  if (!summary) return <ExpenseSummaryPlaceholder />;
+  if (!summary) {
+    if (!errorMessage) return <ExpenseSummaryPlaceholder />;
+    return (
+      <section aria-label="Resumen del mes">
+        <ErrorState
+          message={errorMessage}
+          retryLabel="Reintentar"
+          onRetry={onRetry}
+          className="min-h-0 py-4"
+        />
+      </section>
+    );
+  }
 
   const period = formatMonthLabel(month ?? summary?.month);
   const groupCount = `${groups.length} ${

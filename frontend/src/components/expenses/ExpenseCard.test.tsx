@@ -125,9 +125,8 @@ describe("ExpenseCard", () => {
       "text-xs",
       "font-medium",
     );
-    expect(
-      within(line).getByText(formatDateShort("2026-08-01T00:00:00.000Z")),
-    ).toHaveClass("ml-auto", "text-muted-foreground");
+    // Paid on the day of the expense: "Fecha" already prints that day (S21).
+    expect(line.textContent).toBe("Pagado completo");
 
     // Only the dot carries the colour; the strip itself never turns green.
     expect(line.className).not.toContain("bg-success");
@@ -366,7 +365,72 @@ describe("ExpenseCard", () => {
     ).toBeNull();
   });
 
-  it("shows a dash in the supplier cell when the salida has none", () => {
+  it("says a settled salida is paid once, with no badge beside the strip (S21)", () => {
+    render(
+      <ExpenseCard
+        expense={{
+          ...partialExpense,
+          // The status lags behind the payments: the strip is still the verdict.
+          status: "PARTIAL",
+          payments: [{ ...partialExpense.payments![0], amount: 500000 }],
+        }}
+        actions={actions}
+        onOpenDetail={vi.fn()}
+      />,
+    );
+
+    expect(screen.queryByText("Parcial")).toBeNull();
+    expect(screen.queryByText("Pagado")).toBeNull();
+    expect(screen.getAllByText(/Pagado/)).toHaveLength(1);
+    expect(
+      screen.getAllByText(formatDateShort(partialExpense.date)),
+    ).toHaveLength(1);
+  });
+
+  it("names both days when the payment date differs from the expense date (S21)", () => {
+    const paidOn = "2026-08-20T12:00:00.000Z";
+    render(
+      <ExpenseCard
+        expense={{
+          ...partialExpense,
+          status: "PAID",
+          payments: [
+            { ...partialExpense.payments![0], amount: 500000, date: paidOn },
+          ],
+        }}
+        actions={actions}
+        onOpenDetail={vi.fn()}
+      />,
+    );
+
+    const line = screen.getByTestId("expense-settled-line");
+    expect(within(line).getByText("Pagado el")).toBeInTheDocument();
+    expect(within(line).getByText(formatDateShort(paidOn))).toHaveClass(
+      "ml-auto",
+      "text-muted-foreground",
+    );
+
+    const facts = screen.getByText("Fecha").closest("dl") as HTMLElement;
+    expect(
+      within(facts).getByText(formatDateShort(partialExpense.date)),
+    ).toBeInTheDocument();
+  });
+
+  it("never cuts the balance with an ellipsis (S12)", () => {
+    render(
+      <ExpenseCard
+        expense={partialExpense}
+        actions={actions}
+        onOpenDetail={vi.fn()}
+      />,
+    );
+
+    const balance = screen.getByText("Saldo $ 200.000");
+    expect(balance).toHaveClass("whitespace-nowrap");
+    expect(balance).not.toHaveClass("truncate");
+  });
+
+  it("does not print a supplier the salida does not have (S21)", () => {
     render(
       <ExpenseCard
         expense={{ ...partialExpense, supplierId: null, supplier: null }}
@@ -375,8 +439,10 @@ describe("ExpenseCard", () => {
       />,
     );
 
-    const facts = screen.getByText("Proveedor").closest("dl") as HTMLElement;
-    expect(within(facts).getByText("—")).toBeInTheDocument();
+    expect(screen.queryByText("Proveedor")).toBeNull();
+    expect(screen.queryByText("—")).toBeNull();
+    const facts = screen.getByText("Fecha").closest("dl") as HTMLElement;
+    expect(facts.children).toHaveLength(1);
   });
 
   it("marks an attached receipt without a second line of text", () => {
