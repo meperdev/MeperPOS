@@ -9,7 +9,7 @@ import { Button } from "@/components/ui/Button";
 import { Card, CardContent } from "@/components/ui/Card";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { ErrorState } from "@/components/ui/ErrorState";
-import { FilterBar } from "@/components/ui/FilterBar";
+import { FilterBar, FilterClearButton } from "@/components/ui/FilterBar";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { Pagination } from "@/components/ui/Pagination";
 import { Table, TableCell, TableHeader, TableRow } from "@/components/ui/Table";
@@ -93,6 +93,12 @@ export default function ModuleDetailPage({
   );
 
   const pageData = useMemo(() => paginate(filtered, page), [filtered, page]);
+
+  const clearFilters = () => {
+    setSearch("");
+    setStateFilter("ALL");
+    setPage(1);
+  };
 
   const toggleModule = async (organization: Organization) => {
     if (!moduleDefinition) {
@@ -247,20 +253,23 @@ export default function ModuleDetailPage({
               subtitle="Cuando exista una organización, podrás activar este módulo."
             />
           ) : filtered.length === 0 ? (
-            <EmptyState
-              icon={<Building2 className="h-4 w-4" />}
-              title="Ninguna organización coincide con los filtros"
-              subtitle="La búsqueda y el filtro siguen activos. Quita la búsqueda o cambia el estado para ver todas."
-            />
+            <div className="flex flex-col items-center pb-6">
+              <EmptyState
+                icon={<Building2 className="h-4 w-4" />}
+                title="Ninguna organización coincide con los filtros"
+                subtitle="La búsqueda y el filtro siguen activos. Quita la búsqueda o cambia el estado para ver todas."
+              />
+              <FilterClearButton label="Limpiar filtros" onClick={clearFilters} />
+            </div>
           ) : (
             <div className="overflow-x-auto">
-              <Table className="min-w-[720px]">
+              <Table>
                 <TableHeader>
                   <TableRow>
-                    <TableCell as="th">Organización</TableCell>
-                    <TableCell as="th">Estado</TableCell>
-                    <TableCell as="th">Módulo</TableCell>
-                    <TableCell as="th" className="text-right">
+                    <TableCell as="th" className="max-sm:px-3">Organización</TableCell>
+                    <TableCell as="th" className="hidden md:table-cell">Estado</TableCell>
+                    <TableCell as="th" className="hidden md:table-cell">Módulo</TableCell>
+                    <TableCell as="th" className="text-right max-sm:px-3">
                       Acción
                     </TableCell>
                   </TableRow>
@@ -274,17 +283,20 @@ export default function ModuleDetailPage({
 
                     return (
                       <TableRow key={organization.id}>
-                        <TableCell>
+                        <TableCell className="max-sm:px-3">
                           <div className="min-w-0">
-                            <p className="truncate text-sm font-medium text-foreground">
+                            <p className="break-words text-sm font-medium text-foreground">
                               {organization.name}
                             </p>
-                            <p className="mt-0.5 truncate text-[13px] text-muted-foreground">
+                            <p className="mt-0.5 break-all text-[13px] text-muted-foreground">
                               {organization.slug}
+                            </p>
+                            <p className="mt-0.5 text-[13px] text-muted-foreground md:hidden">
+                              {`Estado: ${statusLabel(organization.status)} · Módulo: ${badge.label}`}
                             </p>
                           </div>
                         </TableCell>
-                        <TableCell>
+                        <TableCell className="hidden md:table-cell">
                           <Badge
                             variant={
                               statusTone[organization.status] ?? "default"
@@ -294,7 +306,7 @@ export default function ModuleDetailPage({
                             {statusLabel(organization.status)}
                           </Badge>
                         </TableCell>
-                        <TableCell>
+                        <TableCell className="hidden md:table-cell">
                           <Badge
                             variant={badge.variant}
                             dot={state !== "unknown"}
@@ -302,7 +314,7 @@ export default function ModuleDetailPage({
                             {badge.label}
                           </Badge>
                         </TableCell>
-                        <TableCell className="text-right">
+                        <TableCell className="text-right max-sm:px-3">
                           {state === "unknown" ? (
                             <span className="text-[13px] text-muted-foreground">
                               Sin datos del servidor
@@ -310,9 +322,7 @@ export default function ModuleDetailPage({
                           ) : (
                             <Button
                               size="sm"
-                              variant={
-                                state === "enabled" ? "secondary" : "primary"
-                              }
+                              variant="secondary"
                               aria-label={`${actionLabel} ${moduleDefinition.name} en ${organization.name}`}
                               disabled={updateModule.isPending}
                               onClick={() => void toggleModule(organization)}
