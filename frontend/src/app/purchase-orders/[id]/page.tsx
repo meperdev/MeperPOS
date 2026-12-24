@@ -38,6 +38,7 @@ import {
   formatCurrency,
   formatDateTime,
   formatCalendarDay,
+  toFiniteNumber,
   cn,
 } from "@/lib/utils";
 import { useToast } from "@/contexts/ToastContext";
@@ -341,7 +342,7 @@ export default function PurchaseOrderDetailPage() {
                           {it.taxRate}%
                         </TableCell>
                         <TableCell className="text-right text-sm font-semibold text-foreground tabular-nums whitespace-nowrap">
-                          {formatCurrency(it.subtotal + it.taxAmount)}
+                          {formatCurrency(toFiniteNumber(it.subtotal) + toFiniteNumber(it.taxAmount))}
                         </TableCell>
                       </TableRow>
                     ))}
@@ -378,7 +379,7 @@ export default function PurchaseOrderDetailPage() {
                       <div className="space-y-0.5">
                         <dt className="text-muted-foreground">Subtotal</dt>
                         <dd className="font-semibold text-foreground tabular-nums whitespace-nowrap">
-                          {formatCurrency(it.subtotal + it.taxAmount)}
+                          {formatCurrency(toFiniteNumber(it.subtotal) + toFiniteNumber(it.taxAmount))}
                         </dd>
                       </div>
                     </dl>

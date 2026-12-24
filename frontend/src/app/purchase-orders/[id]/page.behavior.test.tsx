@@ -185,6 +185,23 @@ describe("Purchase order detail page behavior", () => {
     cleanup();
   });
 
+  it("adds the tax to a line that arrives as decimal text, as the API sends it", () => {
+    // Prisma serializes Decimal columns as strings: adding them joined the
+    // digits, and a line of $ 91.200 without tax read $ 912.000.
+    const order = makeOrder();
+    const decimals = { subtotal: "91200", taxAmount: "17328" } as unknown as { subtotal: number; taxAmount: number };
+    usePurchaseOrderMock.mockReturnValue({
+      data: { ...order, items: [{ ...order.items![0], ...decimals }] },
+      isLoading: false,
+      error: null,
+    });
+
+    render(<PurchaseOrderDetailPage />);
+
+    // The table and the narrow list both print the line.
+    expect(screen.getAllByText(/^\$\s108\.528$/)).toHaveLength(2);
+  });
+
   it("hides cancellation for partially received orders", () => {
     usePurchaseOrderMock.mockReturnValue({
       data: makeOrder({ status: "PARTIAL_RECEIVED" }),
