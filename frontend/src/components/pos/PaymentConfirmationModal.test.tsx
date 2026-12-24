@@ -52,6 +52,7 @@ const baseProps = {
   onConfirm: vi.fn(),
   cart: [mockCartItem],
   subtotal: 45000,
+  discountTotal: 0,
   taxAmount: 8550,
   total: 53550,
   selectedMethod: "CASH" as const,
@@ -74,7 +75,7 @@ describe("PaymentConfirmationModal currency output", () => {
     // output with the es-CO no-break space after the symbol.
     expect(screen.getByText(fmtText("45.000"))).toBeInTheDocument(); // Subtotal
     expect(screen.getByText(fmtText("8.550"))).toBeInTheDocument(); // Impuestos
-    expect(screen.getByText(`-${fmtText("0")}`)).toBeInTheDocument(); // Descuentos
+    expect(screen.queryByText("Descuentos")).not.toBeInTheDocument(); // zero: not printed
     expect(screen.getByText(fmtText("53.550"))).toBeInTheDocument(); // Total
     expect(screen.getByText(fmtText("5.000"))).toBeInTheDocument(); // Pagado
     expect(screen.getByText(fmtText("48.550"))).toBeInTheDocument(); // Faltante
@@ -496,5 +497,54 @@ describe("PaymentConfirmationModal change preview — server parity", () => {
     expect(
       screen.getByRole("button", { name: /Confirmar pago/i }),
     ).toBeDisabled();
+  });
+});
+
+describe("PaymentConfirmationModal summary adds up (S33)", () => {
+  const summaryRows = () => {
+    const box = screen.getByText("Total").parentElement!.parentElement!;
+    return Array.from(box.children).map((row) =>
+      Array.from(row.children).map((cell) => cell.textContent!.replace(/\u00A0/g, " ")),
+    );
+  };
+
+  it("lists subtotal, minus discounts, plus taxes, equals the total", () => {
+    render(
+      <PaymentConfirmationModal
+        {...baseProps}
+        subtotal={10005}
+        discountTotal={1601.25}
+        taxAmount={1596.71}
+        total={10000.46}
+      />,
+    );
+
+    expect(summaryRows().slice(0, 4)).toEqual([
+      ["Subtotal", "$ 10.005"],
+      ["Descuentos", "-$ 1.601,25"],
+      ["Impuestos", "$ 1.596,71"],
+      ["Total", "$ 10.000,46"],
+    ]);
+  });
+
+  it("does not print a line that is zero", () => {
+    render(
+      <PaymentConfirmationModal
+        {...baseProps}
+        subtotal={0}
+        taxAmount={0}
+        total={0}
+        paymentMethods={[{ type: "CASH", amount: 0 }]}
+      />,
+    );
+
+    expect(summaryRows()).toEqual([["Total", "$ 0"]]);
+  });
+
+  it("keeps a single primary action: confirming the payment", () => {
+    render(<PaymentConfirmationModal {...baseProps} />);
+
+    expect(screen.getByRole("button", { name: /Completar con efectivo/ }).className).not.toContain("bg-primary ");
+    expect(screen.getByRole("button", { name: /Confirmar pago/ }).className).toContain("bg-primary ");
   });
 });

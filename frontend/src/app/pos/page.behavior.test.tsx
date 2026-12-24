@@ -101,9 +101,17 @@ vi.mock("@/components/pos/PaymentConfirmationModal", () => ({
     isOpen,
     onClose,
     onConfirm,
+    subtotal,
+    discountTotal,
+    taxAmount,
     total,
+    customerName,
     onPaymentMethodChange,
   }: {
+    subtotal: number;
+    discountTotal: number;
+    taxAmount: number;
+    customerName?: string;
     isOpen: boolean;
     onClose: () => void;
     onConfirm: () => Promise<void>;
@@ -114,6 +122,10 @@ vi.mock("@/components/pos/PaymentConfirmationModal", () => ({
   }) =>
     isOpen ? (
       <div>
+        <output data-testid="payment-figures">
+          {JSON.stringify({ subtotal, discountTotal, taxAmount, total })}
+        </output>
+        <output data-testid="payment-customer">{customerName}</output>
         <button type="button" onClick={() => void onConfirm()}>
           Confirmar pago
         </button>
@@ -255,8 +267,8 @@ vi.mock("@/components/ui/Input", () => {
 });
 
 vi.mock("@/components/ui/Button", () => ({
-  Button: ({ children, onClick, disabled, type, "aria-pressed": pressed }: ButtonHTMLAttributes<HTMLButtonElement>) => (
-    <button type={type ?? "button"} onClick={onClick} disabled={disabled} aria-pressed={pressed}>
+  Button: ({ children, onClick, disabled, type, className, "aria-pressed": pressed }: ButtonHTMLAttributes<HTMLButtonElement>) => (
+    <button type={type ?? "button"} onClick={onClick} disabled={disabled} aria-pressed={pressed} className={className}>
       {children}
     </button>
   ),
@@ -339,37 +351,50 @@ vi.mock("@/hooks/useProducts", () => ({
   },
 }));
 
+const categoriesState = vi.hoisted(() => ({ failed: false, refetch: vi.fn() }));
 vi.mock("@/hooks/useCategories", () => ({
-  useCategories: () => ({
-    data: {
-      data: [
-        { id: "cat-1", name: "Mecánica", active: true },
-        { id: "cat-2", name: "Accesorios", active: true },
-      ],
-    },
-  }),
+  useCategories: () =>
+    categoriesState.failed
+      ? { data: undefined, isError: true, refetch: categoriesState.refetch }
+      : {
+          data: {
+            data: [
+              { id: "cat-1", name: "Mecánica", active: true },
+              { id: "cat-2", name: "Accesorios", active: true },
+            ],
+          },
+        },
 }));
 
+/** Replaced by the picker tests; `undefined` keeps the one default customer. */
+const customersState = vi.hoisted(() => ({
+  answer: undefined as ((params?: { search?: string }) => unknown) | undefined,
+  requested: vi.fn(),
+}));
 vi.mock("@/hooks/useCustomers", () => ({
-  useCustomers: () => ({
-    data: {
-      data: [
-        {
-          id: "customer-1",
-          name: "Ana Perez",
-          documentType: "CC",
-          documentNumber: "123",
-          email: null,
-          phone: null,
-          address: null,
-          segment: "OCCASIONAL",
-          active: true,
-          createdAt: "2026-01-01T00:00:00.000Z",
-          updatedAt: "2026-01-01T00:00:00.000Z",
-        },
-      ],
-    },
-  }),
+  useCustomers: (params?: { search?: string }) => {
+    customersState.requested(params);
+    if (customersState.answer) return customersState.answer(params);
+    return {
+      data: {
+        data: [
+          {
+            id: "customer-1",
+            name: "Ana Perez",
+            documentType: "CC",
+            documentNumber: "123",
+            email: null,
+            phone: null,
+            address: null,
+            segment: "OCCASIONAL",
+            active: true,
+            createdAt: "2026-01-01T00:00:00.000Z",
+            updatedAt: "2026-01-01T00:00:00.000Z",
+          },
+        ],
+      },
+    };
+  },
 }));
 
 vi.mock("@/hooks/useSales", () => ({
@@ -1473,7 +1498,7 @@ describe("POS behavior evidence (#19, #18)", () => {
     useProductsMock.mockReturnValue({ data: { data: [], meta: { total: 0, totalPages: 1 } }, isLoading: false });
     render(<POSPage />);
     const grid = screen.getByTestId("pos-capacity-area").firstElementChild as HTMLElement;
-    expect(grid.style.gridTemplateColumns).toBe("repeat(auto-fill, minmax(min(100%, max(152px, calc((100% - 36px) / 4))), 1fr))");
+    expect(grid.style.gridTemplateColumns).toBe("repeat(auto-fill, minmax(min(100%, max(144px, calc((100% - 36px) / 4))), 1fr))");
   });
 
   it("puts the customer and finance actions in one compact horizontal row and pause utilities in the cart header", () => {
@@ -4022,7 +4047,7 @@ describe("POS phone layout (S3.3)", () => {
     stubMatchMedia(false);
     render(<POSPage />);
 
-    expect(grid().style.gridTemplateColumns).toContain("152px");
+    expect(grid().style.gridTemplateColumns).toContain("144px");
   });
 });
 
@@ -4309,5 +4334,300 @@ describe("cart quantity after clearing the field (Stepper)", () => {
     const button = screen.getByRole("button", {name: `${verb} cantidad`});
     await userEvent.click(button);
     expect(qty).toHaveValue(verb === "Aumentar" ? "2" : "1");
+  });
+});
+
+describe("POS payment summary (S33)", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    resetDynamicChunks();
+    createSaleMutateMock.mockResolvedValue(makeSale());
+  });
+
+  afterEach(() => {
+    cleanup();
+    pausedSalesState.list = [];
+    resumeSaleMock.mockReset();
+    apiGetMock.mockReset();
+  });
+
+  /** The footer's printed rows, label → whole pesos. */
+  function footerFigure(label: string) {
+    const footer = screen.getByTestId("pos-cart-total").closest<HTMLElement>("div.rounded-lg")!;
+    const row = within(footer).getByText(label).parentElement!;
+    return Number(row.lastElementChild!.textContent!.replace(/[^0-9]/g, ""));
+  }
+
+  it("prints figures that add up over a line discount, a sale-wide discount and IVA, and charges as before", async () => {
+    // Cents on purpose: 10.005 − 1.500,75 (line) − 100,50 (sale) + IVA 1.596,71.
+    const product = makeProduct("taxed", "Producto con IVA", { salePrice: 10005, taxRate: 19 });
+    useProductsMock.mockReturnValue({
+      data: { data: [product], meta: { total: 1, page: 1, limit: 20, totalPages: 1 } },
+      isLoading: false,
+      isFetching: false,
+    });
+    pausedSalesState.list = [
+      { id: "draft-s33", cart: [], customerId: "", discountAmount: 100.5, pausedAt: new Date().toISOString(), customerName: "Sin cliente" },
+    ];
+    resumeSaleMock.mockReturnValue({
+      id: "draft-s33",
+      customerId: "",
+      customerName: "Sin cliente",
+      discountAmount: 100.5,
+      cart: [
+        { productId: product.id, product, quantity: 1, unitPrice: 10005, originalUnitPrice: 10005, discountAmount: 1500.75, availableStock: 10 },
+      ],
+    });
+    mockResumeReads(product);
+    render(<POSPage />);
+
+    await userEvent.click(screen.getByRole("button", { name: "Reanudar (1)" }));
+    await userEvent.click(within(screen.getByRole("region", { name: "Ventas pausadas" })).getByRole("button", { name: "Reanudar" }));
+    await screen.findByText("1 en carrito");
+
+    expect(screen.getByTestId("pos-cart-total").textContent).toBe(formatCurrency(10000.46));
+    // Whole pesos, as the footer prints them: they still add up.
+    expect(footerFigure("Subtotal")).toBe(10005);
+    expect(footerFigure("Impuestos")).toBe(1597);
+    expect(footerFigure("Descuento")).toBe(1602);
+    expect(footerFigure("Subtotal") - footerFigure("Descuento") + footerFigure("Impuestos")).toBe(10000);
+
+    await userEvent.click(screen.getByRole("button", { name: /tarjeta/i }));
+    await userEvent.click(screen.getByRole("button", { name: /finalizar venta/i }));
+    const figures = JSON.parse((await screen.findByTestId("payment-figures")).textContent!);
+    expect(figures).toEqual({ subtotal: 10005, discountTotal: 1601.25, taxAmount: 1596.71, total: 10000.46 });
+
+    await userEvent.click(screen.getByRole("button", { name: "Confirmar pago" }));
+    expect(createSaleMutateMock).toHaveBeenCalledWith({
+      requestKey: expect.any(String),
+      customerId: undefined,
+      items: [{ productId: product.id, quantity: 1, expectedUnitPrice: 10005, discountAmount: 1500.75 }],
+      discountAmount: 100.5,
+      payments: [{ method: "CARD", amount: 10000.46 }],
+    });
+  });
+
+  async function chargeWith(sale: Sale) {
+    createSaleMutateMock.mockResolvedValue(sale);
+    useProductsMock.mockReturnValue({
+      data: { data: [makeProduct("1", "Producto Recibo")], meta: { total: 1, page: 1, totalPages: 1 } },
+      isLoading: false,
+      isFetching: false,
+    });
+    render(<POSPage />);
+    await userEvent.click(screen.getByRole("button", { name: "Producto Recibo" }));
+    await userEvent.click(screen.getByRole("button", { name: /tarjeta/i }));
+    await userEvent.click(screen.getByRole("button", { name: /finalizar venta/i }));
+    await userEvent.click(await screen.findByRole("button", { name: "Confirmar pago" }));
+    return screen.findByRole("region", { name: "Venta registrada" });
+  }
+
+  it("lists the receipt as divided rows and names a sale without payments", async () => {
+    const receipt = await chargeWith({ ...makeSale(), payments: [], amountPaid: 0, change: null });
+
+    const rows = within(receipt).getByText("Método").closest("dl")!;
+    expect(rows.className).toContain("divide-y");
+    expect(within(receipt).getByText("Método").nextElementSibling!.textContent).toBe("Sin pago");
+    expect(within(receipt).queryByText("Transferencia")).toBeNull();
+    expect(within(receipt).queryByText("Pagado")).toBeNull();
+    expect(within(receipt).queryByText("Cambio")).toBeNull();
+    expect(within(receipt).getByText("Comprobante #101")).toBeTruthy();
+  });
+
+  it("does not print a change of zero on the receipt", async () => {
+    const receipt = await chargeWith(makeSale());
+
+    expect(within(receipt).getByText("Método").nextElementSibling!.textContent).toBe("Tarjeta");
+    expect(within(receipt).getByText("Pagado")).toBeTruthy();
+    expect(within(receipt).queryByText("Cambio")).toBeNull();
+  });
+});
+
+describe("POS customer picker (S32)", () => {
+  const customer = (id: string, name: string, documentNumber: string) => ({ id, name, documentNumber });
+  const newest = [customer("customer-1", "Ana Perez", "123")];
+  const older = customer("customer-99", "Zoila Vieja", "999");
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    resetDynamicChunks();
+    useProductsMock.mockReturnValue({
+      data: { data: [makeProduct("1", "Producto Cliente")], meta: { total: 1, totalPages: 1 } },
+      isLoading: false,
+    });
+    customersState.answer = (params) => ({
+      data: { data: !params?.search ? newest : params.search === "zoi" ? [older] : [] },
+    });
+  });
+
+  afterEach(() => {
+    cleanup();
+    customersState.answer = undefined;
+  });
+
+  const picker = () => screen.getByRole("region", { name: "Seleccionar cliente" });
+  const openPicker = () => userEvent.click(screen.getByRole("button", { name: "Sin cliente" }));
+  const searchBox = () => within(picker()).getByRole("searchbox");
+
+  it("searches every customer on the server, debounced, only while open, and keeps the pick", async () => {
+    render(<POSPage />);
+    await userEvent.click(screen.getByRole("button", { name: "Producto Cliente" }));
+    await openPicker();
+    await userEvent.type(searchBox(), "zoi");
+    expect(customersState.requested).not.toHaveBeenCalledWith({ search: "zoi" });
+
+    await userEvent.click(await within(picker()).findByRole("button", { name: /zoila vieja/i }, { timeout: 2000 }));
+    expect(customersState.requested).toHaveBeenCalledWith({ search: "zoi" });
+    expect(customersState.requested).not.toHaveBeenCalledWith({ search: "z" });
+    // Closed: the next read carries no search, and the newest page omits the pick.
+    expect(customersState.requested).toHaveBeenLastCalledWith(undefined);
+    expect(screen.getByRole("button", { name: "Zoila Vieja" })).toBeTruthy();
+
+    await userEvent.click(screen.getByRole("button", { name: /finalizar venta/i }));
+    expect((await screen.findByTestId("payment-customer")).textContent).toBe("Zoila Vieja");
+  });
+
+  it("restores the customer of a resumed sale even when the list omits them", async () => {
+    const product = makeProduct("1", "Producto Cliente");
+    pausedSalesState.list = [{ id: "d", cart: [], customerId: "customer-99", discountAmount: 0, pausedAt: new Date().toISOString(), customerName: "Zoila Vieja" }];
+    resumeSaleMock.mockReturnValue({
+      id: "d", customerId: "customer-99", customerName: "Zoila Vieja", discountAmount: 0,
+      cart: [{ productId: "1", product, quantity: 1, unitPrice: 1000, originalUnitPrice: 1000, discountAmount: 0, availableStock: 10 }],
+    });
+    mockResumeReads(product);
+    render(<POSPage />);
+    await userEvent.click(screen.getByRole("button", { name: "Reanudar (1)" }));
+    await userEvent.click(within(screen.getByRole("region", { name: "Ventas pausadas" })).getByRole("button", { name: "Reanudar" }));
+
+    expect(await screen.findByRole("button", { name: "Zoila Vieja" })).toBeTruthy();
+    pausedSalesState.list = [];
+  });
+
+  it("picks an option with the keyboard without feeding the scanner", async () => {
+    render(<POSPage />);
+    await openPicker();
+    const option = within(picker()).getByRole("button", { name: /ana perez/i });
+    expect(option).toHaveAttribute("aria-pressed", "false");
+    option.focus();
+    await userEvent.keyboard("{Enter}");
+
+    expect(screen.queryByRole("region", { name: "Seleccionar cliente" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Ana Perez" })).toBeTruthy();
+    expect(quickSearchMutateMock).not.toHaveBeenCalled();
+  });
+
+  it("says a search found nobody and offers to clear it", async () => {
+    render(<POSPage />);
+    await openPicker();
+    await userEvent.type(searchBox(), "nadie");
+    expect(await within(picker()).findByText("No encontramos clientes con «nadie»", {}, { timeout: 2000 })).toBeTruthy();
+
+    await userEvent.click(within(picker()).getByRole("button", { name: "Ver todos los clientes" }));
+    expect(searchBox()).toHaveValue("");
+    expect(within(picker()).getByRole("button", { name: /ana perez/i })).toBeTruthy();
+  });
+
+  it("offers a retry when the customers cannot be loaded", async () => {
+    const refetch = vi.fn();
+    customersState.answer = () => ({ data: undefined, isError: true, refetch });
+    render(<POSPage />);
+    await openPicker();
+
+    expect(within(picker()).queryByText("No hay clientes registrados")).toBeNull();
+    await userEvent.click(within(picker()).getByRole("button", { name: "Reintentar" }));
+    expect(refetch).toHaveBeenCalledOnce();
+  });
+});
+
+describe("POS empty and failed lists (S31, S32)", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    useProductsMock.mockReturnValue({ data: { data: [], meta: { total: 0, totalPages: 1 } }, isLoading: false });
+  });
+
+  afterEach(() => {
+    cleanup();
+    categoriesState.failed = false;
+  });
+
+  it.each([
+    ["Mecánica", "No hay productos en esta categoría"],
+    ["Servicios", "No hay servicios disponibles"],
+  ])("says the %s filter has nothing and offers to clear it", async (option, title) => {
+    render(<POSPage />);
+    expect(screen.queryByRole("button", { name: /quitar filtros/i })).toBeNull();
+    await userEvent.click(screen.getByRole("button", { name: "Todas las categorías" }));
+    await userEvent.click(screen.getByText(option));
+
+    expect(screen.getByText(title)).toBeTruthy();
+    await userEvent.click(screen.getByRole("button", { name: "Quitar filtros" }));
+    expect(useProductsMock).toHaveBeenLastCalledWith(expect.objectContaining({ categoryId: undefined, type: undefined }));
+    expect(screen.getByText("No hay productos disponibles")).toBeTruthy();
+  });
+
+  it("offers to clear a search without results", async () => {
+    render(<POSPage />);
+    const input = screen.getByPlaceholderText("Escanear o buscar por nombre, SKU o código...");
+    await userEvent.type(input, "nada");
+    await userEvent.click(await screen.findByRole("button", { name: "Limpiar búsqueda" }, { timeout: 2000 }));
+
+    expect(input).toHaveValue("");
+    expect(useProductsMock).toHaveBeenLastCalledWith(expect.objectContaining({ search: undefined }));
+  });
+
+  it("says the categories failed and retries them", async () => {
+    categoriesState.failed = true;
+    render(<POSPage />);
+
+    const alert = screen.getByRole("alert");
+    expect(alert.textContent).toContain("No se pudieron cargar las categorías");
+    await userEvent.click(within(alert).getByRole("button", { name: "Reintentar" }));
+    expect(categoriesState.refetch).toHaveBeenCalledOnce();
+  });
+});
+
+describe("POS compact header (S32)", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    useProductsMock.mockReturnValue({ data: { data: [], meta: { total: 0, totalPages: 1 } }, isLoading: false });
+  });
+
+  afterEach(() => {
+    cleanup();
+    siteState.data.locations[0].cashRegisters = [];
+  });
+
+  it("puts the title, the site and the register on one row, visible on a phone", () => {
+    siteState.data.locations[0].cashRegisters = [
+      { id: "r1", name: "Caja Uno", isDefault: true },
+      { id: "r2", name: "Caja Dos", isDefault: false },
+    ];
+    render(<POSPage />);
+
+    const row = screen.getByRole("heading", { name: "Productos" }).parentElement!;
+    expect(within(row).getByText("Sede principal")).toBeTruthy();
+    expect(within(row).getByRole("button", { name: "Caja Uno" })).toBeTruthy();
+    expect(row.className).not.toContain("max-lg:hidden");
+  });
+
+  it("marks the pressed favorites filter as a selection, not a status", async () => {
+    render(<POSPage />);
+    const favorites = screen.getByRole("button", { name: /favoritos/i });
+    await userEvent.click(favorites);
+
+    expect(favorites).toHaveAttribute("aria-pressed", "true");
+    expect(favorites.className).toContain("bg-primary/10");
+    expect(favorites.className).not.toContain("success");
+  });
+
+  it("keeps the cart title clear of its buttons in the narrow cart", () => {
+    render(<POSPage />);
+
+    const title = screen.getByRole("heading", { name: "Carrito" }).parentElement!;
+    expect(title.className).toContain("shrink-0");
+    for (const name of ["Reanudar (0)", "Pausar"]) {
+      expect(screen.getByRole("button", { name }).querySelector("svg")!.getAttribute("class"))
+        .toContain("@max-[20rem]:hidden");
+    }
   });
 });

@@ -1,7 +1,8 @@
 const MAX_POS_COLUMNS = 4;
 const POS_COLUMN_GAP = 12;
-// Two cards must fit the products column beside the 18rem lg cart at a 1024px viewport with the 256px sidebar.
-export const POS_MIN_CARD_WIDTH = 152;
+// Four cards must fit the products column at a 1440px viewport with the 256px sidebar (a ~626px grid),
+// and a card must hold "$ 1.234.567" (~115px at text-xl) inside its border and px-3 sheet.
+export const POS_MIN_CARD_WIDTH = 144;
 // A phone fits three tiles across: at 390px that is ~110px each, which is why
 // the card itself is a short fixed tile below sm (see ProductCard).
 export const POS_MIN_CARD_WIDTH_PHONE = 104;
