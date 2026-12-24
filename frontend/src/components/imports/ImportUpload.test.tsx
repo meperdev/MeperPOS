@@ -69,4 +69,12 @@ describe("ImportUpload", () => {
 
     expect(screen.getByText("Solo se admiten archivos .xlsx")).toBeInTheDocument();
   });
+
+  it("writes the file size with a decimal comma", () => {
+    const file = new File([new Uint8Array(1536)], "datos.xlsx");
+
+    render(<ImportUpload selectedFile={file} onFileSelected={vi.fn()} onClear={vi.fn()} />);
+
+    expect(screen.getByText("1,5 KB")).toBeInTheDocument();
+  });
 });

@@ -7,6 +7,7 @@ import { Input } from "@/components/ui/Input";
 import { Button } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
 import { LoadingState } from "@/components/ui/LoadingState";
+import { ErrorState } from "@/components/ui/ErrorState";
 import { SettingsCard } from "../../_components/SettingsCard";
 import { useToast } from "@/contexts/ToastContext";
 import { getApiErrorMessage } from "@/lib/api";
@@ -226,7 +227,7 @@ function PurchaseOrderPreview({
 
 export default function PurchaseOrderSettingsPage() {
   const toast = useToast();
-  const { data: settings, isLoading } = useSettings();
+  const { data: settings, isLoading, isError, refetch } = useSettings();
   const updateSettings = useUpdateSettings();
 
   const [template, setTemplate] = useState<PurchaseOrderTemplate>(EMPTY_TEMPLATE);
@@ -239,6 +240,16 @@ export default function PurchaseOrderSettingsPage() {
   if (settings && settings !== syncedSettings) {
     setSyncedSettings(settings);
     setTemplate({ ...EMPTY_TEMPLATE, ...settings.purchaseOrder });
+  }
+
+  if (isError && !settings) {
+    return (
+      <ErrorState
+        message="No se pudo cargar la configuración."
+        retryLabel="Reintentar"
+        onRetry={() => void refetch()}
+      />
+    );
   }
 
   if (isLoading || !settings) {

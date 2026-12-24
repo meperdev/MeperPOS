@@ -28,8 +28,13 @@ const { updateSettingsMutateAsyncMock, toastSuccessMock, toastErrorMock, setting
     },
   }));
 
+const settingsQuery = vi.hoisted(() => ({ failed: false, refetch: vi.fn() }));
+
 vi.mock("@/hooks/useSettings", () => ({
-  useSettings: () => ({ data: settingsData, isLoading: false }),
+  useSettings: () =>
+    settingsQuery.failed
+      ? { data: undefined, isLoading: false, isError: true, refetch: settingsQuery.refetch }
+      : { data: settingsData, isLoading: false },
   useUpdateSettings: () => ({
     mutateAsync: updateSettingsMutateAsyncMock,
     isPending: false,
@@ -56,6 +61,7 @@ const preview = () =>
 describe("Purchase order settings page", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    settingsQuery.failed = false;
     updateSettingsMutateAsyncMock.mockResolvedValue(settingsData);
   });
 
@@ -135,5 +141,20 @@ describe("Purchase order settings page", () => {
 
     expect(toastErrorMock).toHaveBeenCalled();
     expect(toastSuccessMock).not.toHaveBeenCalled();
+  });
+
+  it("says the settings request failed and retries, instead of loading forever", async () => {
+    const user = userEvent.setup();
+    settingsQuery.failed = true;
+
+    render(<PurchaseOrderSettingsPage />);
+
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "No se pudo cargar la configuración.",
+    );
+    expect(screen.queryByText("Cargando configuración…")).toBeNull();
+
+    await user.click(screen.getByRole("button", { name: "Reintentar" }));
+    expect(settingsQuery.refetch).toHaveBeenCalledTimes(1);
   });
 });

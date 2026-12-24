@@ -38,7 +38,7 @@ import {
 import { useBillingStatus } from "@/hooks/useBilling";
 import { getApiErrorMessage } from "@/lib/api";
 import { hasAnyRole } from "@/lib/auth";
-import { formatDateShort, formatDateTime } from "@/lib/utils";
+import { formatCalendarDayShort, formatDateTime } from "@/lib/utils";
 import type {
   WhatsAppDeliveryFailure,
   WhatsAppDeliveryKind,
@@ -230,6 +230,11 @@ function WhatsAppSettings() {
   const qrQuery = useWhatsAppQr(qrRequested);
 
   const identities = identitiesQuery.data ?? [];
+  // One primary action: a code while nobody can receive the report, then the
+  // report itself.
+  const needsNumber =
+    identitiesQuery.data !== undefined &&
+    !identities.some((identity) => identity.status === "VERIFIED");
   const deliveries = deliveriesQuery.data ?? [];
 
   const sessionStatus = statusQuery.data?.status;
@@ -417,6 +422,7 @@ function WhatsAppSettings() {
               <div className="flex flex-wrap items-center gap-2">
                 <Button
                   size="sm"
+                  variant="outline"
                   onClick={handleConnect}
                   loading={connectSession.isPending}
                   disabled={!canStart || planLocked}
@@ -521,6 +527,7 @@ function WhatsAppSettings() {
             <div className="flex flex-wrap items-center gap-2">
               <Button
                 size="sm"
+                variant={needsNumber ? "primary" : "outline"}
                 onClick={handleRequestCode}
                 loading={requestChallenge.isPending}
                 disabled={planLocked}
@@ -669,6 +676,7 @@ function WhatsAppSettings() {
             </p>
             <Button
               size="sm"
+              variant={needsNumber ? "outline" : "primary"}
               onClick={handleSendReport}
               loading={sendReport.isPending}
               disabled={planLocked}
@@ -698,7 +706,7 @@ function WhatsAppSettings() {
                   Último envío
                 </dt>
                 <dd className="mt-0.5 text-[13px] text-foreground">
-                  {lastDelivery ? formatDateShort(lastDelivery.reportDate) : "—"}
+                  {lastDelivery ? formatCalendarDayShort(lastDelivery.reportDate) : "—"}
                 </dd>
               </div>
               {/* Failures are the quiet figure: the history below already says why. */}
@@ -769,7 +777,7 @@ function WhatsAppSettings() {
                               <TableCell className="text-foreground">
                                 {single ? (
                                   <span>
-                                    {formatDateShort(attempt.reportDate)}
+                                    {formatCalendarDayShort(attempt.reportDate)}
                                   </span>
                                 ) : (
                                   <button
