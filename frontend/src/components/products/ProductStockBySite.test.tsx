@@ -90,7 +90,7 @@ describe("ProductStockBySite", () => {
     render(<ProductStockBySite productId="p-1" />);
 
     const rows = within(section()).getAllByRole("row");
-    expect(rows).toHaveLength(3); // header + two sites
+    expect(rows).toHaveLength(4); // header + two sites + total
     const principalRow = within(section()).getByRole("row", {
       name: /Sede centro/,
     });
@@ -237,5 +237,19 @@ describe("ProductStockBySite", () => {
     expect(refetch).toHaveBeenCalledTimes(1);
     expect(within(section()).queryByRole("table")).not.toBeInTheDocument();
     expect(section()).not.toHaveTextContent("0 uds.");
+  });
+
+  it("adds up the sites in a total row and list line, only when there is something to add", () => {
+    const { unmount } = render(<ProductStockBySite productId="p-1" />);
+    const total = within(section()).getByRole("row", { name: /^Total/ });
+    expect(within(total).getAllByRole("cell").map((cell) => cell.textContent)).toEqual(["Total", "5 uds.", "1", "4"]);
+    expect(within(section()).getByTestId("site-stock-total")).toHaveTextContent("Total5 uds. · 4 disponibles");
+    expect(within(section()).getByTestId("site-stock-total")).toHaveClass("@md:hidden");
+    unmount();
+
+    state.sites = [principal];
+    render(<ProductStockBySite productId="p-1" />);
+    expect(within(section()).queryByRole("row", { name: /^Total/ })).not.toBeInTheDocument();
+    expect(within(section()).queryByTestId("site-stock-total")).not.toBeInTheDocument();
   });
 });

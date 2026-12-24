@@ -197,6 +197,8 @@ export function StockAdjustmentModal({
             </p>
             <div role="group" aria-label="Cantidad">
               <Stepper
+                // A form field: it fills the column like the text fields.
+                className="flex w-full h-10 sm:h-9 [&_input]:flex-1"
                 value={effectiveQuantity}
                 min={1}
                 max={maxQuantity}

@@ -16,8 +16,12 @@ interface ImageUploadProps {
   file?: File | null;
   onFileChange?: (file: File | null) => void;
   disabled?: boolean;
-  /** `hero` renders a large 4:3 (4:5 on md+) photo with overlay icon buttons. */
-  variant?: "default" | "hero";
+  /**
+   * `hero` renders a large 4:3 (4:5 on md+) photo with overlay icon buttons.
+   * `fill` is the default look taking the height a flex column has left, with
+   * the picture shown whole.
+   */
+  variant?: "default" | "hero" | "fill";
 }
 
 export function ImageUpload({
@@ -191,8 +195,11 @@ export function ImageUpload({
     );
   }
 
+  const fill = variant === "fill";
+  const boxClass = fill ? "min-h-48 w-full flex-1" : "aspect-square w-full";
+
   return (
-    <div className="space-y-2">
+    <div className={fill ? "flex flex-1 flex-col gap-2" : "space-y-2"}>
       <input
         ref={fileInputRef}
         type="file"
@@ -204,14 +211,14 @@ export function ImageUpload({
 
       {visiblePreview ? (
         <>
-          <div className="relative aspect-square w-full rounded-xl overflow-hidden border border-border bg-muted">
+          <div className={cn("relative rounded-xl overflow-hidden border border-border bg-muted", boxClass)}>
             <Image
               src={visiblePreview}
               alt="Preview"
               fill
               sizes="(max-width: 768px) 240px, 320px"
               unoptimized={visiblePreview.startsWith("data:") || visiblePreview.startsWith("blob:")}
-              className="object-cover"
+              className={fill ? "object-contain" : "object-cover"}
             />
           </div>
           <div className="flex flex-wrap justify-center gap-2">
@@ -229,7 +236,8 @@ export function ImageUpload({
           onClick={handleClick}
           disabled={disabled}
           className={cn(
-            "aspect-square w-full rounded-xl border border-dashed border-border/80 bg-muted/30",
+            boxClass,
+            "rounded-xl border border-dashed border-border/80 bg-muted/30",
             "flex flex-col items-center justify-center cursor-pointer text-center px-3",
             "hover:border-border hover:bg-muted/50 focus-visible:outline-2 focus-visible:outline-primary transition-colors",
             disabled && "opacity-50 cursor-not-allowed",

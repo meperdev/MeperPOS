@@ -306,12 +306,17 @@ describe("Inventory product dialog (S23.3, S23.4)", () => {
   });
 
   it.each([
-    [2000, "bg-muted", "text-success-text"],
+    [2000, "text-muted-foreground", "text-success-text"],
     [500, "text-danger-text", "text-success-text"],
   ])("colors the profit only when a sale price of %s loses money", (salePrice, has, lacks) => {
     state.products = [product({ salePrice })];
     render(<InventoryPage />);
-    const badge = within(openEdit()).getByText(/Utilidad/).parentElement!;
+    const dialog = openEdit();
+    const badge = within(dialog).getByText(/Utilidad/).parentElement!;
+    // A quiet line under the three price fields, part of the prices.
+    const prices = within(dialog).getByRole("group", { name: /precios/i });
+    expect(prices).toContainElement(badge);
+    expect(badge.previousElementSibling).toContainElement(within(prices).getByLabelText(/^Precio de venta/));
 
     expect(badge.className).toContain(has);
     expect(badge.className).not.toContain(lacks);

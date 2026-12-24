@@ -64,6 +64,19 @@ export function ProductStockBySite({ productId, productName, className }: Props)
   const { data, isLoading, isError, refetch } = useProductStockBySite(productId);
   const [isAdjusting, setIsAdjusting] = useState(false);
   const sites = data ?? [];
+  // Units, not money: the sum of the rows shown, so it matches them after an
+  // adjustment. With one site it would only repeat its row.
+  const total =
+    sites.length > 1
+      ? sites.reduce(
+          (sum, site) => ({
+            stock: sum.stock + site.stock,
+            reserved: sum.reserved + site.reservedStock,
+            available: sum.available + site.availableStock,
+          }),
+          { stock: 0, reserved: 0, available: 0 },
+        )
+      : null;
 
   return (
     <div
@@ -152,6 +165,22 @@ export function ProductStockBySite({ productId, productName, className }: Props)
                   </TableRow>
                 ))}
               </tbody>
+              {total && (
+                <tfoot className="border-t border-border font-semibold text-foreground">
+                  <TableRow className="hover:bg-transparent">
+                    <TableCell className={EDGE_CELL}>Total</TableCell>
+                    <TableCell numeric className={cn(EDGE_CELL, "whitespace-nowrap")}>
+                      {total.stock} uds.
+                    </TableCell>
+                    <TableCell numeric className={EDGE_CELL}>
+                      {total.reserved}
+                    </TableCell>
+                    <TableCell numeric className={EDGE_CELL}>
+                      {total.available}
+                    </TableCell>
+                  </TableRow>
+                </tfoot>
+              )}
             </Table>
           </div>
 
@@ -181,6 +210,17 @@ export function ProductStockBySite({ productId, productName, className }: Props)
               </li>
             ))}
           </ul>
+          {total && (
+            <p
+              data-testid="site-stock-total"
+              className="mt-3 flex items-center justify-between border-t border-border pt-3 text-[13px] font-semibold tabular-nums text-foreground @md:hidden"
+            >
+              <span>Total</span>
+              <span>
+                {total.stock} uds. · {total.available} disponibles
+              </span>
+            </p>
+          )}
         </div>
       )}
 

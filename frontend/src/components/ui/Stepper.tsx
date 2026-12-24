@@ -27,6 +27,20 @@ interface StepperProps {
 }
 
 /**
+ * The look of a counter's minus and plus, shared with the number `Input`: flat,
+ * split from the value by the line the caller adds on one side.
+ */
+export const counterButtonClass = cn(
+  "flex items-center justify-center border-border/70 text-muted-foreground",
+  "hover:bg-muted hover:text-foreground active:bg-muted transition-colors duration-150 select-none",
+  "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40",
+  "disabled:opacity-40 disabled:pointer-events-none",
+);
+
+/** Button width of a counter that is a form field: wider under a thumb. */
+export const counterFieldButtonWidth = "w-9 sm:w-7";
+
+/**
  * The one counter control: minus, the whole-number value, plus. Every integer
  * counter in the app (cart quantity, stock, received or ordered units) uses it;
  * decimal values (tax rates, percentages) and money are not counters.
@@ -90,32 +104,30 @@ export function Stepper({
     }
   };
 
+  // With a visible label it is a form field: a text field's height, filling its
+  // column. Without one it sits in a table or the cart and stays compact; the
+  // buttons keep 32px (`sm`), 40px (`md`) and 44px (`lg`) inside the border.
+  const isField = Boolean(label) && !hideLabel;
+
   const sizes = {
-    sm: {
-      container: "p-0.5 rounded-lg text-[13px]",
-      btn: "w-8 h-8 rounded-md text-[13px]",
-      input: "w-10 text-[13px]",
-    },
-    md: {
-      container: "p-1 rounded-xl text-sm",
-      btn: "w-10 h-10 rounded-lg text-sm",
-      input: "w-12 text-sm",
-    },
-    lg: {
-      container: "p-1.5 rounded-2xl text-base",
-      btn: "w-11 h-11 rounded-xl text-base",
-      input: "w-16 text-base font-bold",
-    },
+    sm: { box: "h-[34px]", btn: "w-8", input: "w-10 text-[13px]" },
+    md: { box: "h-[42px]", btn: "w-10", input: "w-12 text-sm" },
+    lg: { box: "h-[46px]", btn: "w-11", input: "w-16 text-base" },
   };
 
   const currentSize = sizes[size];
+  const buttonClass = cn(
+    counterButtonClass,
+    "shrink-0 self-stretch focus-visible:ring-inset",
+    isField ? counterFieldButtonWidth : currentSize.btn,
+  );
 
   const control = (
     <div
       className={cn(
-        "inline-flex items-center bg-muted/60 border border-border/80 shadow-inner",
-        currentSize.container,
-        disabled && "opacity-50 cursor-not-allowed",
+        "items-stretch overflow-hidden rounded-lg border border-border/70 bg-card shadow-2xs",
+        isField ? "flex w-full h-10 sm:h-9" : cn("inline-flex", currentSize.box),
+        disabled && "opacity-50 cursor-not-allowed bg-muted/40",
         className
       )}
     >
@@ -124,13 +136,7 @@ export function Stepper({
         onClick={handleDecrement}
         disabled={disabled || value <= min}
         aria-label={decrementLabel}
-        className={cn(
-          "bg-card border border-border/60 text-foreground flex items-center justify-center font-bold",
-          "hover:bg-primary-light hover:text-primary-text active:bg-muted transition-colors duration-150 shadow-xs",
-          "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 focus-visible:ring-offset-1 focus-visible:ring-offset-background",
-          "disabled:opacity-40 disabled:pointer-events-none",
-          currentSize.btn
-        )}
+        className={cn(buttonClass, "border-r")}
       >
         <Minus className="w-3.5 h-3.5" />
       </button>
@@ -146,9 +152,9 @@ export function Stepper({
         onBlur={handleBlur}
         disabled={disabled}
         className={cn(
-          "rounded-md text-center font-bold tabular-nums bg-transparent text-foreground",
-          "focus:outline-none focus:ring-2 focus:ring-primary/25",
-          currentSize.input
+          "text-center font-semibold tabular-nums bg-transparent text-foreground",
+          "focus:outline-none focus:ring-2 focus:ring-inset focus:ring-primary/25",
+          isField ? "min-w-0 flex-1 text-base sm:text-sm" : currentSize.input
         )}
       />
 
@@ -157,13 +163,7 @@ export function Stepper({
         onClick={handleIncrement}
         disabled={disabled || value >= max}
         aria-label={incrementLabel}
-        className={cn(
-          "bg-card border border-border/60 text-foreground flex items-center justify-center font-bold",
-          "hover:bg-primary-light hover:text-primary-text active:bg-muted transition-colors duration-150 shadow-xs",
-          "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 focus-visible:ring-offset-1 focus-visible:ring-offset-background",
-          "disabled:opacity-40 disabled:pointer-events-none",
-          currentSize.btn
-        )}
+        className={cn(buttonClass, "border-l")}
       >
         <Plus className="w-3.5 h-3.5" />
       </button>

@@ -591,8 +591,8 @@ describe("inventory product modal", () => {
     const media = within(identity).getByTestId("product-image");
     expect(media.parentElement?.className).not.toMatch(/max-w-56/);
     expect(identity.querySelector(".grid")?.className).toMatch(/md:grid-cols-/);
-    expect(prices.querySelector(".grid")?.className).toMatch(/grid-cols-1.*sm:grid-cols-2/);
-    expect(inventory.querySelector(".grid")?.className).toMatch(/grid-cols-1.*sm:grid-cols-2/);
+    expect(prices.querySelector(".grid")?.className).toMatch(/grid-cols-1.*sm:grid-cols-3/);
+    expect(inventory.querySelector(".grid")?.className).toMatch(/grid-cols-2.*sm:grid-cols-3/);
 
     fireEvent.change(within(identity).getByLabelText("Tipo"), { target: { value: "SERVICE" } });
     expect(within(dialog).queryByRole("group", { name: /inventario/i })).not.toBeInTheDocument();

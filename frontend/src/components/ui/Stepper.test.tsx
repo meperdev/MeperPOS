@@ -20,7 +20,7 @@ describe("Stepper", () => {
     expect(input).toHaveAccessibleName("Cantidad");
     expect(input.className).toContain("tabular-nums");
     expect(input.className).not.toContain("font-mono");
-    expect(input.className).toContain("font-bold");
+    expect(input.className).toContain("font-semibold");
   });
 
   it("calls onChange with value + step when the increment button is clicked", () => {
@@ -170,5 +170,36 @@ describe("Stepper", () => {
       screen.getByRole("button", { name: "Aumentar cantidad" })
     ).toBeDisabled();
     expect(screen.getByRole("textbox")).toBeDisabled();
+  });
+
+  it("is one bordered box like a text field, filling its column in a form, split by lines", () => {
+    render(<Stepper label="Stock" value={2} onChange={vi.fn()} />);
+
+    const input = screen.getByLabelText("Stock");
+    const box = input.parentElement!;
+    expect(box).toHaveClass("w-full", "h-10", "sm:h-9", "rounded-lg", "border", "border-border/70", "bg-card");
+    expect(box).not.toHaveClass("p-1", "shadow-inner");
+    expect(input).toHaveClass("flex-1", "text-center");
+
+    const [minus, field, plus] = Array.from(box.children);
+    expect(minus).toHaveAccessibleName("Disminuir Stock");
+    expect(field).toBe(input);
+    expect(plus).toHaveAccessibleName("Aumentar Stock");
+    expect(minus).toHaveClass("border-r");
+    expect(plus).toHaveClass("border-l");
+    [minus, plus].forEach((button) => expect(button).not.toHaveClass("rounded-md", "rounded-lg", "shadow-xs"));
+  });
+
+  it.each([
+    ["sm", "h-[34px]", "w-8"],
+    ["md", "h-[42px]", "w-10"],
+  ] as const)("stays compact in a %s table or cart counter without shrinking its touch target", (size, height, width) => {
+    render(<Stepper size={size} value={2} onChange={vi.fn()} />);
+
+    const box = screen.getByRole("textbox").parentElement!;
+    // 1px of border on each side: the buttons stretch to 32px and 40px.
+    expect(box).toHaveClass("inline-flex", height);
+    expect(box).not.toHaveClass("w-full");
+    screen.getAllByRole("button").forEach((button) => expect(button).toHaveClass(width, "self-stretch"));
   });
 });

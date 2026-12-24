@@ -654,6 +654,20 @@ function InventoryContent() {
     multiSite && !isService(formData) && formData.tracksStock !== false;
   const stopsTrackingStock =
     editingProduct != null && tracksStock(editingProduct) && !tracksStock(formData);
+  const stockBySite =
+    editingProduct && (tracksStock(formData) || stopsTrackingStock) ? (
+      <ProductStockBySite
+        productId={editingProduct.id}
+        productName={editingProduct.name}
+        className="border-t-0 pt-0"
+      />
+    ) : null;
+  const reconcileNote = (
+    <p className="text-[13px] text-muted-foreground">
+      Concilia las existencias fuera de la sede principal antes de guardar.
+      Si quedan unidades en la sede principal, al guardar se descontarán y quedará registrado el ajuste.
+    </p>
+  );
 
   return (
     <DashboardLayout>
@@ -1403,27 +1417,8 @@ function InventoryContent() {
           </div>
 
           <div role="group" aria-label="Precios" className="min-w-0 space-y-3 border-t border-border/60 pt-4">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <h3 className="text-[13px] font-semibold text-foreground">Precios e impuesto</h3>
-              {(() => {
-                const cost = toFiniteNumber(formData.costPrice);
-                const sale = toFiniteNumber(formData.salePrice);
-                if (sale <= 0 && cost <= 0) return null;
-                const profit = sale - cost;
-                const marginPct = sale > 0 ? Math.round((profit / sale) * 100) : 0;
-                const isNegative = profit < 0;
-                return (
-                  <Badge
-                    variant={isNegative ? "danger" : "default"}
-                    className="gap-1.5 text-xs tabular-nums"
-                  >
-                    <span>Utilidad: {profit >= 0 ? "+" : ""}{formatCurrency(profit)}</span>
-                    {sale > 0 && <span>· {marginPct}%</span>}
-                  </Badge>
-                );
-              })()}
-            </div>
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 sm:gap-3 lg:grid-cols-3">
+            <h3 className="text-[13px] font-semibold text-foreground">Precios e impuesto</h3>
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
               <CurrencyInput
                 label="Precio de costo"
                 value={formData.costPrice || ""}
@@ -1448,6 +1443,24 @@ function InventoryContent() {
                 onChange={(e) => setTaxRateInput(e.target.value)}
               />
             </div>
+            {(() => {
+              const cost = toFiniteNumber(formData.costPrice);
+              const sale = toFiniteNumber(formData.salePrice);
+              if (sale <= 0 && cost <= 0) return null;
+              const profit = sale - cost;
+              const marginPct = sale > 0 ? Math.round((profit / sale) * 100) : 0;
+              return (
+                <p
+                  className={cn(
+                    "text-[13px] tabular-nums",
+                    profit < 0 ? "text-danger-text" : "text-muted-foreground",
+                  )}
+                >
+                  <span>Utilidad: {profit >= 0 ? "+" : ""}{formatCurrency(profit)}</span>
+                  {sale > 0 && <span> · {marginPct}%</span>}
+                </p>
+              );
+            })()}
           </div>
 
           {!isService(formData) && (
@@ -1470,59 +1483,53 @@ function InventoryContent() {
                   Maneja inventario
                 </label>
               </div>
+              {/* With stock by site the total is the sum of the sites, adjusted
+                  from their table: no disabled counter for it. */}
+              {stockBySite}
               {formData.tracksStock !== false && (
-                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 sm:gap-3">
-                  {/* Counts are whole units: the shared stepper cannot hold a
-                      fraction or a negative, so neither reaches the API. With
-                      more than one site the total is the sum of the sites and is
-                      adjusted per site, so it is shown but not editable here. */}
-                  <div>
-                    <Stepper
-                      label="Stock"
-                      min={0}
-                      value={formData.stock || 0}
-                      onChange={(stock) => setFormData({ ...formData, stock })}
-                      disabled={stockIsAbsolute || sitesUnknown}
-                    />
-                    {stockIsAbsolute && (
-                      <p className="mt-1 text-[13px] text-muted-foreground">
-                        {editingProduct
-                          ? "Ajusta las existencias por sede en la sección «Existencias por sede»."
-                          : "El stock se asigna por sede después de crear el producto."}
-                      </p>
-                    )}
-                    {sitesFailed && !isReadOnlyView && (
-                      <ErrorState
-                        className="mt-2 min-h-0 py-3"
-                        message="No se pudieron cargar las sedes, así que el stock queda bloqueado."
-                        retryLabel="Reintentar"
-                        onRetry={() => void refetchSites()}
+                <>
+                  <div className="grid grid-cols-2 items-start gap-3 sm:grid-cols-3">
+                    {/* Counts are whole units: the shared stepper cannot hold a
+                        fraction or a negative, so neither reaches the API. */}
+                    {!(editingProduct && stockIsAbsolute) && (
+                      <Stepper
+                        label="Stock"
+                        min={0}
+                        value={formData.stock || 0}
+                        onChange={(stock) => setFormData({ ...formData, stock })}
+                        disabled={stockIsAbsolute || sitesUnknown}
                       />
                     )}
+                    <Stepper
+                      label="Stock mín."
+                      min={0}
+                      value={formData.minStock ?? 0}
+                      onChange={(minStock) => setFormData({ ...formData, minStock })}
+                    />
                   </div>
-                  <Stepper
-                    label="Stock mín."
-                    min={0}
-                    value={formData.minStock ?? 0}
-                    onChange={(minStock) => setFormData({ ...formData, minStock })}
-                  />
-                </div>
+                  {stockIsAbsolute && !editingProduct && (
+                    <p className="text-[13px] text-muted-foreground">
+                      El stock se asigna por sede después de crear el producto.
+                    </p>
+                  )}
+                  {sitesFailed && !isReadOnlyView && (
+                    <ErrorState
+                      className="min-h-0 py-3"
+                      message="No se pudieron cargar las sedes, así que el stock queda bloqueado."
+                      retryLabel="Reintentar"
+                      onRetry={() => void refetchSites()}
+                    />
+                  )}
+                </>
               )}
+              {stopsTrackingStock && reconcileNote}
             </div>
           )}
 
-          {editingProduct && (tracksStock(formData) || stopsTrackingStock) && (
-            <ProductStockBySite
-              productId={editingProduct.id}
-              productName={editingProduct.name}
-            />
-          )}
-          {stopsTrackingStock && (
-            <p className="text-[13px] text-muted-foreground">
-              Concilia las existencias fuera de la sede principal antes de guardar.
-              Si quedan unidades en la sede principal, al guardar se descontarán y quedará registrado el ajuste.
-            </p>
-          )}
+          {/* A service has no inventory section, but a product that becomes one
+              still has units to reconcile. */}
+          {isService(formData) && stockBySite}
+          {isService(formData) && stopsTrackingStock && reconcileNote}
 
           </fieldset>
         </form>
