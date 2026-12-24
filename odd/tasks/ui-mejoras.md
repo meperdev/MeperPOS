@@ -75,6 +75,11 @@ Checks, in `frontend/`: `npx vitest run <files>`, `npm run test`, `npm run lint:
   6. Low stock uses the warning tone everywhere, the filter button included. On a phone that button says "Stock bajo".
 - S24 product card, only in inventory mode (the POS card does not change): the price is the strongest text at every width, the category is neutral text, normal units are neutral and only low stock or none has color, a service is neutral. "Activo" is not printed on every card; inactive, low stock and offers keep their mark.
 - S25 stock by site and stock adjustment: figures line up under their headers, no sideways scroll at 390px, and shared buttons and segmented control instead of raw ones.
+- S26 (T8, all five pages; S12 applies): a calendar day is shown as that day. Employee start dates, shift dates, loan due dates in the detail and task due dates stored as midnight UTC read one day earlier today (database 2024-12-23, screen "22 de diciembre de 2024"). Use the calendar-day formatters; a task due date with a real time keeps its local day.
+- S27 tasks: rows are reachable and operable by keyboard; titles get two lines on a phone; one color per state everywhere ("En curso" is orange in one place and blue in another); the metric cards lose their filler helpers and the dot on "Activas"; the detail is divided rows, not boxes in a card; "Eliminar" is quiet. A timeline that loads or fails says so, never "Todavía no hay eventos". The breakpoint of the two-column layout does not change.
+- S28 payroll: employee names, money and the kind of payment are whole in cards and metrics at every width; the balance appears once per card; the table folds to fit 704px. A failed or pending employees request never reads as "Empleado sin nombre". Dates as `dd/mm/yyyy` and money with ",00" stay (deliberate).
+- S29 loans: amounts, balances and names are whole; balance and paid amount appear once per card ("me espere los prestamos como cards, mas lindo que una grilla": cards stay and stay the default). The table folds to fit 704px. Cards and rows work with the keyboard. Status and search only look at the current page, because the server does not filter them: the copy says so and never claims there are no loans. The history shows the newest events (today it stops at the 20 oldest). A settled balance has no warning color.
+- S30 employees and transfers: names, phones, dates and routes whole in cards; status only when it is not the normal one in employees; empty values are not printed as "Sin registrar" lines; no tinted tiles. Shift money uses `CurrencyInput`. Tables fold to fit 704px. Transfers: "2 ítems · 70 und." without a label repeating it, no "Limpiar" in the filter bar (the "Todas" options already do it), but an empty filtered result offers to clear. Failed sites, summaries and product searches say so with retry.
 
 Constraints (project rules, they win over any skill default):
 - `AGENTS.md` and `docs/design-system/POLISH_DECISIONS_2026_11.md`: palette tokens, 12px type floor, proportional dates, tabular money, sentence case Spanish copy, no gradients, no hover scale, no `transition-all`, no backdrop blur.
@@ -98,10 +103,14 @@ Constraints (project rules, they win over any skill default):
 - [x] T6b (S12, S20): purchase order detail and form. Route: worker. Commit bb48098e.
 - [x] T6c (S12, S21): expenses. Route: worker. Commit 1bc150df.
 - [x] T6d (S22): reports. Route: worker. Commit c2cc5013.
-- [ ] T7a (S12, S23): inventory page. Route: worker. Status: in progress.
-- [ ] T7b (S24): product card in inventory mode. Route: worker. Status: in progress.
-- [ ] T7c (S25): stock by site and adjustment. Route: worker. Status: in progress.
-- [ ] T8 (S2): tasks, payroll, loans, employees, transfers. Status: pending.
+- [x] T7a (S12, S23): inventory page. Route: worker. Commit 41367c4b.
+- [x] T7b (S24): product card in inventory mode. Route: worker. Commit 65c0f35e.
+- [x] T7c (S25): stock by site and adjustment. Route: worker. Commit b0cc1127.
+- [ ] T8a (S12, S26, S27): tasks. Route: worker. Status: in progress.
+- [ ] T8b (S12, S28): payroll. Route: worker. Status: in progress.
+- [ ] T8c (S12, S26, S29): loans. Route: worker. Status: in progress.
+- [ ] T8d (S12, S26, S30): employees. Route: worker. Status: in progress.
+- [ ] T8e (S12, S30): transfers. Route: worker. Status: in progress.
 - [ ] T9 (S2): POS, locations, settings, admin. Status: blocked until `feat/suscripciones-cierre` is merged into master.
 
 ## Log
@@ -130,3 +139,5 @@ Constraints (project rules, they win over any skill default):
 - L22 (T6, parent review on screen at 1440, 1280, 1024 and 390): no table overflows; amounts and suppliers whole. The first launch of the workers was cut by a crash of the host process; the second reused the tests it had left. Full suite 2630 passed. Primary action for received or cancelled orders is "Repetir pedido" (worker's reading of S20, kept).
 - L23 (session fix, own branch `fix/session-transient-refresh`, 90410268): independent verifier met R1-R4 and found no way to duplicate or lose a sale. The login form no longer waits for retries. Pending: native review. Found, older than the fix and not changed: a non-POS write from a stale tab can be sent as another user who signed in in a second tab (`lib/api.ts` refresh-and-retry); proposed to the user as its own change.
 - L24 (evidence for S23-S25): `/tmp/ui-mejoras/shots/inv-antes`. The table overflows 67px at 1024 and the site table 92px at 390. For the user, not changed: cashiers see cost and margin in inventory.
+- L25 (T7, parent review on screen at 1440, 1280, 1024 and 390): no overflow; "Eliminar definitivo" made quiet and last on a phone, since the fixed footer had made it the loudest button. Full suite 2665 passed. "Activo" leaves the inventory card (an earlier agent decision in product-card-refinement.md, not a user quote).
+- L26 (evidence for S26-S30): `/tmp/ui-mejoras/shots/t8-antes`; database checked: employee start 2024-12-23 shown as 22.
