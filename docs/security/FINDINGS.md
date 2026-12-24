@@ -385,3 +385,18 @@ Ninguno de estos pasos imprime secretos; el SQL se ejecuta desde el panel de Rai
 El preview del POS (`frontend/src/app/pos/page.tsx:805-811`) sigue descontando el descuento global DESPUÉS del impuesto: con descuento de venta, el total en pantalla puede superar el cobrado por el servidor (el servidor manda y cobra bien; es la vista la que miente). Un pago CARD/TRANSFER por el monto del preview genera el sobrepago ya documentado. Fix propuesto: replicar en el preview la distribución pre-IVA de `allocateSaleDiscount`. También cosmético: `frontend/src/app/sales/page.tsx:257` sigue ofreciendo el filtro RETURNED_PARTIAL.
 
 - El preview del POS y el filtro de ventas ya replican el comportamiento nuevo del servidor (commit 0d81c48): preview pre-IVA con clamp y última línea absorbiendo el resto; filtro RETURNED_PARTIAL eliminado.
+
+---
+
+## SEC-018 — Costo y utilidad visibles para el cajero
+
+**Severidad:** MEDIA
+**Estado:** CORREGIDO (odd/tasks/ui-mejoras.md, S51)
+
+**Ubicación:** `GET /api/products` y `/:id`, `GET /api/sales`, `/:id`, `/number/:n`, `POST /api/sales`, `GET /api/customers/:id`, `POST /api/loans/pos-initiation` (y su replay).
+
+**Descripción:** las respuestas incluían `costPrice` y `costPriceSnapshot` sin mirar el rol; un `CASHIER` podía leer el costo y calcular el margen.
+
+**Remediación (aplicada):** `CostVisibilityInterceptor` (global, a la salida) quita los campos de `COST_FIELDS` cuando el rol de la sesión es `CASHIER`. Copia la respuesta: lo almacenado y comparado no cambia. Los demás roles no cambian.
+
+**Regresión:** `backend/src/common/interceptors/cost-visibility.*.spec.ts`. Un handler con `@Res()` escribe su respuesta por fuera del interceptor y debe revisarse a mano (la spec de convención lista los controladores que lo hacen).

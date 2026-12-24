@@ -408,3 +408,52 @@ describe("Inventory low stock filter (S23.6)", () => {
     expect(screen.getByText("stock bajo")).toHaveClass("text-warning-text");
   });
 });
+
+describe("A product that arrives without its cost (S51)", () => {
+  const costless = () => {
+    const sent: Record<string, unknown> = product();
+    delete sent.costPrice;
+    return sent;
+  };
+
+  // The absence decides, not the role: the server is what leaves the field out.
+  it.each(["CASHIER", "ADMIN"])("has no cost column nor folded cost for %s", (role) => {
+    state.role = role;
+    state.products = [costless()];
+    render(<InventoryPage />);
+
+    expect(screen.getAllByRole("columnheader").map((header) => header.textContent)).not.toContain("Costo");
+    const table = screen.getByRole("table");
+    expect(table).not.toHaveTextContent(/Costo/);
+    expect(table).not.toHaveTextContent(/\$\s*0(?!\d|\.)/);
+    const row = table.querySelector("tbody tr")!;
+    expect(row.querySelectorAll("td")).toHaveLength(screen.getAllByRole("columnheader").length);
+    expect(row).toHaveTextContent(/2\.000/);
+  });
+
+  it("opens read-only with no cost, profit nor margin, and no hole among the prices", () => {
+    state.role = "CASHIER";
+    state.products = [costless()];
+    render(<InventoryPage />);
+
+    fireEvent.click(screen.getByRole("button", { name: "Ver Panela" }));
+    const prices = within(screen.getByRole("dialog")).getByRole("group", { name: "Precios" });
+
+    expect(within(prices).queryByLabelText(/Precio de costo/)).not.toBeInTheDocument();
+    expect(prices).not.toHaveTextContent(/Utilidad|%\s*$|100%/);
+    const fields = within(prices).getByLabelText(/Precio de venta/).closest(".grid")!;
+    expect(fields).toHaveClass("sm:grid-cols-2");
+    expect(fields).not.toHaveClass("sm:grid-cols-3");
+  });
+
+  it("saves an edit without inventing a cost of zero", async () => {
+    state.products = [costless()];
+    render(<InventoryPage />);
+    const dialog = openEdit();
+
+    fireEvent.click(within(dialog).getByRole("button", { name: /^(Guardar|Actualizar)/ }));
+
+    await waitFor(() => expect(update).toHaveBeenCalled());
+    expect(update.mock.calls[0][0].data.costPrice).toBeUndefined();
+  });
+});

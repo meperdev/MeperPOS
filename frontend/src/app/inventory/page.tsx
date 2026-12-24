@@ -340,6 +340,8 @@ function InventoryContent() {
       numeric: true,
     }),
   );
+  // The server sends no cost to a cashier: with none in sight there is no column.
+  const showsCost = displayProducts.some((product) => product.costPrice !== undefined);
   // Only the first load paints a skeleton, and only after a short grace period.
   const showSkeleton = useDeferredLoading(isLoading);
 
@@ -363,7 +365,9 @@ function InventoryContent() {
     // seed point, so the form never holds a string: a string price both fails the
     // `Number.isFinite` submit guard (blocking every save) and inflates the
     // digit-only currency formatter 100x ("15.000" -> "1.500.000").
-    const costPrice = toFiniteNumber(product.costPrice);
+    // A role that receives no cost keeps none: missing is not zero.
+    const costPrice =
+      product.costPrice === undefined ? undefined : toFiniteNumber(product.costPrice);
     const salePrice = toFiniteNumber(product.salePrice);
     const taxRate = toFiniteNumber(product.taxRate);
     const promotionValue =
@@ -552,7 +556,9 @@ function InventoryContent() {
         sku: formData.sku?.trim() ?? "",
         barcode: formData.barcode?.trim() ?? "",
         description: formData.description ?? "",
-        costPrice: formData.costPrice ?? 0,
+        // Absent stays absent (a new product starts at 0), so an edit never
+        // overwrites a cost that was not sent.
+        costPrice: formData.costPrice,
         salePrice: formData.salePrice ?? 0,
         ...taxData,
         ...stockData,
@@ -941,9 +947,11 @@ function InventoryContent() {
                         <TableCell as="th" className="hidden min-[1400px]:table-cell">
                           Categoría
                         </TableCell>
-                        <TableCell as="th" numeric className="hidden min-[1400px]:table-cell">
-                          Costo
-                        </TableCell>
+                        {showsCost && (
+                          <TableCell as="th" numeric className="hidden min-[1400px]:table-cell">
+                            Costo
+                          </TableCell>
+                        )}
                         <TableCell as="th" numeric className="whitespace-nowrap">
                           Precio venta
                         </TableCell>
@@ -1013,9 +1021,11 @@ function InventoryContent() {
                             <TableCell className="hidden min-[1400px]:table-cell w-[14%] max-w-0 truncate text-muted-foreground">
                               {categoryName}
                             </TableCell>
-                            <TableCell numeric className="hidden min-[1400px]:table-cell whitespace-nowrap text-muted-foreground">
-                              {costPrice}
-                            </TableCell>
+                            {showsCost && (
+                              <TableCell numeric className="hidden min-[1400px]:table-cell whitespace-nowrap text-muted-foreground">
+                                {costPrice}
+                              </TableCell>
+                            )}
                             <TableCell numeric className="whitespace-nowrap">
                               <span className="font-semibold text-foreground">
                                 {formatCurrency(sellingPrice)}
@@ -1025,9 +1035,11 @@ function InventoryContent() {
                                   {formatCurrency(toFiniteNumber(product.salePrice))}
                                 </s>
                               )}
-                              <span className="block text-[13px] text-muted-foreground min-[1400px]:hidden">
-                                Costo {costPrice}
-                              </span>
+                              {showsCost && (
+                                <span className="block text-[13px] text-muted-foreground min-[1400px]:hidden">
+                                  Costo {costPrice}
+                                </span>
+                              )}
                             </TableCell>
                             <TableCell numeric className="whitespace-nowrap">
                               {isSrv ? (
@@ -1418,15 +1430,22 @@ function InventoryContent() {
 
           <div role="group" aria-label="Precios" className="min-w-0 space-y-3 border-t border-border/60 pt-4">
             <h3 className="text-[13px] font-semibold text-foreground">Precios e impuesto</h3>
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-              <CurrencyInput
-                label="Precio de costo"
-                value={formData.costPrice || ""}
-                onChange={(value) =>
-                  setFormData({ ...formData, costPrice: value })
-                }
-                required
-              />
+            <div
+              className={cn(
+                "grid grid-cols-1 gap-3",
+                formData.costPrice === undefined ? "sm:grid-cols-2" : "sm:grid-cols-3",
+              )}
+            >
+              {formData.costPrice !== undefined && (
+                <CurrencyInput
+                  label="Precio de costo"
+                  value={formData.costPrice || ""}
+                  onChange={(value) =>
+                    setFormData({ ...formData, costPrice: value })
+                  }
+                  required
+                />
+              )}
               <CurrencyInput
                 label="Precio de venta"
                 value={formData.salePrice || ""}
@@ -1444,6 +1463,7 @@ function InventoryContent() {
               />
             </div>
             {(() => {
+              if (formData.costPrice === undefined) return null;
               const cost = toFiniteNumber(formData.costPrice);
               const sale = toFiniteNumber(formData.salePrice);
               if (sale <= 0 && cost <= 0) return null;

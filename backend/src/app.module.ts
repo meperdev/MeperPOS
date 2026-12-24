@@ -27,6 +27,7 @@ import { AdminModule } from './admin/admin.module';
 import { PlanLimitsModule } from './plan-limits/plan-limits.module';
 import { OrganizationStatusGuard } from './common/guards/organization-status.guard';
 import { OrganizationStatusInterceptor } from './common/interceptors/organization-status.interceptor';
+import { CostVisibilityInterceptor } from './common/interceptors/cost-visibility.interceptor';
 import { CookieCsrfGuard } from './common/guards/cookie-csrf.guard';
 import { CashRegistersModule } from './cash-registers/cash-registers.module';
 import { BillingModule } from './billing/billing.module';
@@ -108,6 +109,12 @@ import { TransfersModule } from './transfers/transfers.module';
     {
       provide: APP_INTERCEPTOR,
       useClass: OrganizationStatusInterceptor,
+    },
+    // Cashiers receive no cost or profit, whatever the endpoint (S51). On the
+    // way out, so the route guards have already set `request.user`.
+    {
+      provide: APP_INTERCEPTOR,
+      useClass: CostVisibilityInterceptor,
     },
   ],
 })

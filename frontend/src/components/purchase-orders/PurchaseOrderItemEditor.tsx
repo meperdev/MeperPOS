@@ -192,7 +192,7 @@ export function PurchaseOrderItemEditor({
         productName: product.name,
         productSku: product.sku,
         qtyOrdered: 1,
-        unitCost: product.costPrice,
+        unitCost: product.costPrice ?? 0,
         taxRate: product.taxRate,
       },
     ]);
@@ -354,7 +354,8 @@ export function PurchaseOrderItemEditor({
                     {product.name}
                   </span>
                   <span className="block text-[13px] text-muted-foreground tabular-nums">
-                    {product.sku} · Costo {formatCurrency(product.costPrice)}
+                    {product.sku}
+                    {product.costPrice !== undefined && ` · Costo ${formatCurrency(product.costPrice)}`}
                   </span>
                 </span>
                 <span className="shrink-0 text-[13px] font-medium text-muted-foreground">
