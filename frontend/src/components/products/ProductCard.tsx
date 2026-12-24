@@ -37,26 +37,29 @@ interface ProductCardProps {
 
 type StatusKey = "inactive" | "service" | "untracked" | "depleted" | "low" | "healthy";
 
-const STATUS_LABEL: Record<StatusKey, string> = {
+/** A healthy product carries no chip: only a state worth a mark gets one. */
+type ChipStatus = Exclude<StatusKey, "healthy">;
+
+const STATUS_LABEL: Record<ChipStatus, string> = {
   inactive: "Inactivo",
   service: "Servicio",
   untracked: "Sin inventario",
   depleted: "Agotado",
   low: "Stock bajo",
-  healthy: "Activo",
 };
 
 /**
  * Chips sit over the photo, so each tone is a near-solid light/dark plate with coloured
  * text: a translucent tint would take on whatever the photo shows underneath it.
  */
-const STATUS_TONE: Record<StatusKey, string> = {
-  inactive: "border-border bg-card/90 text-muted-foreground",
+const NEUTRAL_CHIP_TONE = "border-border bg-card/90 text-muted-foreground";
+
+const STATUS_TONE: Record<ChipStatus, string> = {
+  inactive: NEUTRAL_CHIP_TONE,
   service: "border-info/30 bg-card/90 text-info-text",
   untracked: "border-info/30 bg-card/90 text-info-text",
   depleted: "border-danger/30 bg-card/90 text-danger-text",
   low: "border-warning/30 bg-card/90 text-warning-text",
-  healthy: "border-success/30 bg-card/90 text-success-text",
 };
 
 /** The stock count sits on the dark scrim with a subtle semantic tint. */
@@ -88,13 +91,13 @@ function statusTestId(status: StatusKey): string | undefined {
   return undefined;
 }
 
-function StatusChip({ status }: { status: StatusKey }) {
+function StatusChip({ status, neutral }: { status: ChipStatus; neutral: boolean }) {
   return (
     <span
       data-testid={statusTestId(status)}
       className={cn(
         "inline-flex max-w-full items-center gap-1 whitespace-nowrap rounded-md border px-2 py-1 text-xs font-medium leading-none sm:text-[13px]",
-        STATUS_TONE[status],
+        neutral ? NEUTRAL_CHIP_TONE : STATUS_TONE[status],
       )}
     >
       {status === "service" ? (
@@ -124,7 +127,18 @@ function OfferBadge({ discount }: { discount: number }) {
  * under overflow-hidden + a rounded corner + a hover transform leaves a grey wedge in
  * the corner, so nothing in the card blurs or fades: the info panel is a flat tint.
  */
-function ProductMedia({ product, hideOnPhone }: { product: ProductCardData; hideOnPhone: boolean }) {
+function ProductMedia({
+  product,
+  hideOnPhone,
+  bareIcon,
+}: {
+  product: ProductCardData;
+  hideOnPhone: boolean;
+  /** Inventory: the missing photo is marked by the icon alone, with no box around it. */
+  bareIcon: boolean;
+}) {
+  const icon = <Package className="h-5 w-5 stroke-[1.5] text-muted-foreground" aria-hidden="true" />;
+
   return (
     <div
       data-testid="product-media"
@@ -147,9 +161,13 @@ function ProductMedia({ product, hideOnPhone }: { product: ProductCardData; hide
           <div className="absolute inset-0 rounded-[inherit] bg-muted" aria-hidden="true" />
           {/* Centred in the visible upper space above the content sheet. */}
           <div className="absolute inset-x-0 top-0 bottom-[8.25rem] flex items-center justify-center">
-            <div className="flex h-11 w-11 items-center justify-center rounded-lg border border-border bg-card/60">
-              <Package className="h-5 w-5 stroke-[1.5] text-muted-foreground" aria-hidden="true" />
-            </div>
+            {bareIcon ? (
+              icon
+            ) : (
+              <div className="flex h-11 w-11 items-center justify-center rounded-lg border border-border bg-card/60">
+                {icon}
+              </div>
+            )}
           </div>
         </>
       )}
@@ -218,8 +236,7 @@ export function ProductCard({ product, mode, onClick, onDelete, onReactivate, is
   // Only counted goods carry a stock figure: a service or an untracked good already says so in its chip.
   const showStock = tracksStock(product);
   const categoryName = product.category?.name || (isInventory ? "Sin categoría" : "General");
-  // The healthy chip is inventory-only: on the POS floor "everything is fine" is pure noise.
-  const showStatusChip = status !== "healthy" || isInventory;
+  const showStatusChip = status !== "healthy";
   // Inventory edits through the full-card button, so its rail holds deactivation alone;
   // POS adds through the full-card button, so its rail holds favorite alone.
   const railVisible = isInventory ? Boolean(footerHandler) : Boolean(onToggleFavorite);
@@ -252,7 +269,7 @@ export function ProductCard({ product, mode, onClick, onDelete, onReactivate, is
         isInactive && "opacity-60",
       )}
     >
-      <ProductMedia product={product} hideOnPhone={barePhoneTile} />
+      <ProductMedia product={product} hideOnPhone={barePhoneTile} bareIcon={isInventory} />
 
       {/* The card overlay stays below independent management and favorite buttons. */}
       {onClick && (
@@ -280,7 +297,10 @@ export function ProductCard({ product, mode, onClick, onDelete, onReactivate, is
             compactPos && "max-sm:hidden",
           )}
         >
-          {showStatusChip && <StatusChip status={status} />}
+          {showStatusChip && (
+            // In inventory colour means a status, and a kind of product is not one.
+            <StatusChip status={status} neutral={isInventory && (status === "service" || status === "untracked")} />
+          )}
           {hasPromo && <OfferBadge discount={discount} />}
         </div>
       )}
@@ -375,7 +395,10 @@ export function ProductCard({ product, mode, onClick, onDelete, onReactivate, is
               <span
                 data-testid="product-sku"
                 className={cn(
-                  "min-w-0 truncate id-text text-xs text-muted-foreground",
+                  // An identifier is never cut: inventory wraps it, the POS tile keeps its one line.
+                  isInventory
+                    ? "min-w-0 [overflow-wrap:anywhere] id-text text-xs text-muted-foreground"
+                    : "min-w-0 truncate id-text text-xs text-muted-foreground",
                   // The tile has room for the name, the price and the stock — not the SKU.
                   compactPos && "max-sm:hidden",
                 )}
@@ -392,7 +415,11 @@ export function ProductCard({ product, mode, onClick, onDelete, onReactivate, is
                   "ml-auto shrink-0 whitespace-nowrap rounded-md border px-2 py-0.5 text-xs font-medium leading-none tabular-nums",
                   // On a phone tile the count is its own line, reading from the left.
                   compactPos && "max-sm:ml-0",
-                  STOCK_TONE[status] ?? "border-border bg-muted text-foreground",
+                  // Inventory colours only low or no stock; any other count is plain text. The
+                  // transparent border keeps the pill's height, so cards of a row stay level.
+                  isInventory && status !== "low" && status !== "depleted"
+                    ? "border-transparent px-0 text-muted-foreground"
+                    : (STOCK_TONE[status] ?? "border-border bg-muted text-foreground"),
                 )}
               >
                 {product.stock} uds.
@@ -421,12 +448,16 @@ export function ProductCard({ product, mode, onClick, onDelete, onReactivate, is
         >
           <span
             data-testid="product-category"
+            title={isInventory ? categoryName : undefined}
             className={cn(
               // The chip owns a whole line at the tile's full width: a long
               // category name is shown whole when the tile allows it and
               // ellipsized from the right when it cannot, never compressed by
-              // the price row underneath.
-              "block w-fit max-w-full truncate rounded-md border border-primary/40 bg-primary/15 px-2 py-1 text-xs font-semibold leading-none text-primary-text",
+              // the price row underneath. In inventory a category is not a
+              // status, so it is neutral text there.
+              isInventory
+                ? "block max-w-full truncate text-xs text-muted-foreground"
+                : "block w-fit max-w-full truncate rounded-md border border-primary/40 bg-primary/15 px-2 py-1 text-xs font-semibold leading-none text-primary-text",
               compactPos && "max-sm:hidden",
             )}
           >
@@ -436,15 +467,19 @@ export function ProductCard({ product, mode, onClick, onDelete, onReactivate, is
           <div
             data-testid="product-price-row"
             className={cn(
-              "mt-1.5 flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0.5 max-sm:mt-0",
+              "mt-1.5 flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0.5",
               // The bottom row of a phone tile: the price keeps the left, the favourite
               // disc sits at the right, and the row is tall enough to centre both.
-              compactPos && "max-sm:min-h-11 max-sm:items-center max-sm:pr-8",
+              compactPos && "max-sm:mt-0 max-sm:min-h-11 max-sm:items-center max-sm:pr-8",
             )}
           >
             <span
               data-testid={hasPromo ? "offer-effective-price" : undefined}
-              className="whitespace-nowrap text-xl font-semibold leading-none tabular-nums tracking-tight text-foreground max-sm:text-[13px]"
+              className={cn(
+                "whitespace-nowrap text-xl font-semibold leading-none tabular-nums tracking-tight text-foreground",
+                // Only the POS phone tile steps the price down: in inventory it leads at every width.
+                compactPos && "max-sm:text-[13px]",
+              )}
             >
               {formatCurrency(sellingPrice)}
             </span>
