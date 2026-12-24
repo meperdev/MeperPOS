@@ -1,4 +1,8 @@
-import { getBogotaDateInputValue } from "@/lib/utils";
+import {
+  formatCalendarDayShort,
+  formatDateShort,
+  getBogotaDateInputValue,
+} from "@/lib/utils";
 
 /**
  * Whether a stored `dueDate` is exactly midnight UTC, the shape a calendar day
@@ -40,4 +44,14 @@ export function isTaskOverdue(
   }
 
   return due.getTime() < now.getTime();
+}
+
+/**
+ * The day a `dueDate` is shown as, the same day `isTaskOverdue` reads: its own
+ * calendar day when day-shaped, otherwise the local day of the instant.
+ */
+export function formatTaskDueDate(dueDate: string): string {
+  return isDayShaped(new Date(dueDate))
+    ? formatCalendarDayShort(dueDate)
+    : formatDateShort(dueDate);
 }
