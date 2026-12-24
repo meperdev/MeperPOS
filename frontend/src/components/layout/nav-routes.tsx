@@ -210,7 +210,7 @@ export const navItems: NavItem[] = [
 const sectionLabels: Record<string, string> = {
   "/settings": "Configuración",
   "/profile": "Mi perfil",
-  "/alerts": "Alertas",
+  "/alerts": "Notificaciones",
   "/users": "Usuarios",
   "/locations": "Sedes",
 };
@@ -237,7 +237,7 @@ export const accountMenuSections: AccountMenuSection[] = [
   },
   {
     href: "/alerts",
-    label: "Historial de alertas",
+    label: "Notificaciones",
     roles: ["ADMIN", "INVENTORY_USER"],
   },
   { href: "/settings", label: "Configuración", roles: ["ADMIN"] },
