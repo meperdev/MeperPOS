@@ -66,6 +66,15 @@ Checks, in `frontend/`: `npx vitest run <files>`, `npm run test`, `npm run lint:
   5. A failed request never reads as "Sin ganancia por producto" nor as zero.
   6. Category and payment bars follow the approved chart: 2px gaps between segments, soft corners, and hover or focus on a legend row highlights its segment. Costs in the breakdown use neutral ink; only the result has color.
   7. Figures inside the comparison bars reach screen readers.
+- S23 inventory page (S12 applies):
+  1. The table fits 704px: SKU and category as a quiet second line under the name, cost under the sale price below the width where every column fits. Units and prices never wrap. Status only when it says something: low stock, service, inactive, or every state when the filter is not "Activos".
+  2. A search or filter without results says so and offers to clear it. "No hay productos aún" is only for an empty inventory. The result count is the total, not the rows of the page.
+  3. Creating a product with several sites explains that stock is set per site after creating it, instead of pointing to a section that is not there.
+  4. The product dialog keeps its order, image first, and its footer stays in view while the fields scroll. An inactive product offers to reactivate it from the dialog, not "desde la tarjeta". "Utilidad" is neutral, and red only when the sale loses money.
+  5. A failed categories or sites request says so with retry; it neither shows empty selects nor unlocks the stock field of an organization with several sites.
+  6. Low stock uses the warning tone everywhere, the filter button included. On a phone that button says "Stock bajo".
+- S24 product card, only in inventory mode (the POS card does not change): the price is the strongest text at every width, the category is neutral text, normal units are neutral and only low stock or none has color, a service is neutral. "Activo" is not printed on every card; inactive, low stock and offers keep their mark.
+- S25 stock by site and stock adjustment: figures line up under their headers, no sideways scroll at 390px, and shared buttons and segmented control instead of raw ones.
 
 Constraints (project rules, they win over any skill default):
 - `AGENTS.md` and `docs/design-system/POLISH_DECISIONS_2026_11.md`: palette tokens, 12px type floor, proportional dates, tabular money, sentence case Spanish copy, no gradients, no hover scale, no `transition-all`, no backdrop blur.
@@ -89,7 +98,9 @@ Constraints (project rules, they win over any skill default):
 - [x] T6b (S12, S20): purchase order detail and form. Route: worker. Commit bb48098e.
 - [x] T6c (S12, S21): expenses. Route: worker. Commit 1bc150df.
 - [x] T6d (S22): reports. Route: worker. Commit c2cc5013.
-- [ ] T7 (S2): inventory. Status: pending.
+- [ ] T7a (S12, S23): inventory page. Route: worker. Status: in progress.
+- [ ] T7b (S24): product card in inventory mode. Route: worker. Status: in progress.
+- [ ] T7c (S25): stock by site and adjustment. Route: worker. Status: in progress.
 - [ ] T8 (S2): tasks, payroll, loans, employees, transfers. Status: pending.
 - [ ] T9 (S2): POS, locations, settings, admin. Status: blocked until `feat/suscripciones-cierre` is merged into master.
 
@@ -118,3 +129,4 @@ Constraints (project rules, they win over any skill default):
 - L21 (evidence for S19-S22): `/tmp/ui-mejoras/shots/compras-antes` and `/tmp/ui-mejoras/shots/t6-antes`.
 - L22 (T6, parent review on screen at 1440, 1280, 1024 and 390): no table overflows; amounts and suppliers whole. The first launch of the workers was cut by a crash of the host process; the second reused the tests it had left. Full suite 2630 passed. Primary action for received or cancelled orders is "Repetir pedido" (worker's reading of S20, kept).
 - L23 (session fix, own branch `fix/session-transient-refresh`, 90410268): independent verifier met R1-R4 and found no way to duplicate or lose a sale. The login form no longer waits for retries. Pending: native review. Found, older than the fix and not changed: a non-POS write from a stale tab can be sent as another user who signed in in a second tab (`lib/api.ts` refresh-and-retry); proposed to the user as its own change.
+- L24 (evidence for S23-S25): `/tmp/ui-mejoras/shots/inv-antes`. The table overflows 67px at 1024 and the site table 92px at 390. For the user, not changed: cashiers see cost and margin in inventory.
