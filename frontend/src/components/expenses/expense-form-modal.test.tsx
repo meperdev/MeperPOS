@@ -63,9 +63,10 @@ vi.mock("@/components/ui/Button", () => ({
 }));
 
 vi.mock("@/components/ui/ImageUpload", () => ({
-  ImageUpload: ({ onUpload }: { onUpload: (file: File) => Promise<string> }) => (
+  ImageUpload: ({ onUpload, variant }: { onUpload: (file: File) => Promise<string>; variant?: string }) => (
     <button
       type="button"
+      data-variant={variant}
       onClick={() =>
         void onUpload(new File(["receipt"], "comprobante.jpg", { type: "image/jpeg" }))
       }
@@ -247,6 +248,19 @@ describe("ExpenseFormModal", () => {
   afterEach(() => {
     vi.unstubAllGlobals();
     cleanup();
+  });
+
+  it.each(["new", "edit"])("gives the receipt the whole column and the height left (%s)", (mode) => {
+    renderModal(
+      <ExpenseFormModal isOpen onClose={vi.fn()} expense={mode === "edit" ? makeExpense() : null} />,
+    );
+
+    const upload = screen.getByRole("button", { name: "Adjuntar comprobante" });
+    expect(upload).toHaveAttribute("data-variant", "fill");
+    const block = upload.parentElement!;
+    expect(block).toHaveClass("flex", "flex-1", "flex-col");
+    expect(block.className).not.toMatch(/max-w-/);
+    expect(block.parentElement).toHaveClass("flex", "flex-col");
   });
 
   it("submits a create payload with the inline first payment", async () => {
