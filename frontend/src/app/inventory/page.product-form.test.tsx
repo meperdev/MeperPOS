@@ -31,7 +31,7 @@ vi.mock("@/contexts/ToastContext", () => ({
   useToast: () => ({ success: vi.fn(), error: toastError }),
 }));
 vi.mock("@/components/ui/Modal", () => ({
-  Modal: function MockModal({ isOpen, onClose, title, children }: { isOpen: boolean; onClose: () => void; title: string; children: ReactNode }) {
+  Modal: function MockModal({ isOpen, onClose, title, children, footer }: { isOpen: boolean; onClose: () => void; title: string; children: ReactNode; footer?: ReactNode }) {
     useEffect(() => {
       if (!isOpen) return;
       const onKeyDown = (event: KeyboardEvent) => { if (event.key === "Escape") onClose(); };
@@ -42,6 +42,7 @@ vi.mock("@/components/ui/Modal", () => ({
       <button type="button" aria-label="Backdrop" onClick={onClose} />
       <button type="button" aria-label="Cerrar" onClick={onClose} />
       {children}
+      {footer}
     </div> : null;
   },
 }));
@@ -146,7 +147,7 @@ describe("inventory product modal", () => {
     const dialog = openCreate();
     expect(within(dialog).getByLabelText("Nombre")).toHaveValue("");
     expect(within(dialog).getByLabelText("SKU")).toHaveValue("");
-    expect(within(dialog).getByLabelText("Código de Barras")).toHaveValue("");
+    expect(within(dialog).getByLabelText("Código de barras")).toHaveValue("");
     expect(within(dialog).getByLabelText("Categoría")).toBeInTheDocument();
     expect(within(dialog).getByLabelText("Precio de costo")).toBeInTheDocument();
     expect(within(dialog).getByLabelText("Precio de venta")).toBeInTheDocument();
@@ -260,7 +261,7 @@ describe("inventory product modal", () => {
     fireEvent.keyDown(window, { key: "Escape" });
     fireEvent.click(screen.getByRole("button", { name: "Leche" }));
     fireEvent.click(screen.getByRole("button", { name: "Nuevo producto" }));
-    fireEvent.submit(within(dialog).getByRole("button", { name: "Actualizar" }).closest("form")!);
+    fireEvent.submit(dialog.querySelector("form")!);
     expect(uploadImage).toHaveBeenCalledOnce();
     expect(screen.getByRole("dialog", { name: "Editar producto" })).toBe(dialog);
     expect(within(dialog).getByLabelText("Nombre")).toHaveValue("Panela orgánica");
@@ -278,7 +279,7 @@ describe("inventory product modal", () => {
     fireEvent.click(within(dialog).getByRole("button", { name: "Backdrop" }));
     fireEvent.keyDown(window, { key: "Escape" });
     fireEvent.click(screen.getByRole("button", { name: "Leche" }));
-    fireEvent.submit(within(dialog).getByRole("button", { name: "Actualizar" }).closest("form")!);
+    fireEvent.submit(dialog.querySelector("form")!);
     expect(update).toHaveBeenCalledOnce();
     expect(screen.getByRole("dialog", { name: "Editar producto" })).toBe(dialog);
     expect(uploadImageById).not.toHaveBeenCalled();
@@ -366,7 +367,7 @@ describe("inventory product modal", () => {
     expect(within(dialog).getByRole("button", { name: "Cancelar" })).toBeDisabled();
     fireEvent.click(within(dialog).getByRole("button", { name: "Backdrop" }));
     fireEvent.keyDown(window, { key: "Escape" });
-    fireEvent.submit(within(dialog).getByRole("button", { name: "Actualizar" }).closest("form")!);
+    fireEvent.submit(dialog.querySelector("form")!);
     expect(update).toHaveBeenCalledOnce();
     expect(screen.getByRole("dialog", { name: "Editar producto" })).toBe(dialog);
     await act(async () => { rejectUpdate(new Error("Save failed")); });
@@ -502,7 +503,7 @@ describe("inventory product modal", () => {
   it("focuses barcode on create and Enter advances to name without saving", async () => {
     render(<InventoryPage />);
     const dialog = openCreate();
-    const barcode = within(dialog).getByLabelText("Código de Barras");
+    const barcode = within(dialog).getByLabelText("Código de barras");
     await waitFor(() => expect(barcode).toHaveFocus());
     fireEvent.keyDown(barcode, { key: "Enter", code: "Enter" });
     expect(within(dialog).getByLabelText("Nombre")).toHaveFocus();
@@ -513,7 +514,8 @@ describe("inventory product modal", () => {
     products = [product({ active: false })];
     render(<InventoryPage />);
     const dialog = openEdit();
-    expect(within(dialog).getByRole("button", { name: "Reactivar desde la tarjeta" })).toBeDisabled();
+    expect(within(dialog).getByRole("button", { name: "Reactivar producto" })).toBeEnabled();
+    expect(within(dialog).queryByRole("button", { name: "Actualizar" })).not.toBeInTheDocument();
     expect(update).not.toHaveBeenCalled();
   });
 
@@ -741,7 +743,7 @@ describe("inventory product form autofocus follows the pointer", () => {
       await new Promise((resolve) => setTimeout(resolve, 30));
     });
 
-    expect(within(dialog).getByLabelText("Código de Barras")).not.toHaveFocus();
+    expect(within(dialog).getByLabelText("Código de barras")).not.toHaveFocus();
     expect(within(dialog).getByLabelText("Nombre")).not.toHaveFocus();
     expect(document.body).toHaveFocus();
   });
@@ -753,7 +755,7 @@ describe("inventory product form autofocus follows the pointer", () => {
     const dialog = openCreate();
 
     await waitFor(() =>
-      expect(within(dialog).getByLabelText("Código de Barras")).toHaveFocus(),
+      expect(within(dialog).getByLabelText("Código de barras")).toHaveFocus(),
     );
   });
 });

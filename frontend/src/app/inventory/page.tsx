@@ -38,6 +38,7 @@ import { ErrorState } from "@/components/ui/ErrorState";
 import { Badge } from "@/components/ui/Badge";
 import {
   FilterBar,
+  FilterClearButton,
   FilterGroup,
   FilterOptionButton,
 } from "@/components/ui/FilterBar";
@@ -242,8 +243,16 @@ function InventoryContent() {
   // Server-side pagination: every request — filtered or not — is bounded to
   // one page of rows. Low stock and alphabetical order are resolved by the
   // backend (findAll lowStock/orderBy) so pages stay coherent.
-  const { data: sitesData } = useLocations();
+  const {
+    data: sitesData,
+    isError: sitesError,
+    refetch: refetchSites,
+  } = useLocations();
   const sites = sitesData ?? [];
+  // Until the sites arrive nobody knows whether the organization has several, so
+  // the absolute stock field stays locked.
+  const sitesUnknown = sitesData === undefined;
+  const sitesFailed = sitesError && sitesUnknown;
   const selectedSite = sites.find((site) => site.id === siteFilter) ?? null;
   const multiSite = sites.length > 1;
   // Only a chosen site has an assortment to narrow; the aggregate stays the
@@ -272,7 +281,12 @@ function InventoryContent() {
     // whole catalog to stock something new here.
     carriedAtSite,
   });
-  const { data: categoriesData } = useCategories();
+  const {
+    data: categoriesData,
+    isError: categoriesError,
+    refetch: refetchCategories,
+  } = useCategories();
+  const categoriesFailed = categoriesError && !categoriesData;
 
   const createProduct = useCreateProduct();
   const updateProduct = useUpdateProduct();
@@ -455,7 +469,8 @@ function InventoryContent() {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (isReadOnlyView || saveInProgressRef.current) return;
+    // An inactive product is reactivated, never saved.
+    if (isReadOnlyView || isEditingInactive || saveInProgressRef.current) return;
     const normalizedCategoryId =
       formData.categoryId?.toString().trim() || undefined;
     if (!formData.name?.trim() || !formData.sku?.trim() || !normalizedCategoryId) {
@@ -619,13 +634,20 @@ function InventoryContent() {
     return () => window.cancelAnimationFrame(frameId);
   }, [showModal, editingProduct]);
 
-  const hasFilter =
-    selectedCategory || showLowStockOnly || statusFilter !== "active";
+  const hasFilter = Boolean(
+    search.trim() || selectedCategory || showLowStockOnly || statusFilter !== "active",
+  );
+  const clearFilters = () => {
+    setPage(1);
+    setSearch("");
+    setSelectedCategory(null);
+    setStatusFilter("active");
+    setLowStockFilter({ urlValue: urlLowStock, enabled: false });
+  };
   const isEditingInactive = Boolean(editingProduct && !editingProduct.active);
   // A site with nothing in it yet is not a search that found nothing: it has no
   // products to show until one is brought here (T25).
-  const siteHasNoProducts =
-    carriedAtSite === true && !hasFilter && search.trim() === "";
+  const siteHasNoProducts = carriedAtSite === true && !hasFilter;
   // A counted product in a multi-site organization adjusts per site: the
   // aggregate no longer accepts a number (the API answers 409 for one).
   const stockIsAbsolute =
@@ -703,19 +725,21 @@ function InventoryContent() {
                   { value: "all", label: "Todos" },
                 ]}
               />
-              <Select
-                value={selectedCategory || ""}
-                onChange={(value) => updateSelectedCategory(value || null)}
-                className="w-full sm:w-52 shrink-0"
-                placeholder="Todas las categorías"
-                options={[
-                  { value: "", label: "Todas las categorías" },
-                  ...categories.map((cat) => ({
-                    value: cat.id,
-                    label: cat.name,
-                  })),
-                ]}
-              />
+              {!categoriesFailed && (
+                <Select
+                  value={selectedCategory || ""}
+                  onChange={(value) => updateSelectedCategory(value || null)}
+                  className="w-full sm:w-52 shrink-0"
+                  placeholder="Todas las categorías"
+                  options={[
+                    { value: "", label: "Todas las categorías" },
+                    ...categories.map((cat) => ({
+                      value: cat.id,
+                      label: cat.name,
+                    })),
+                  ]}
+                />
+              )}
               <Button
                 type="button"
                 variant="secondary"
@@ -723,20 +747,13 @@ function InventoryContent() {
                 aria-pressed={showLowStockOnly}
                 className={cn(
                   "shrink-0 gap-1.5",
-                  showLowStockOnly && "border-danger/35 bg-danger/10 text-danger-text hover:bg-danger/15",
+                  showLowStockOnly && "border-warning/35 bg-warning/10 text-warning-text hover:bg-warning/15",
                 )}
               >
                 <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
-                <span className="hidden sm:inline">Stock bajo</span>
+                <span>Stock bajo</span>
                 {lowStockCount > 0 && (
-                  <span
-                    className={cn(
-                      "inline-flex items-center justify-center min-w-[18px] h-[18px] px-1 rounded-md text-xs font-semibold tabular-nums shrink-0",
-                      showLowStockOnly
-                        ? "bg-danger text-white"
-                        : "bg-danger/15 text-danger-text",
-                    )}
-                  >
+                  <span className="inline-flex items-center justify-center min-w-[18px] h-[18px] px-1 rounded-md bg-warning/15 text-warning-text text-xs font-semibold tabular-nums shrink-0">
                     {lowStockCount}
                   </span>
                 )}
@@ -751,14 +768,14 @@ function InventoryContent() {
             </>
           }
           postContent={
-            hasFilter ? (
+            hasFilter && meta ? (
               <div className="flex items-center gap-2 mt-2 pt-2 px-1 border-t border-border/60">
                 <SlidersHorizontal className="w-3 h-3 text-muted-foreground shrink-0" />
                 <span className="text-[13px] text-muted-foreground">
                   <span className="font-semibold text-foreground tabular-nums">
-                    {displayProducts.length}
+                    {meta.total}
                   </span>{" "}
-                  resultado{displayProducts.length !== 1 ? "s" : ""}
+                  resultado{meta.total !== 1 ? "s" : ""}
                   {selectedCategory && (
                     <>
                       {" "}
@@ -772,7 +789,7 @@ function InventoryContent() {
                     <>
                       {" "}
                       ·{" "}
-                      <span className="font-medium text-danger-text">
+                      <span className="font-medium text-warning-text">
                         stock bajo
                       </span>
                     </>
@@ -791,6 +808,23 @@ function InventoryContent() {
             ) : undefined
           }
         />
+
+        {categoriesFailed && (
+          <ErrorState
+            className="min-h-0 py-3"
+            message="No se pudieron cargar las categorías."
+            retryLabel="Reintentar"
+            onRetry={() => void refetchCategories()}
+          />
+        )}
+        {sitesFailed && (
+          <ErrorState
+            className="min-h-0 py-3"
+            message="No se pudieron cargar las sedes."
+            retryLabel="Reintentar"
+            onRetry={() => void refetchSites()}
+          />
+        )}
 
         {/* Content */}
         {productsFailed && !data ? (
@@ -814,11 +848,20 @@ function InventoryContent() {
               title="Esta sede aún no tiene productos"
               subtitle="Transfiere unidades, recibe una compra o ajusta existencias desde «Todo el catálogo» para traerlas a esta sede."
             />
+          ) : hasFilter ? (
+            <div className="flex flex-col items-center gap-2">
+              <EmptyState
+                icon={<Package className="w-5 h-5 text-muted-foreground" />}
+                title="No se encontraron productos"
+                subtitle="Intenta con otros filtros"
+              />
+              <FilterClearButton label="Limpiar filtros" onClick={clearFilters} />
+            </div>
           ) : (
             <EmptyState
               icon={<Package className="w-5 h-5 text-muted-foreground" />}
-              title={hasFilter ? "No se encontraron productos" : "No hay productos aún"}
-              subtitle={hasFilter ? "Intenta con otros filtros" : "Crea tu primer producto"}
+              title="No hay productos aún"
+              subtitle="Crea tu primer producto"
             />
           )
         ) : (
@@ -866,44 +909,44 @@ function InventoryContent() {
             ) : (
               <div
                 className={cn(
-                  "w-full rounded-xl border border-border/70 bg-card shadow-2xs overflow-hidden flex-1",
+                  "w-full rounded-xl border border-border/70 bg-card shadow-2xs overflow-hidden",
                   COLLECTION_CONTENT_ENTER_CLASSES,
                   COLLECTION_PENDING_CLASSES,
                   isFetching && COLLECTION_PENDING_OPACITY_CLASS,
                 )}
               >
                 <div ref={tableRef} className="overflow-x-auto">
-                  <Table variant="default" className="min-w-[720px]">
+                  <Table variant="default">
                     <TableHeader>
                       <TableRow>
-                        <TableCell as="th" className="text-left text-xs font-medium text-muted-foreground">
-                          Producto
-                        </TableCell>
-                        <TableCell as="th" className="text-left text-xs font-medium text-muted-foreground">
+                        <TableCell as="th">Producto</TableCell>
+                        {/* Every column fits from 1400px; below it these fold or move. */}
+                        <TableCell as="th" className="hidden min-[1400px]:table-cell">
                           SKU
                         </TableCell>
-                        <TableCell as="th" className="text-left text-xs font-medium text-muted-foreground">
+                        <TableCell as="th" className="hidden min-[1400px]:table-cell">
                           Categoría
                         </TableCell>
-                        <TableCell as="th" className="text-right text-xs font-medium text-muted-foreground">
+                        <TableCell as="th" numeric className="hidden min-[1400px]:table-cell">
                           Costo
                         </TableCell>
-                        <TableCell as="th" className="text-right text-xs font-medium text-muted-foreground">
+                        <TableCell as="th" numeric className="whitespace-nowrap">
                           Precio venta
                         </TableCell>
-                        <TableCell as="th" className="text-right text-xs font-medium text-muted-foreground">
+                        <TableCell as="th" numeric>
                           Existencias
                           {selectedSite && (
-                            <span className="block text-xs font-normal">
+                            <span
+                              className="ml-auto block max-w-36 truncate font-normal"
+                              title={selectedSite.name}
+                            >
                               {selectedSite.name}
                             </span>
                           )}
                         </TableCell>
-                        <TableCell as="th" className="text-left text-xs font-medium text-muted-foreground">
-                          Estado
-                        </TableCell>
+                        <TableCell as="th">Estado</TableCell>
                         {canManageInventory && (
-                          <TableCell as="th" className="text-right text-xs font-medium text-muted-foreground">
+                          <TableCell as="th" className="text-right">
                             Acciones
                           </TableCell>
                         )}
@@ -917,6 +960,8 @@ function InventoryContent() {
                         const sellingPrice = Number(
                           hasPromo ? product.effectiveSalePrice : product.salePrice,
                         );
+                        const costPrice = formatCurrency(toFiniteNumber(product.costPrice));
+                        const categoryName = product.category?.name || "Sin categoría";
                         const isUntracked = !tracksStock(product);
                         const isSrv = isService(product);
                         return (
@@ -928,41 +973,52 @@ function InventoryContent() {
                               product.active === false && "opacity-60",
                             )}
                           >
-                            <TableCell className="text-sm">
+                            {/* `max-w-0` lets a long name shrink instead of widening the table. */}
+                            <TableCell className="w-full max-w-0 min-[1400px]:w-[24%]">
                               <button
                                 type="button"
                                 aria-label={`${isReadOnlyView ? "Ver" : "Editar"} ${product.name}`}
+                                title={product.name}
                                 onClick={(event) => {
                                   event.stopPropagation();
                                   handleEdit(product);
                                 }}
-                                className="text-left font-medium text-foreground hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 focus-visible:ring-offset-1 focus-visible:ring-offset-background rounded-sm"
+                                className="block max-w-full truncate text-left font-medium text-foreground hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 focus-visible:ring-offset-1 focus-visible:ring-offset-background rounded-sm"
                               >
                                 {product.name}
                               </button>
-                            </TableCell>
-                            <TableCell className="id-text text-xs text-muted-foreground">
-                              {product.sku}
-                            </TableCell>
-                            <TableCell>
-                              <span className="inline-flex items-center rounded-md border border-border/70 bg-muted/40 px-2.5 py-1 text-[13px] font-medium text-foreground">
-                                {product.category?.name || "Sin categoría"}
+                              <span className="flex gap-1 text-[13px] text-muted-foreground min-[1400px]:hidden">
+                                <span className="id-text max-w-full shrink-0 [overflow-wrap:anywhere]">{product.sku}</span>
+                                <span aria-hidden="true">·</span>
+                                <span className="truncate">{categoryName}</span>
                               </span>
                             </TableCell>
-                            <TableCell className="text-sm text-right tabular-nums text-muted-foreground">
-                              {formatCurrency(toFiniteNumber(product.costPrice))}
+                            <TableCell className="hidden min-[1400px]:table-cell id-text whitespace-nowrap text-muted-foreground">
+                              {product.sku}
                             </TableCell>
-                            <TableCell className="text-sm text-right font-semibold tabular-nums text-foreground">
-                              {formatCurrency(sellingPrice)}
+                            <TableCell className="hidden min-[1400px]:table-cell w-[14%] max-w-0 truncate text-muted-foreground">
+                              {categoryName}
+                            </TableCell>
+                            <TableCell numeric className="hidden min-[1400px]:table-cell whitespace-nowrap text-muted-foreground">
+                              {costPrice}
+                            </TableCell>
+                            <TableCell numeric className="whitespace-nowrap">
+                              <span className="font-semibold text-foreground">
+                                {formatCurrency(sellingPrice)}
+                              </span>
                               {hasPromo && (
-                                <s className="ml-1.5 text-xs font-normal text-muted-foreground">
+                                <s className="ml-1.5 text-xs text-muted-foreground">
                                   {formatCurrency(toFiniteNumber(product.salePrice))}
                                 </s>
                               )}
+                              <span className="block text-[13px] text-muted-foreground min-[1400px]:hidden">
+                                Costo {costPrice}
+                              </span>
                             </TableCell>
-                            <TableCell className="text-sm text-right tabular-nums">
+                            <TableCell numeric className="whitespace-nowrap">
                               {isSrv ? (
-                                <span className="text-muted-foreground">Servicio</span>
+                                // The status column already says it is a service.
+                                <span className="text-muted-foreground">—</span>
                               ) : isUntracked ? (
                                 <span className="text-muted-foreground">Sin conteo</span>
                               ) : (
@@ -985,7 +1041,11 @@ function InventoryContent() {
                                 <Badge variant="default" dot>
                                   Inactivo
                                 </Badge>
-                              ) : !isSrv && !isUntracked && product.stock === 0 ? (
+                              ) : isSrv ? (
+                                <Badge variant="default" dot>
+                                  Servicio
+                                </Badge>
+                              ) : !isUntracked && product.stock === 0 ? (
                                 <Badge variant="danger" dot>
                                   Agotado
                                 </Badge>
@@ -993,11 +1053,11 @@ function InventoryContent() {
                                 <Badge variant="warning" dot>
                                   Stock bajo
                                 </Badge>
-                              ) : (
+                              ) : statusFilter !== "active" ? (
                                 <Badge variant="success" dot>
                                   Activo
                                 </Badge>
-                              )}
+                              ) : null}
                             </TableCell>
                             {canManageInventory && (
                               <TableCell className="text-right">
@@ -1006,25 +1066,29 @@ function InventoryContent() {
                                   onClick={(e) => e.stopPropagation()}
                                 >
                                   {product.active ? (
-                                    <button
+                                    <Button
                                       type="button"
+                                      size="sm"
+                                      variant="ghost"
                                       onClick={() => handleDeactivate(product.id)}
                                       title="Desactivar producto"
                                       aria-label={`Desactivar producto ${product.name}`}
-                                      className="inline-flex h-9 w-9 items-center justify-center rounded-md border border-transparent text-muted-foreground transition-colors hover:border-danger/30 hover:bg-danger/10 hover:text-danger-text"
+                                      className="h-9 w-9 px-0 hover:border-danger/30 hover:bg-danger/10 hover:text-danger-text"
                                     >
                                       <Power className="h-3.5 w-3.5" />
-                                    </button>
+                                    </Button>
                                   ) : (
-                                    <button
+                                    <Button
                                       type="button"
+                                      size="sm"
+                                      variant="ghost"
                                       onClick={() => handleReactivate(product.id)}
                                       title="Reactivar producto"
                                       aria-label={`Reactivar producto ${product.name}`}
-                                      className="inline-flex h-9 w-9 items-center justify-center rounded-md border border-transparent text-muted-foreground transition-colors hover:border-success/30 hover:bg-success/10 hover:text-success-text"
+                                      className="h-9 w-9 px-0 hover:border-success/30 hover:bg-success/10 hover:text-success-text"
                                     >
                                       <RotateCcw className="h-3.5 w-3.5" />
-                                    </button>
+                                    </Button>
                                   )}
                                 </div>
                               </TableCell>
@@ -1070,8 +1134,70 @@ function InventoryContent() {
               : "Nuevo producto"
         }
         size="lg"
+        // The footer sits outside the scrolling fields; its submit points back
+        // at the form by id.
+        footer={
+          isReadOnlyView ? (
+            <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+              <p className="text-[13px] text-muted-foreground">Solo lectura</p>
+              <Button
+                type="button"
+                variant="secondary"
+                onClick={closeEditor}
+                className="w-full sm:w-auto sm:min-w-[132px] px-6"
+              >
+                Cerrar
+              </Button>
+            </div>
+          ) : (
+            // Two columns on a phone: a footer that stays in view must stay short.
+            <div className="grid grid-cols-2 gap-2 sm:flex sm:justify-end">
+              {editingProduct && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  disabled={isSaving}
+                  onClick={() => handleDelete(editingProduct.id)}
+                  className="col-span-2 text-danger-text max-sm:order-last sm:mr-auto sm:min-w-[132px]"
+                >
+                  Eliminar definitivo
+                </Button>
+              )}
+              <Button
+                type="button"
+                variant="secondary"
+                disabled={isSaving}
+                onClick={closeEditor}
+                className="sm:min-w-[132px] px-6"
+              >
+                Cancelar
+              </Button>
+              {isEditingInactive && editingProduct ? (
+                <Button
+                  type="button"
+                  disabled={isSaving}
+                  onClick={() => handleReactivate(editingProduct.id)}
+                  className="sm:min-w-[132px]"
+                >
+                  Reactivar producto
+                </Button>
+              ) : (
+                <Button
+                  type="submit"
+                  form="inventory-product-form"
+                  loading={createProduct.isPending || updateProduct.isPending || uploadProductImage.isPending}
+                  disabled={isSaving}
+                  className="sm:min-w-[132px] px-6"
+                >
+                  {editingProduct ? "Actualizar" : "Crear"}
+                </Button>
+              )}
+            </div>
+          )
+        }
       >
         <form
+          id="inventory-product-form"
           onSubmit={handleSubmit}
           onChangeCapture={(event) => {
             if (isReadOnlyView || saveInProgressRef.current) event.stopPropagation();
@@ -1147,27 +1273,40 @@ function InventoryContent() {
                 />
                 <Input
                   ref={barcodeInputRef}
-                  label="Código de Barras"
+                  label="Código de barras"
                   value={formData.barcode || ""}
                   onChange={(e) =>
                     setFormData({ ...formData, barcode: e.target.value })
                   }
                   onKeyDown={handleBarcodeKeyDown}
                 />
-                <Select
-                  label="Categoría"
-                  value={formData.categoryId || ""}
-                  onChange={(value) =>
-                    setFormData({ ...formData, categoryId: value })
-                  }
-                  options={[
-                    { value: "", label: "Seleccionar categoría" },
-                    ...categories.map((cat) => ({
-                      value: cat.id,
-                      label: cat.name,
-                    })),
-                  ]}
-                />
+                {categoriesFailed && !isReadOnlyView ? (
+                  <ErrorState
+                    className="min-h-0 py-3"
+                    message="No se pudieron cargar las categorías."
+                    retryLabel="Reintentar"
+                    onRetry={() => void refetchCategories()}
+                  />
+                ) : (
+                  <Select
+                    label="Categoría"
+                    value={formData.categoryId || ""}
+                    onChange={(value) =>
+                      setFormData({ ...formData, categoryId: value })
+                    }
+                    options={[
+                      { value: "", label: "Seleccionar categoría" },
+                      // Reading needs no list: the product carries its category.
+                      ...(categoriesFailed && editingProduct?.category
+                        ? [editingProduct.category]
+                        : categories
+                      ).map((cat) => ({
+                        value: cat.id,
+                        label: cat.name,
+                      })),
+                    ]}
+                  />
+                )}
                 <Select
                   label="Tipo"
                   value={formData.type === "SERVICE" ? "SERVICE" : "PRODUCT"}
@@ -1275,7 +1414,7 @@ function InventoryContent() {
                 const isNegative = profit < 0;
                 return (
                   <Badge
-                    variant={isNegative ? "danger" : "success"}
+                    variant={isNegative ? "danger" : "default"}
                     className="gap-1.5 text-xs tabular-nums"
                   >
                     <span>Utilidad: {profit >= 0 ? "+" : ""}{formatCurrency(profit)}</span>
@@ -1343,12 +1482,22 @@ function InventoryContent() {
                       min={0}
                       value={formData.stock || 0}
                       onChange={(stock) => setFormData({ ...formData, stock })}
-                      disabled={stockIsAbsolute}
+                      disabled={stockIsAbsolute || sitesUnknown}
                     />
                     {stockIsAbsolute && (
                       <p className="mt-1 text-[13px] text-muted-foreground">
-                        Ajusta las existencias por sede en la sección «Existencias por sede».
+                        {editingProduct
+                          ? "Ajusta las existencias por sede en la sección «Existencias por sede»."
+                          : "El stock se asigna por sede después de crear el producto."}
                       </p>
+                    )}
+                    {sitesFailed && !isReadOnlyView && (
+                      <ErrorState
+                        className="mt-2 min-h-0 py-3"
+                        message="No se pudieron cargar las sedes, así que el stock queda bloqueado."
+                        retryLabel="Reintentar"
+                        onRetry={() => void refetchSites()}
+                      />
                     )}
                   </div>
                   <Stepper
@@ -1375,65 +1524,7 @@ function InventoryContent() {
             </p>
           )}
 
-          {!isReadOnlyView && (
-          <div className="flex flex-col sm:flex-row gap-2 justify-end pt-4 border-t border-border/60">
-            {editingProduct?.active && (
-              <Button
-                type="button"
-                variant="danger"
-                onClick={() => handleDelete(editingProduct.id)}
-                className="w-full sm:mr-auto sm:w-auto sm:min-w-[132px]"
-              >
-                Eliminar definitivo
-              </Button>
-            )}
-            {isEditingInactive && editingProduct && (
-              <Button
-                type="button"
-                variant="danger"
-                onClick={() => handleDelete(editingProduct.id)}
-                className="w-full sm:mr-auto sm:w-auto sm:min-w-[132px]"
-              >
-                Eliminar definitivo
-              </Button>
-            )}
-            <Button
-              type="button"
-              variant="secondary"
-              onClick={closeEditor}
-              className="w-full sm:w-auto sm:min-w-[132px] px-6"
-            >
-              Cancelar
-            </Button>
-            <Button
-              type="submit"
-              loading={createProduct.isPending || updateProduct.isPending || uploadProductImage.isPending}
-              disabled={isEditingInactive || isSaving}
-              className="w-full sm:w-auto sm:min-w-[132px] px-6"
-            >
-              {isEditingInactive
-                ? "Reactivar desde la tarjeta"
-                : editingProduct
-                  ? "Actualizar"
-                  : "Crear"}
-            </Button>
-          </div>
-          )}
           </fieldset>
-          {/* Outside the disabled fieldset, so closing stays available. */}
-          {isReadOnlyView && (
-            <div className="mt-5 flex flex-col gap-2 border-t border-border/60 pt-4 sm:flex-row sm:items-center sm:justify-between">
-              <p className="text-[13px] text-muted-foreground">Solo lectura</p>
-              <Button
-                type="button"
-                variant="secondary"
-                onClick={closeEditor}
-                className="w-full sm:w-auto sm:min-w-[132px] px-6"
-              >
-                Cerrar
-              </Button>
-            </div>
-          )}
         </form>
       </Modal>
 
@@ -1444,7 +1535,7 @@ function InventoryContent() {
           setProductToDeactivate(null);
         }}
         onConfirm={confirmDeactivate}
-        title="Desactivar Producto"
+        title="Desactivar producto"
         message="¿Estás seguro de que deseas desactivar este producto? Podrás reactivarlo más adelante."
         confirmText="Desactivar"
         cancelText="Cancelar"
@@ -1470,7 +1561,7 @@ function InventoryContent() {
           setProductToReactivate(null);
         }}
         onConfirm={confirmReactivate}
-        title="Reactivar Producto"
+        title="Reactivar producto"
         message="¿Deseas reactivar este producto para volver a venderlo y gestionarlo en inventario?"
         confirmText="Reactivar"
         cancelText="Cancelar"

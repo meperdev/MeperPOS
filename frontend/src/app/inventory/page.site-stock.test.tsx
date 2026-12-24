@@ -99,11 +99,13 @@ vi.mock("@/components/ui/Modal", () => ({
   Modal: ({
     isOpen,
     children,
+    footer,
   }: {
     isOpen: boolean;
     children: ReactNode;
+    footer?: ReactNode;
     title?: string;
-  }) => (isOpen ? <section role="dialog">{children}</section> : null),
+  }) => (isOpen ? <section role="dialog">{children}{footer}</section> : null),
 }));
 
 vi.mock("@/components/ui/ConfirmDialog", () => ({
