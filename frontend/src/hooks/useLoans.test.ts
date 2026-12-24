@@ -17,6 +17,7 @@ import {
   useCreatePosLoan,
   useLoan,
   useLoanHistory,
+  useLoanHistoryNewestFirst,
   useLoans,
 } from "./useLoans";
 
@@ -302,6 +303,71 @@ describe("loan servicing", () => {
     renderHook(() => useLoanHistory(""), { wrapper });
     await new Promise((resolve) => setTimeout(resolve, 20));
     expect(apiGetMock).toHaveBeenCalledTimes(1);
+  });
+
+  /** The server pages oldest first: `page` n holds events `e<n>a` then `e<n>b`. */
+  function serveHistory(totalPages: number) {
+    apiGetMock.mockImplementation((_url: string, query: { page: number }) =>
+      Promise.resolve({
+        data: {
+          data: ["a", "b"].map((half) => ({
+            ...historyEvent,
+            id: `e${query.page}${half}`,
+          })),
+          total: totalPages * 2,
+          page: query.page,
+          limit: 100,
+          totalPages,
+        },
+      }),
+    );
+  }
+
+  const pagesAsked = () => apiGetMock.mock.calls.map((call) => call[1].page);
+
+  it("useLoanHistoryNewestFirst reads a short history in one request, newest first", async () => {
+    serveHistory(1);
+    const { result } = renderHook(() => useLoanHistoryNewestFirst("loan-1"), { wrapper });
+    await waitFor(() => expect(result.current.isSuccess).toBe(true));
+
+    expect(apiGetMock).toHaveBeenCalledTimes(1);
+    expect(apiGetMock).toHaveBeenCalledWith("/loans/loan-1/history", { page: 1, limit: 100 });
+    expect(result.current.data?.map((event) => event.id)).toEqual(["e1b", "e1a"]);
+    expect(result.current.hasNextPage).toBe(false);
+  });
+
+  it("useLoanHistoryNewestFirst starts at the last page and walks back to the first", async () => {
+    serveHistory(3);
+    const { result } = renderHook(() => useLoanHistoryNewestFirst("loan-1"), { wrapper });
+    await waitFor(() => expect(result.current.isSuccess).toBe(true));
+
+    expect(pagesAsked()).toEqual([1, 3]);
+    expect(result.current.data?.map((event) => event.id)).toEqual(["e3b", "e3a"]);
+    expect(result.current.hasNextPage).toBe(true);
+
+    await result.current.fetchNextPage();
+    await result.current.fetchNextPage();
+    await waitFor(() => expect(result.current.hasNextPage).toBe(false));
+
+    expect(pagesAsked()).toEqual([1, 3, 2, 1]);
+    expect(result.current.data?.map((event) => event.id)).toEqual(
+      ["e3b", "e3a", "e2b", "e2a", "e1b", "e1a"],
+    );
+  });
+
+  it("useLoanHistoryNewestFirst refreshes with the loan's history and waits for an id", async () => {
+    serveHistory(1);
+    const client = makeQueryClient();
+    renderHook(() => useLoanHistoryNewestFirst(""), { wrapper: wrapperWith(client) });
+    const { result } = renderHook(() => useLoanHistoryNewestFirst("loan-1"), {
+      wrapper: wrapperWith(client),
+    });
+    await waitFor(() => expect(result.current.isSuccess).toBe(true));
+    expect(apiGetMock).toHaveBeenCalledTimes(1);
+
+    // The key the collection and completion mutations invalidate.
+    await client.invalidateQueries({ queryKey: ["loan-history", "loan-1"] });
+    expect(apiGetMock).toHaveBeenCalledTimes(2);
   });
 
   it("useCollectLoan posts amount and method with a generated or pinned requestKey", async () => {
