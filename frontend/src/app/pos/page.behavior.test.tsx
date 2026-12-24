@@ -74,7 +74,8 @@ vi.mock("@/components/products/ProductCard", () => ({
   ),
 }));
 
-vi.mock("@/components/pos/PaymentMethodCards", () => ({
+vi.mock("@/components/pos/PaymentMethodCards", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/components/pos/PaymentMethodCards")>()),
   PaymentMethodCards: ({
     selectedMethod,
     onMethodChange,
@@ -1501,19 +1502,27 @@ describe("POS behavior evidence (#19, #18)", () => {
     expect(grid.style.gridTemplateColumns).toBe("repeat(auto-fill, minmax(min(100%, max(144px, calc((100% - 36px) / 4))), 1fr))");
   });
 
-  it("puts the customer and finance actions in one compact horizontal row and pause utilities in the cart header", () => {
+  it("lays checkout out in two columns: customer and methods, then the bill and its button (S40)", () => {
     useProductsMock.mockReturnValue({ data: { data: [], meta: { total: 0, totalPages: 1 } }, isLoading: false });
     render(<POSPage />);
-    const customer = screen.getByRole("button", { name: "Sin cliente" });
-    const finance = screen.getByRole("button", { name: /financiar/i });
-    expect(customer.parentElement).toBe(finance.parentElement);
-    expect(customer.parentElement!.className).toContain("grid-cols-[1fr_auto]");
-    for (const action of [customer, finance]) {
-      expect(action.className).toContain("h-9");
-      expect(action.firstElementChild!.tagName.toLowerCase()).toBe("span");
-      expect(action.firstElementChild!.querySelector("svg")).not.toBeNull();
+    const block = screen.getByTestId("pos-checkout-block");
+    const payer = screen.getByTestId("pos-payer");
+    const summary = screen.getByTestId("pos-summary");
+    const finance = screen.getByRole("button", { name: "Financiar" });
+
+    expect(block.className).toContain("grid-cols-2");
+    expect(Array.from(block.children)).toEqual([payer, summary]);
+    for (const name of ["Sin cliente", "Efectivo", "Tarjeta", "Transferencia", "Financiar"]) {
+      expect(payer).toContainElement(screen.getByRole("button", { name }));
     }
+    expect(summary).toContainElement(screen.getByTestId("pos-cart-total"));
+    expect(summary).toContainElement(screen.getByRole("button", { name: "Finalizar venta" }));
+
+    expect(finance).not.toHaveAttribute("aria-pressed");
     expect(finance).toBeDisabled();
+    // A native title only shows on a control that still takes the pointer.
+    expect(finance).toHaveAttribute("title", "Selecciona un cliente para financiar");
+    expect(finance.className).not.toContain("pointer-events-none");
 
     const cartHeading = screen.getByRole("heading", { name: "Carrito" });
     const cartHeader = cartHeading.parentElement!.parentElement!;
@@ -4353,7 +4362,7 @@ describe("POS payment summary (S33)", () => {
 
   /** The footer's printed rows, label → whole pesos. */
   function footerFigure(label: string) {
-    const footer = screen.getByTestId("pos-cart-total").closest<HTMLElement>("div.rounded-lg")!;
+    const footer = screen.getByTestId("pos-cart-total").closest<HTMLElement>('[data-testid="pos-summary"]')!;
     const row = within(footer).getByText(label).parentElement!;
     return Number(row.lastElementChild!.textContent!.replace(/[^0-9]/g, ""));
   }

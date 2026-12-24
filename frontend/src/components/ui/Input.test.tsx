@@ -1,5 +1,6 @@
+import { useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import { Input } from "@/components/ui/Input";
 
 describe("Input number stepper", () => {
@@ -35,7 +36,8 @@ describe("Input number stepper", () => {
     render(<Input aria-label="Cantidad" type="number" className="px-2 text-right" defaultValue="1" />);
 
     const input = screen.getByRole("spinbutton", { name: "Cantidad" });
-    expect(input.className).toContain("pr-9");
+    expect(input).toHaveClass("pl-9", "pr-9", "sm:pl-7", "sm:pr-7", "text-center", "font-semibold");
+    expect(input).not.toHaveClass("text-right");
   });
 
   it("preserves wider caller right padding on suffixIcon inputs while protecting numeric steppers", () => {
@@ -58,7 +60,36 @@ describe("Input number stepper", () => {
     const input = screen.getByRole("spinbutton", { name: "Cantidad" });
     expect(screen.queryByRole("button", { name: /Aumentar/ })).toBeNull();
     expect(screen.queryByRole("button", { name: /Disminuir/ })).toBeNull();
-    expect(input.className).not.toContain("pr-9");
+    expect(input.className).not.toMatch(/\bpr-(?:7|9)\b/);
+  });
+
+  it("puts minus on the left and plus on the right of the value, split by lines like the counter", () => {
+    render(<Input label="Impuesto (%)" type="number" defaultValue="19" />);
+
+    const input = screen.getByRole("spinbutton", { name: "Impuesto (%)" });
+    const [minus, field, plus] = Array.from(input.parentElement!.children);
+    expect(minus).toHaveAccessibleName("Disminuir Impuesto (%)");
+    expect(field).toBe(input);
+    expect(plus).toHaveAccessibleName("Aumentar Impuesto (%)");
+    expect(minus).toHaveClass("left-px", "border-r");
+    expect(plus).toHaveClass("right-px", "border-l");
+    [minus, plus].forEach((button) => expect(button).toHaveAttribute("tabindex", "-1"));
+  });
+
+  it("still steps by the field's step and stops at its max", () => {
+    function Controlled() {
+      const [value, setValue] = useState("19");
+      return (
+        <Input aria-label="IVA" type="number" min={0} max={19.5} step="0.5" value={value} onChange={(event) => setValue(event.target.value)} />
+      );
+    }
+    render(<Controlled />);
+    const input = screen.getByRole("spinbutton", { name: "IVA" });
+
+    fireEvent.click(screen.getByRole("button", { name: "Aumentar IVA" }));
+    expect(input).toHaveValue(19.5);
+    fireEvent.click(screen.getByRole("button", { name: "Aumentar IVA" }));
+    expect(input).toHaveValue(19.5);
   });
 });
 

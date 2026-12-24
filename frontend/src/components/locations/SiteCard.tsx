@@ -1,8 +1,7 @@
 "use client";
 
-import { MapPin, Pencil, Phone, Store, Warehouse } from "lucide-react";
+import { MapPin, Phone, Store, Warehouse } from "lucide-react";
 import { Badge } from "@/components/ui/Badge";
-import { Button } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
 import { cn } from "@/lib/utils";
 import type { CashRegister, LocationSite, LocationType } from "@/types";
@@ -23,7 +22,9 @@ const SITE_TYPE_ICON: Record<LocationType, typeof Store> = {
 /**
  * One site of the organization, as a card: the type's own glyph, the name with
  * the principal mark, and the contact lines the receipt prints. The
- * principal site carries a quiet primary tint instead of a louder chip.
+ * principal site carries a quiet primary tint instead of a louder chip. The
+ * whole card edits the site: a real button stretched over it, with the
+ * register controls above.
  */
 export function SiteCard({
   site,
@@ -46,10 +47,18 @@ export function SiteCard({
   return (
     <Card
       className={cn(
-        "flex flex-col",
-        site.isDefault && "border-primary/30 bg-primary/[0.035]",
+        "relative flex cursor-pointer flex-col",
+        site.isDefault
+          ? "border-primary/30 bg-primary/[0.035] hover:border-primary/50"
+          : "hover:border-border",
       )}
     >
+      <button
+        type="button"
+        aria-label={`Editar sede ${site.name}`}
+        onClick={onEdit}
+        className="absolute inset-0 z-0 cursor-pointer rounded-[inherit] transition-colors duration-150 active:bg-muted/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 focus-visible:ring-offset-1 focus-visible:ring-offset-background"
+      />
       <div className="flex items-start gap-2 p-4 pb-3">
         <TypeIcon
           className={cn(
@@ -75,7 +84,7 @@ export function SiteCard({
       </div>
 
       {(site.address || site.phone) && (
-        <div className="flex flex-1 flex-col gap-1.5 border-t border-border/60 px-4 py-3">
+        <div className="flex flex-col gap-1.5 border-t border-border/60 px-4 py-3">
           {site.address && (
             <p className="flex items-start gap-2 text-[13px]">
               <MapPin
@@ -116,18 +125,6 @@ export function SiteCard({
           onRetryRegisters={onRetryRegisters}
         />
       )}
-
-      <div className="mt-auto flex items-center justify-end border-t border-border/60 px-3 py-2.5">
-        <Button
-          size="sm"
-          variant="secondary"
-          aria-label={`Editar sede ${site.name}`}
-          onClick={onEdit}
-        >
-          <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
-          Editar
-        </Button>
-      </div>
     </Card>
   );
 }

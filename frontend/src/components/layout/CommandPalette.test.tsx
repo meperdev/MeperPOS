@@ -221,6 +221,37 @@ describe("CommandPalette empty state", () => {
   });
 });
 
+describe("CommandPalette destinations that left Configuración (S45)", () => {
+  it.each([
+    ["usuarios", "Usuarios"],
+    ["equipo", "Usuarios"],
+    ["acceso", "Usuarios"],
+    ["importar", "Importar y exportar"],
+    ["exportar", "Importar y exportar"],
+    ["datos", "Importar y exportar"],
+    ["plan", "Suscripción"],
+    ["suscripcion", "Suscripción"],
+    ["facturación del plan", "Suscripción"],
+  ])("finds «%s» once, as %s", (query, label) => {
+    renderPalette();
+    openWithShortcut();
+    type(query);
+
+    const options = within(group("screens")).getAllByRole("option");
+    expect(options.map((option) => option.textContent)).toEqual([label]);
+  });
+
+  it("offers none of them to a cashier", () => {
+    setUser("CASHIER");
+    renderPalette();
+    openWithShortcut();
+
+    for (const name of [/Usuarios/, /Importar y exportar/, /Suscripción/]) {
+      expect(screen.queryByRole("option", { name })).not.toBeInTheDocument();
+    }
+  });
+});
+
 describe("CommandPalette active row", () => {
   // The active row sits on the tinted-primary surface with primary text, so it
   // reads in both themes instead of one more grey on the modal card.

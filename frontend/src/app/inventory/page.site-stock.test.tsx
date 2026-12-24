@@ -294,16 +294,16 @@ describe("Inventory page — site selector", () => {
       within(section).getByRole("row", { name: /Sede centro/ }),
     ).toHaveTextContent("5 uds.");
 
-    // A multi-site organization adjusts per site, so the absolute field no
-    // longer accepts a number.
-    const stockField = within(dialog).getByLabelText(/^Stock\*?$/);
-    expect(stockField).toBeDisabled();
-    for (const name of ["Aumentar Stock", "Disminuir Stock"]) {
-      expect(within(dialog).getByRole("button", { name })).toBeDisabled();
-    }
-    expect(dialog).toHaveTextContent(
-      "Ajusta las existencias por sede en la sección «Existencias por sede».",
-    );
+    // A multi-site organization adjusts per site: no disabled counter and no
+    // sentence pointing elsewhere. The sites are part of the inventory section,
+    // above the minimum stock.
+    expect(within(dialog).queryByLabelText(/^Stock\*?$/)).not.toBeInTheDocument();
+    expect(dialog).not.toHaveTextContent("Ajusta las existencias por sede");
+    const inventory = within(dialog).getByRole("group", { name: "Inventario" });
+    expect(inventory).toContainElement(section);
+    const minimum = within(inventory).getByLabelText("Stock mín.");
+    expect(section.compareDocumentPosition(minimum) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(minimum.closest(".grid")).toHaveClass("grid-cols-2", "sm:grid-cols-3");
   });
 
   it.each(["servicio", "sin seguimiento"])(

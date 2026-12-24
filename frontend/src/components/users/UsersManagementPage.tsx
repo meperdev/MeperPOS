@@ -20,7 +20,7 @@ import { SiteAssignmentModal } from "@/components/locations/SiteAssignmentModal"
 import { LoadingState } from "@/components/ui/LoadingState";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { ErrorState } from "@/components/ui/ErrorState";
-import { SettingsCard } from "@/app/settings/_components/SettingsCard";
+import { PageHeader } from "@/components/ui/PageHeader";
 import { useToast } from "@/contexts/ToastContext";
 import { useAuth } from "@/contexts/AuthContext";
 import { getApiErrorMessage } from "@/lib/api";
@@ -166,28 +166,21 @@ export default function UsersPage() {
   return (
     <div>
       <div className="space-y-4">
-        <div>
-          <h2 className="text-base sm:text-lg font-semibold tracking-tight text-foreground">
-            Equipo y acceso
-          </h2>
-          <p className="mt-0.5 text-[13px] text-muted-foreground">
-            Administración centralizada de usuarios y accesos
-          </p>
-        </div>
-
-        <SettingsCard
+        <PageHeader
           title="Usuarios"
+          subtitle="Equipo y acceso: quién entra al sistema y con qué rol"
           // No count until the list arrives: "0 miembros" would be a claim.
-          description={
+          count={
             data && `${data.length} ${data.length === 1 ? "miembro" : "miembros"}`
           }
-          icon={<UsersIcon className="h-4 w-4" />}
           actions={
-            <Button onClick={() => setShowCreateModal(true)}>
+            <Button onClick={() => setShowCreateModal(true)} className="w-full sm:w-auto">
               <Plus className="h-4 w-4" /> Nuevo usuario
             </Button>
           }
-        >
+        />
+
+        <div className="rounded-xl border border-border/70 bg-card px-4 py-1 shadow-2xs sm:px-5">
           {isLoading ? (
             <LoadingState
               icon={<UsersIcon className="w-4 h-4 text-muted-foreground" />}
@@ -318,7 +311,7 @@ export default function UsersPage() {
               })}
             </div>
           )}
-        </SettingsCard>
+        </div>
       </div>
 
       <Modal isOpen={showEditModal} onClose={() => setShowEditModal(false)} title="Editar usuario" size="lg">

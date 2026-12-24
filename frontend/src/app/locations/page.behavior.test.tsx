@@ -1,5 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import type { CashRegister, LocationSite, PlanLimitsStatus } from "@/types";
@@ -87,6 +94,17 @@ vi.mock("@/hooks/useCashRegisters", () => ({
 
 import LocationsPage from "./page";
 
+async function chooseRegisterAction(
+  user: ReturnType<typeof userEvent.setup>,
+  register: string,
+  action: string,
+) {
+  await user.click(
+    screen.getByRole("button", { name: `Acciones de caja ${register}` }),
+  );
+  await user.click(screen.getByRole("menuitem", { name: action }));
+}
+
 const principal: LocationSite = {
   id: "site-a",
   name: "Sede centro",
@@ -112,6 +130,7 @@ beforeEach(() => {
   registerState.createMutateAsync.mockResolvedValue({});
   registerState.updateMutateAsync.mockResolvedValue({});
   vi.clearAllMocks();
+  window.localStorage.clear();
   createMutateAsync.mockResolvedValue({});
   updateMutateAsync.mockResolvedValue({});
   chooseMutateAsync.mockResolvedValue([]);
@@ -697,11 +716,10 @@ describe("per-site cash registers (S13)", () => {
     expect(screen.getByText("Caja norte")).toBeInTheDocument();
     expect(screen.getByText("Inactiva")).toBeInTheDocument();
     // The branch register carries its own toggle, back to active.
-    expect(
-      screen.getByRole("button", {
-        name: "Activar o desactivar caja Caja norte",
-      }),
-    ).toBeInTheDocument();
+    fireEvent.click(
+      screen.getByRole("button", { name: "Acciones de caja Caja norte" }),
+    );
+    expect(screen.getByRole("menuitem", { name: "Activar" })).toBeInTheDocument();
   });
 
   it("does not claim a site has no registers while they load (S35)", () => {
@@ -763,11 +781,7 @@ describe("per-site cash registers (S13)", () => {
     const user = userEvent.setup();
     render(<LocationsPage />);
 
-    await user.click(
-      screen.getByRole("button", {
-        name: "Hacer principal caja Caja secundaria",
-      }),
-    );
+    await chooseRegisterAction(user, "Caja secundaria", "Hacer principal");
     await waitFor(() =>
       expect(registerState.updateMutateAsync).toHaveBeenCalledWith({
         id: "cr-9",
@@ -775,11 +789,7 @@ describe("per-site cash registers (S13)", () => {
       }),
     );
 
-    await user.click(
-      screen.getByRole("button", {
-        name: "Activar o desactivar caja Caja secundaria",
-      }),
-    );
+    await chooseRegisterAction(user, "Caja secundaria", "Desactivar");
     await waitFor(() =>
       expect(registerState.updateMutateAsync).toHaveBeenCalledWith({
         id: "cr-9",
@@ -794,9 +804,7 @@ describe("per-site cash registers (S13)", () => {
     const user = userEvent.setup();
     render(<LocationsPage />);
 
-    await user.click(
-      screen.getByRole("button", { name: "Renombrar caja Caja principal" }),
-    );
+    await chooseRegisterAction(user, "Caja principal", "Renombrar");
     const dialog = screen.getByRole("dialog");
     const nameField = within(dialog).getByRole("textbox", { name: /Nombre/ });
     await user.clear(nameField);
@@ -809,5 +817,157 @@ describe("per-site cash registers (S13)", () => {
         data: { name: "Caja mostrador" },
       }),
     );
+  });
+});
+
+describe("sites as cards or list (S44)", () => {
+  const till: CashRegister = {
+    id: "cr-1",
+    name: "Caja principal",
+    organizationId: "org-1",
+    locationId: principal.id,
+    isDefault: true,
+    active: true,
+    createdAt: "2026-01-01T00:00:00.000Z",
+    updatedAt: "2026-01-01T00:00:00.000Z",
+  };
+  const stored = "meperpos:view-mode:locations";
+  const inList = () => window.localStorage.setItem(stored, "table");
+
+  beforeEach(() => {
+    state.sites = [
+      { ...principal, address: "Calle 10 # 5-20", phone: "+57 604 444 5566" },
+      warehouse,
+    ];
+    registerState.registers = [till];
+  });
+
+  it("switches between cards and list on the counting strip and remembers it", async () => {
+    const user = userEvent.setup();
+    const first = render(<LocationsPage />);
+
+    const toggle = screen.getByRole("group", { name: "Cambiar vista" });
+    expect(toggle.parentElement).toHaveTextContent("1sucursal");
+    expect(screen.queryByRole("table")).toBeNull();
+
+    await user.click(screen.getByRole("button", { name: "Vista en lista" }));
+    expect(screen.getByRole("table")).toBeInTheDocument();
+    expect(window.localStorage.getItem(stored)).toBe("table");
+
+    first.unmount();
+    render(<LocationsPage />);
+    expect(screen.getByRole("table")).toBeInTheDocument();
+  });
+
+  it("lists site, type, address, phone and registers, folding below the desktop width", () => {
+    inList();
+    render(<LocationsPage />);
+
+    const headers = screen.getAllByRole("columnheader");
+    expect(headers.map((header) => header.textContent)).toEqual([
+      "Sede",
+      "Tipo",
+      "Dirección",
+      "Teléfono",
+      "Cajas",
+    ]);
+    for (const header of headers.slice(1, 4)) {
+      expect(header).toHaveClass("hidden", "xl:table-cell");
+    }
+
+    const [, store, depot] = screen.getAllByRole("row");
+    // The site's mark and its register's.
+    expect(within(store).getAllByText("Principal")).toHaveLength(2);
+    // Once in its column and once folded under the name.
+    expect(within(store).getAllByText("Calle 10 # 5-20")).toHaveLength(2);
+    expect(within(store).getAllByText("+57 604 444 5566")).toHaveLength(2);
+    expect(within(store).getByText("Caja principal")).toBeInTheDocument();
+    expect(
+      within(store).getByRole("button", { name: "Acciones de caja Caja principal" }),
+    ).toBeInTheDocument();
+    expect(
+      within(store).getByRole("button", { name: /Nueva caja/ }),
+    ).toBeInTheDocument();
+    expect(within(depot).getByText("—")).toHaveAttribute("aria-hidden", "true");
+    expect(within(depot).getByText("Las bodegas no manejan cajas")).toHaveClass("sr-only");
+    expect(within(depot).queryByRole("button", { name: /Nueva caja/ })).toBeNull();
+  });
+
+  it("opens the site from the whole card, with no Editar button, by keyboard", async () => {
+    const user = userEvent.setup();
+    render(<LocationsPage />);
+
+    expect(screen.queryByText("Editar")).toBeNull();
+    const target = screen.getByRole("button", { name: "Editar sede Sede centro" });
+    expect(target).toHaveClass("absolute", "inset-0", "focus-visible:ring-2");
+    expect(target.parentElement).toHaveClass("relative");
+    expect(target.querySelector("button")).toBeNull();
+    // Register controls sit above the stretched target.
+    for (const name of ["Acciones de caja Caja principal", /Nueva caja/]) {
+      expect(screen.getByRole("button", { name }).closest(".z-10")).not.toBeNull();
+    }
+
+    target.focus();
+    await user.keyboard("{Enter}");
+    expect(
+      screen.getByRole("dialog", { name: /Editar sede/ }),
+    ).toBeInTheDocument();
+  });
+
+  it("opens the site from its row, by click or keyboard", async () => {
+    inList();
+    const user = userEvent.setup();
+    render(<LocationsPage />);
+
+    await user.click(screen.getByRole("cell", { name: /^Sucursal$/ }));
+    await user.click(
+      within(screen.getByRole("dialog")).getByRole("button", { name: "Cancelar" }),
+    );
+
+    screen.getByRole("button", { name: "Editar sede Sede centro" }).focus();
+    await user.keyboard("{Enter}");
+    expect(screen.getAllByRole("dialog")).toHaveLength(1);
+  });
+
+  it.each(["cards", "list"])(
+    "never opens the site from a register control (%s)",
+    async (view) => {
+      if (view === "list") inList();
+      const user = userEvent.setup();
+      render(<LocationsPage />);
+      const siteDialog = () =>
+        screen.queryByRole("dialog", { name: /Editar sede/ });
+      const closeDialog = () =>
+        user.click(
+          within(screen.getByRole("dialog")).getByRole("button", { name: "Cancelar" }),
+        );
+
+      await chooseRegisterAction(user, "Caja principal", "Desactivar");
+      expect(siteDialog()).toBeNull();
+      expect(registerState.updateMutateAsync).toHaveBeenCalledWith({
+        id: "cr-1",
+        data: { active: false },
+      });
+
+      await chooseRegisterAction(user, "Caja principal", "Renombrar");
+      await user.click(
+        within(screen.getByRole("dialog")).getByRole("textbox", { name: /Nombre/ }),
+      );
+      expect(siteDialog()).toBeNull();
+      await closeDialog();
+      expect(siteDialog()).toBeNull();
+
+      await user.click(screen.getByRole("button", { name: /Nueva caja/ }));
+      await closeDialog();
+      expect(screen.queryByRole("dialog")).toBeNull();
+    },
+  );
+
+  it("keeps a card as tall as its content", () => {
+    render(<LocationsPage />);
+
+    const card = screen.getByRole("button", { name: "Editar sede Bodega norte" })
+      .parentElement as HTMLElement;
+    expect(card.parentElement).toHaveClass("items-start");
   });
 });

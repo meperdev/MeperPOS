@@ -70,12 +70,16 @@ function Donut({
   testId?: string;
 }) {
   return (
+    // A picture of the list beside it. Recharts makes the svg and every sector
+    // focusable, and the sectors' tabindex is not configurable: `inert` keeps
+    // the click and the keyboard off all of them.
     <div
       data-testid={testId}
       aria-hidden="true"
+      inert
       className={cn("shrink-0", className)}
     >
-      <PieChart width={px} height={px}>
+      <PieChart width={px} height={px} accessibilityLayer={false}>
         <Pie
           data={slices}
           dataKey="value"
@@ -87,6 +91,7 @@ function Donut({
           stroke="var(--card)"
           strokeWidth={2}
           isAnimationActive={false}
+          rootTabIndex={-1}
         >
           {slices.map((slice) => (
             <Cell key={slice.method} fill={slice.color} />

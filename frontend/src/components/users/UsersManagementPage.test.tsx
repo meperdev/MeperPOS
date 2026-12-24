@@ -100,14 +100,18 @@ describe("Users list responsive layout", () => {
     usersQueryMock.value = null;
   });
 
-  it("is a section of settings, not a page with its own title (S36)", () => {
+  it("is its own page with one title and its primary action (S45)", () => {
     render(<UsersPage />);
 
-    expect(screen.queryByRole("heading", { level: 1 })).toBeNull();
     expect(
-      screen.getByRole("heading", { level: 2, name: "Equipo y acceso" }),
+      screen.getByRole("heading", { level: 1, name: "Usuarios" }),
     ).toBeInTheDocument();
+    expect(screen.getAllByRole("heading")).toHaveLength(1);
     expect(screen.getByText("2 miembros")).toBeInTheDocument();
+    const header = screen.getByRole("heading", { level: 1 }).closest("div.flex-col")!;
+    expect(
+      within(header as HTMLElement).getByRole("button", { name: /Nuevo usuario/ }),
+    ).toBeInTheDocument();
   });
 
   it("says a failed request failed and retries it, never an empty team (S36)", async () => {
