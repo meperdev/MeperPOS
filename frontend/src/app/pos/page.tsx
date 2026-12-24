@@ -59,6 +59,7 @@ import {
 } from "lucide-react";
 import { cn, formatCurrency, safeGetItem, safeSetItem } from "@/lib/utils";
 import { toCheckoutCents } from "@/lib/pos-checkout-money";
+import { realTenders } from "@/components/pos/tenders";
 import { haptic } from "@/lib/haptics";
 import { sellableStock, tracksStock } from "@/lib/product-type";
 import type { CartItem, Product, Sale } from "@/types";
@@ -1079,9 +1080,10 @@ function POSWorkspace({
   const handleCheckout = async () => {
     if (checkingOutRef.current || financingRef.current || cartLockedRef.current) return;
     const pending = checkoutAttemptRef.current;
+    const tenders = realTenders(paymentMethods);
     if (!pending) {
       if (cart.length === 0) return;
-      const paidCents = paymentMethods.reduce(
+      const paidCents = tenders.reduce(
         (sum, method) => sum + toCheckoutCents(method.amount),
         0,
       );
@@ -1098,13 +1100,13 @@ function POSWorkspace({
       // that tells the cashier what to fix. Change is only ever cash, and on a
       // positive total no tender may be surplus on its own.
       const overpaidCents = paidCents - totalCents;
-      if (overpaidCents > 0 && !paymentMethods.some((method) => method.type === "CASH")) {
+      if (overpaidCents > 0 && !tenders.some((method) => method.type === "CASH")) {
         toast.error("Las tarjetas y transferencias no dan cambio");
         return;
       }
       if (
         overpaidCents > 0 &&
-        paymentMethods.some((method) =>
+        tenders.some((method) =>
           totalCents > 0
             ? toCheckoutCents(method.amount) <= overpaidCents
             : method.type !== "CASH",
@@ -1133,7 +1135,7 @@ function POSWorkspace({
         discountAmount: item.discountAmount,
       })),
       discountAmount,
-      payments: paymentMethods.map((method) => ({
+      payments: tenders.map((method) => ({
         method: method.type,
         amount: method.amount,
       })),
