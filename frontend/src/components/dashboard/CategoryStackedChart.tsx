@@ -569,8 +569,13 @@ export function CategoryStackedChart({
         data-chart-scope={chartScope}
         className={cn(
           "mt-4 min-h-0 w-full flex-1 overflow-visible relative",
+          // Only the keyboard focuses the plot, and it gets the app's own ring.
+          "[&_.recharts-surface]:rounded-lg [&_.recharts-surface]:outline-none [&_.recharts-surface:focus-visible]:ring-2 [&_.recharts-surface:focus-visible]:ring-primary/40",
           status === "ready" && "cursor-pointer",
         )}
+        // A press would focus the plot and outline it, once more when the dialog
+        // it opens gives the focus back.
+        onMouseDown={(event) => event.preventDefault()}
         onKeyDown={(event) => {
           if (event.key !== "Enter" && event.key !== " ") return;
           const day = keyboardDayRef.current;

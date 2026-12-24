@@ -339,6 +339,14 @@ describe("CategoryStackedChart behaviour", () => {
     }
   });
 
+  it("does not take the focus from a mouse press, which left the chart outlined", () => {
+    const { container } = render(
+      <CategoryStackedChart startDate="2026-08-16" endDate="2026-08-22" />,
+    );
+
+    expect(fireEvent.mouseDown(container.querySelector("svg.recharts-surface")!)).toBe(false);
+  });
+
   it("opens the day detail when a bar is clicked", () => {
     const { container } = render(chart());
 
