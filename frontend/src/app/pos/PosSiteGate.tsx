@@ -18,6 +18,8 @@ export interface PosCheckoutSite {
   /** The site every sale and financing of this workspace is written to. */
   id: string;
   name: string;
+  /** S13: the active registers of this site; the POS charges at one of them. */
+  cashRegisters: Array<{ id: string; name: string; isDefault: boolean }>;
   available: boolean;
   revalidate: () => Promise<boolean>;
   /**
@@ -100,6 +102,7 @@ export function PosSiteGate({
       {
         id: active.id,
         name: active.name,
+        cashRegisters: active.cashRegisters ?? [],
         available: !context.isError,
         revalidate: async () => {
           const next = await context.refetch();
@@ -149,6 +152,21 @@ export function PosSiteGate({
   if (workspace) return <>{workspace}</>;
 
   if (locations.length === 0) {
+    // S11/S12: the server lists no checkout store and reports that no
+    // accessible site operates — the assigned sites are paused by the plan,
+    // which is a different answer than having no assignment at all.
+    const hasOperationalSite = data?.hasOperationalSite;
+    if (hasOperationalSite === false) {
+      return (
+        <GateScreen>
+          <EmptyState
+            icon={<Store className="h-5 w-5" />}
+            title="Tu sede está pausada"
+            subtitle="Pide a un administrador que elija las sedes a conservar en Sedes o que te asigne una sede operativa para poder cobrar."
+          />
+        </GateScreen>
+      );
+    }
     return (
       <GateScreen>
         <EmptyState

@@ -12,6 +12,7 @@ import * as ExcelJS from 'exceljs';
 import { OrgRole } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { PlanLimitService } from '../plan-limits/plan-limits.service';
+import type { LimitType } from '../plan-limits/plan-limits.constants';
 import { ProductsService } from '../products/products.service';
 import { CustomersService } from '../customers/customers.service';
 import { SuppliersService } from '../suppliers/suppliers.service';
@@ -116,6 +117,13 @@ const SHEET_ORDER: SheetId[] = [
   'usuarios',
 ];
 
+/** Sheets with a plan quota (S-01). `proveedores` has none. */
+const SHEET_LIMIT_TYPES: Partial<Record<SheetId, LimitType>> = {
+  productos: 'products',
+  clientes: 'customers',
+  usuarios: 'users',
+};
+
 const MAX_FILE_ROWS = 5000;
 const JOB_TTL_MS = 30 * 60 * 1000;
 const MAX_RECENT_EVENTS = 10;
@@ -176,7 +184,9 @@ export class MultiSheetImportService implements OnModuleDestroy {
         { boundary: 'multi-sheet-import-parser', requestId: correlationId },
         error,
       );
-      throw new UnprocessableEntityException(PUBLIC_IMPORT_MESSAGES.PARSE_FAILED);
+      throw new UnprocessableEntityException(
+        PUBLIC_IMPORT_MESSAGES.PARSE_FAILED,
+      );
     }
     const recognized = parsedSheets.filter(
       (sheet): sheet is ParsedWorkbookSheet & { sheetId: SheetId } =>
@@ -245,10 +255,7 @@ export class MultiSheetImportService implements OnModuleDestroy {
     // User creation is ADMIN-gated on every other surface; a
     // lower-privileged caller must not reach it through a retry either
     // (e.g. after a demotion between the import and the retry).
-    if (
-      dto.sheetId === 'usuarios' &&
-      !this.canImportUsersSheet(callerRole)
-    ) {
+    if (dto.sheetId === 'usuarios' && !this.canImportUsersSheet(callerRole)) {
       throw new ForbiddenException('La hoja usuarios requiere rol ADMIN');
     }
 
@@ -309,6 +316,28 @@ export class MultiSheetImportService implements OnModuleDestroy {
       return this.buildStatusResponse(job);
     }
 
+    // S-01: a retried row cannot exceed its sheet's quota either. The
+    // handler's service re-checks inside its transaction as backstop.
+    const retryLimitType = SHEET_LIMIT_TYPES[dto.sheetId];
+    if (retryLimitType) {
+      const retryLimit = await this.planLimits.getLimitStatus(
+        retryLimitType,
+        job.organizationId,
+      );
+      if (
+        retryLimit.limit !== -1 &&
+        retryLimit.current + 1 > retryLimit.limit
+      ) {
+        this.applyRetryFailure(unresolved, {
+          errorCode: 'PLAN_LIMIT_EXCEEDED',
+          message: 'Supera el limite del plan',
+          mappedData: result.data,
+        });
+        this.addEvent(job, 'ERROR', 'Supera el limite del plan', dto.rowIndex);
+        return this.buildStatusResponse(job);
+      }
+    }
+
     try {
       await handler.createRow(result.data, ctx);
       job.importedCount += 1;
@@ -327,7 +356,11 @@ export class MultiSheetImportService implements OnModuleDestroy {
       return this.buildStatusResponse(job);
     } catch (error) {
       recordProtectedDiagnostic(
-        { boundary: 'multi-sheet-import-retry', jobId: job.id, row: dto.rowIndex },
+        {
+          boundary: 'multi-sheet-import-retry',
+          jobId: job.id,
+          row: dto.rowIndex,
+        },
         error,
       );
       const mapped = this.mapCreationError(error, dto.rowIndex, result.data);
@@ -479,35 +512,60 @@ export class MultiSheetImportService implements OnModuleDestroy {
     }
     sheet.mapping = detection.mapping;
 
-    if (sheetId === 'usuarios' || sheetId === 'clientes') {
-      const limitType = sheetId === 'usuarios' ? 'users' : 'customers';
+    const existingKeys = await this.loadExistingKeys(
+      sheetId,
+      job.organizationId,
+    );
+
+    // S-01: productos, clientes and usuarios sheets are rejected whole
+    // (nothing written for that sheet, siblings keep processing) when
+    // current + rows would exceed the plan quota — the behaviour usuarios
+    // and clientes already had, extended to productos.
+    //
+    // The gate counts only the rows that would actually create a record
+    // (after the same validation/dedup the sheet applies) against a fresh
+    // count: the cached count is evicted first so a stale high value
+    // cannot falsely reject a sheet that fits, and a stale low value
+    // cannot let the gate pass into partial per-row quota errors instead
+    // of rejecting the whole sheet.
+    const limitType = SHEET_LIMIT_TYPES[sheetId];
+    if (limitType) {
+      this.planLimits.invalidateCache(limitType, job.organizationId);
       const limitStatus = await this.planLimits.getLimitStatus(
         limitType,
         job.organizationId,
       );
 
-      if (
-        limitStatus.limit !== -1 &&
-        limitStatus.current + parsed.rows.length > limitStatus.limit
-      ) {
-        sheet.status = 'REJECTED';
-        sheet.planLimitRejected = true;
-        sheet.planLimitMessage = `Supera el limite del plan (${limitStatus.current}/${limitStatus.limit})`;
-        this.addEvent(
-          job,
-          'WARNING',
-          `Hoja ${sheetId} rechazada por limite de plan`,
-          1,
+      if (limitStatus.limit !== -1) {
+        const wouldCreate = await this.countRowsThatWouldCreate(
+          sheetId,
+          parsed.rows,
+          {
+            organizationId: job.organizationId,
+            userId: job.userId,
+            actorRole: job.callerRole,
+            prisma: this.prisma,
+            planLimits: this.planLimits,
+            existingKeys,
+          },
         );
-        return;
+
+        if (limitStatus.current + wouldCreate > limitStatus.limit) {
+          sheet.status = 'REJECTED';
+          sheet.planLimitRejected = true;
+          sheet.planLimitMessage = `Supera el limite del plan (${limitStatus.current}/${limitStatus.limit})`;
+          this.addEvent(
+            job,
+            'WARNING',
+            `Hoja ${sheetId} rechazada por limite de plan`,
+            1,
+          );
+          return;
+        }
       }
     }
 
     sheet.status = 'PROCESSING';
-    const existingKeys = await this.loadExistingKeys(
-      sheetId,
-      job.organizationId,
-    );
     const ctx: SheetRowContext = {
       organizationId: job.organizationId,
       userId: job.userId,
@@ -526,10 +584,83 @@ export class MultiSheetImportService implements OnModuleDestroy {
     sheet.status = 'COMPLETED';
     this.addEvent(job, 'INFO', `Hoja ${sheetId} procesada`, 1);
 
-    if (sheetId === 'usuarios' || sheetId === 'clientes') {
-      const limitType = sheetId === 'usuarios' ? 'users' : 'customers';
+    if (limitType) {
       this.planLimits.invalidateCache(limitType, job.organizationId);
     }
+  }
+
+  /**
+   * Counts the rows that would actually create a record by dry-running the
+   * sheet handler's own validation/dedup over every row. The dry run uses
+   * a throwaway handler instance and a clone of the existing-keys set, so
+   * the duplicate trackers and keys the real processing relies on stay
+   * untouched. Rows that would error or duplicate never consume a quota
+   * slot, so the sheet gate must not count them.
+   *
+   * Productos needs one extra exclusion the probe cannot see on its own:
+   * `ProductHandler` deliberately defers database-barcode collisions to
+   * create (only the SKU is seeded from `loadExistingKeys`), and
+   * `ProductsService.create` rejects them, so a validateRow-ok row whose
+   * barcode already exists in the organization would never create either.
+   * The gate therefore looks up the barcodes of the probe-ok rows (one
+   * read, only for the gate) and leaves those rows out of the count. The
+   * real processing path is unchanged: at create time the row still gets
+   * its DUPLICATE_BARCODE error. Excluding after the probe — rather than
+   * seeding the probe's barcode tracker — keeps the probe's sku/barcode
+   * registration identical to the real run, so a later row sharing the
+   * SKU (or barcode) of a DB-barcode row is still counted out.
+   */
+  private async countRowsThatWouldCreate(
+    sheetId: SheetId,
+    rows: ParsedFileRow[],
+    ctx: SheetRowContext,
+  ): Promise<number> {
+    const probeHandler = this.buildRegistry().get(sheetId);
+    if (!probeHandler) {
+      return rows.length;
+    }
+
+    const probeCtx: SheetRowContext = {
+      ...ctx,
+      existingKeys: new Set(ctx.existingKeys),
+    };
+    const okBarcodes: string[] = [];
+    for (const row of rows) {
+      const result = probeHandler.validateRow(row, probeCtx);
+      if (result.ok) {
+        okBarcodes.push(
+          sheetId === 'productos' && typeof result.data.barcode === 'string'
+            ? result.data.barcode.trim()
+            : '',
+        );
+      }
+    }
+
+    if (sheetId !== 'productos') {
+      return okBarcodes.length;
+    }
+
+    const sheetBarcodes = [...new Set(okBarcodes.filter(Boolean))];
+    if (sheetBarcodes.length === 0) {
+      return okBarcodes.length;
+    }
+
+    const existing = await this.prisma.product.findMany({
+      where: {
+        organizationId: ctx.organizationId,
+        barcode: { in: sheetBarcodes },
+      },
+      select: { barcode: true },
+    });
+    const existingBarcodes = new Set(
+      existing
+        .map((product) => normalizeLookupKey(product.barcode ?? ''))
+        .filter(Boolean),
+    );
+    return okBarcodes.filter(
+      (barcode) =>
+        !barcode || !existingBarcodes.has(normalizeLookupKey(barcode)),
+    ).length;
   }
 
   private async processRow(
@@ -557,7 +688,11 @@ export class MultiSheetImportService implements OnModuleDestroy {
       );
     } catch (error) {
       recordProtectedDiagnostic(
-        { boundary: 'multi-sheet-import-row', jobId: job.id, row: row.rowIndex },
+        {
+          boundary: 'multi-sheet-import-row',
+          jobId: job.id,
+          row: row.rowIndex,
+        },
         error,
       );
       const mapped = this.mapCreationError(error, row.rowIndex, result.data);
@@ -603,6 +738,25 @@ export class MultiSheetImportService implements OnModuleDestroy {
     rowIndex: number,
     mappedData: Record<string, unknown>,
   ): RowError {
+    const responseMessage = (() => {
+      const getResponse = (error as { getResponse?: unknown }).getResponse;
+      if (typeof getResponse !== 'function') return '';
+      const response = (error as { getResponse: () => unknown }).getResponse();
+      const message =
+        response && typeof response === 'object' && 'message' in response
+          ? (response as { message?: unknown }).message
+          : undefined;
+      return typeof message === 'string' ? message : '';
+    })();
+    const messageText =
+      `${responseMessage} ${String(error instanceof Error ? error.message : '')}`.toLowerCase();
+    if (messageText.includes('plan limit')) {
+      return {
+        errorCode: 'PLAN_LIMIT_EXCEEDED',
+        message: 'Supera el limite del plan',
+        mappedData,
+      };
+    }
     if (error instanceof ConflictException) {
       const message = String(error.message ?? '').toLowerCase();
       if (message.includes('sku')) {
@@ -693,7 +847,9 @@ export class MultiSheetImportService implements OnModuleDestroy {
         planLimitMessage: sheet.planLimitMessage,
         roleRejected: sheet.roleRejected,
         roleRejectedMessage: sheet.roleRejectedMessage,
-        rowErrors: sheet.rowErrors.map((error) => this.toPublicRowError(job, error)),
+        rowErrors: sheet.rowErrors.map((error) =>
+          this.toPublicRowError(job, error),
+        ),
       })),
       errors: job.rowErrors.map((error) => this.toPublicRowError(job, error)),
       warnings: job.warnings.map((warning) => ({

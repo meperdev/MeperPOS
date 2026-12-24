@@ -61,13 +61,37 @@ function moduleQuery(
   };
 }
 
-function renderCard() {
-  return render(<OrganizationModulesCard organizationId="org-1" />);
+function renderCard(plan?: string) {
+  return render(
+    <OrganizationModulesCard organizationId="org-1" plan={plan} />,
+  );
 }
 
 describe("OrganizationModulesCard", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+  });
+
+  // Spec S10: electronic invoicing is a PRO-only feature; on BASIC the card
+  // says so instead of implying it can be switched on here.
+  it("shows electronic invoicing as available on the Profesional plan for a BASIC organization (S10)", () => {
+    mockUseOrganizationModules.mockReturnValue(moduleQuery());
+
+    renderCard("BASIC");
+
+    expect(
+      screen.getByText(/Disponible en el plan Profesional/),
+    ).toBeInTheDocument();
+  });
+
+  it("shows no plan notice when the plan is PRO (S10)", () => {
+    mockUseOrganizationModules.mockReturnValue(moduleQuery());
+
+    renderCard("PRO");
+
+    expect(
+      screen.queryByText(/Disponible en el plan Profesional/),
+    ).toBeNull();
   });
 
   it("summarizes every module the server reports, not just vehicles", () => {

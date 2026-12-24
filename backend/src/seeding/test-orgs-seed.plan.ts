@@ -2298,7 +2298,7 @@ function buildBasicPlan(now: Date, asOf: Date): TestOrgPlan {
           phone: '6044440102',
         },
       ],
-      cashRegisters: ['Caja Principal'],
+      cashRegisters: ['Caja Principal', 'Caja Secundaria'],
     },
     users,
     categories: buildCategories(products),
@@ -2701,6 +2701,14 @@ function assertPlanLimits(plan: TestOrgPlan): void {
   if (limits.maxCustomers > 0 && plan.customers.length > limits.maxCustomers) {
     throw new Error(
       `${plan.organization.slug} exceeds the ${plan.organization.plan} plan limit for customers`,
+    );
+  }
+  if (
+    limits.maxLocations > 0 &&
+    plan.organization.locations.length > limits.maxLocations
+  ) {
+    throw new Error(
+      `${plan.organization.slug} exceeds the ${plan.organization.plan} plan limit for locations`,
     );
   }
   if (

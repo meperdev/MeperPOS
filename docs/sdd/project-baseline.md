@@ -355,7 +355,7 @@ Nota [FACT]: **`products-search.controller.ts` es código muerto no registrado**
 - [FACT] Roles: `OrgRole` OWNER/ADMIN/MEMBER/CASHIER/INVENTORY_USER (+ SuperAdmin como flag `User.isSuperAdmin`, no enum). OWNER se mapea legacy a ADMIN en validateUser.
 - [FACT] Jerarquía en RolesGuard: OWNER→[OWNER,ADMIN,MEMBER,CASHIER]; ADMIN→[ADMIN,MEMBER,CASHIER]; MEMBER→[MEMBER,CASHIER].
 - [FACT] Enforcement: decoradores `@Roles` por ruta/controller; scoping de datos por servicio (sales por rol; resto org-scoped); `OrganizationStatusGuard` bloquea escrituras a orgs SUSPENDED; `OrganizationRequiredGuard` exige orgId salvo SuperAdmin; `AdminOrganizationInterceptor` permite a SuperAdmin impersonar org por header.
-- [FACT] Plan limits: `@PlanLimit(type)` + PlanLimitGuard; BASIC max 3 users/100 products/50 customers/1 cash-register; PRO ilimitado + `hasForceClose`.
+- [FACT] Plan limits: `@PlanLimit(type)` + PlanLimitGuard; BASIC max 5 users/1000 products/unlimited customers/2 cash-registers/1 site; PRO unlimited except 3 sites + `hasForceClose`.
 - [FACT] `docs/authorization-matrix.md` (viviente) + CI (`matrix-coverage.spec.ts`) contra OpenAPI; `docs/url-identifier-policy.md` documenta que los IDs en URL nunca son authz.
 
 ---

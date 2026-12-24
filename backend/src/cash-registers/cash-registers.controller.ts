@@ -6,6 +6,7 @@ import {
   Delete,
   Body,
   Param,
+  Query,
   UseGuards,
   UseInterceptors,
 } from '@nestjs/common';
@@ -42,9 +43,12 @@ export class CashRegistersController {
 
   @Get()
   @Roles(OrgRole.ADMIN)
-  @ApiOperation({ summary: 'Get all cash registers' })
-  findAll(@CurrentUser() user: RequestUser) {
-    return this.cashRegistersService.findAll(user.organizationId);
+  @ApiOperation({ summary: 'Get all cash registers, optionally of one site' })
+  findAll(
+    @CurrentUser() user: RequestUser,
+    @Query('locationId') locationId?: string,
+  ) {
+    return this.cashRegistersService.findAll(user.organizationId, locationId);
   }
 
   @Get(':id')

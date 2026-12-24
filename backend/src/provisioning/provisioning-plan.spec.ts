@@ -19,7 +19,7 @@ import type {
  * plan describes, so every security rule lives here and is testable offline.
  *
  * Precedence is fixed and explicit:
- *   1. email presence
+ *   1. email presence and format (the login `@IsEmail()` contract)
  *   2. explicit reset (SUPERADMIN_RESET_PASSWORD): the target must exist and
  *      already be a SuperAdmin, and SUPERADMIN_PROMOTE must not also be set,
  *      then the password source and the password rules apply
@@ -62,6 +62,34 @@ describe('production provisioning plan (criterion #2)', () => {
         planProvisioning({ email, password: validPassword }),
       );
       expect(plan.code).toBe('MISSING_SUPERADMIN_EMAIL');
+    }
+  });
+
+  it('refuses an email that cannot satisfy the login email format', () => {
+    // S-08: 'admin' would bootstrap an account that @IsEmail() at login
+    // rejects, so the run must refuse instead of reporting success.
+    for (const email of [
+      'admin',
+      'owner@meperpos',
+      'owner@',
+      '@meperpos.com',
+      'owner meperpos.com',
+      'owner@@meperpos.com',
+      'owner@.com',
+      // S8: shapes the old regex accepted but the login `@IsEmail()`
+      // validator rejects — provisioning must refuse exactly those too,
+      // because an account created for them could never sign in.
+      'a@c..co',
+      'a..b@c.co',
+      'owner@-c.co',
+      'owner@c-.co',
+      'a@127.0.0.1',
+      'a@[127.0.0.1]',
+    ]) {
+      const plan = asRefusal(
+        planProvisioning({ email, password: validPassword }),
+      );
+      expect(plan.code).toBe('INVALID_SUPERADMIN_EMAIL');
     }
   });
 
@@ -283,6 +311,70 @@ describe('production provisioning plan (criterion #2)', () => {
     }
     expect(plan.userId).toBe(existingUser.id);
     expect(plan.email).toBe(validEmail);
+    expect(plan.reactivateAccount).toBe(false);
+  });
+
+  it('reactivates an inactive account when promoting it', () => {
+    // S-08: login rejects inactive accounts before the SuperAdmin bypass,
+    // so promoting without reactivating would report success for an
+    // account that still cannot sign in.
+    const plan = planProvisioning({
+      email: validEmail,
+      password: validPassword,
+      existingUser: {
+        id: 'user-2',
+        email: validEmail,
+        isSuperAdmin: false,
+        active: false,
+      },
+      promoteExistingUser: true,
+    });
+
+    expect(plan.action).toBe('promote');
+    if (plan.action !== 'promote') {
+      throw new Error('unreachable');
+    }
+    expect(plan.reactivateAccount).toBe(true);
+  });
+
+  it('reactivates an inactive SuperAdmin instead of reporting a noop success', () => {
+    const plan = planProvisioning({
+      email: validEmail,
+      existingUser: {
+        id: 'user-1',
+        email: validEmail,
+        isSuperAdmin: true,
+        active: false,
+      },
+    });
+
+    expect(plan.action).toBe('promote');
+    if (plan.action !== 'promote') {
+      throw new Error('unreachable');
+    }
+    expect(plan.reactivateAccount).toBe(true);
+  });
+
+  it('refuses a password reset for an inactive SuperAdmin', () => {
+    // A reset alone would leave the account inactive: success must not be
+    // reported for an account that still cannot sign in. Reactivate first
+    // by re-running the bootstrap without the reset opt-in.
+    const plan = asRefusal(
+      planProvisioning({
+        email: validEmail,
+        password: validPassword,
+        existingUser: {
+          id: 'user-1',
+          email: validEmail,
+          isSuperAdmin: true,
+          active: false,
+        },
+        resetPassword: true,
+      }),
+    );
+
+    expect(plan.code).toBe('RESET_TARGET_INACTIVE');
+    expect(plan.reason).toContain('inactive');
   });
 
   it('resets the password of an existing SuperAdmin only on explicit opt-in', () => {

@@ -1,6 +1,8 @@
 import type { Prisma } from '@prisma/client';
+import { ForbiddenException } from '@nestjs/common';
 import { ImportsService } from './imports.service';
 import { ProductsService } from '../products/products.service';
+import { createAlwaysAllowPlanLimitStub } from '../testing/plan-limit-stub';
 import * as ExcelJS from 'exceljs';
 import * as protectedDiagnostics from '../common/errors/protected-diagnostics';
 
@@ -43,6 +45,7 @@ describe('ImportsService', () => {
   let service: ImportsService;
   let prisma: any;
   let productsService: { create: jest.Mock };
+  let planLimits: { getLimitStatus: jest.Mock; invalidateCache: jest.Mock };
 
   beforeEach(() => {
     prisma = {
@@ -62,12 +65,192 @@ describe('ImportsService', () => {
       },
     };
     productsService = { create: jest.fn().mockResolvedValue(undefined) };
-    service = new ImportsService(prisma, productsService as never);
+    planLimits = {
+      getLimitStatus: jest
+        .fn()
+        .mockResolvedValue({ current: 0, limit: -1, exceeded: false }),
+      invalidateCache: jest.fn(),
+    };
+    service = new ImportsService(
+      prisma,
+      productsService as never,
+      planLimits as never,
+    );
   });
 
   async function flush() {
     await new Promise((resolve) => setTimeout(resolve, 0));
   }
+
+  it('rejects the whole import before writing anything when it would exceed the product quota', async () => {
+    planLimits.getLimitStatus.mockResolvedValue({
+      current: 99,
+      limit: 100,
+      exceeded: false,
+    });
+    const buffer = await buildXlsxBuffer([
+      ['Pan', 'PAN-1', 5000, '', 10, '', 0, ''],
+      ['Otro', 'OTRO-1', 6000, '', 5, '', 0, ''],
+    ]);
+
+    await expect(
+      service.startProductsImport(makeFile(buffer), 'user-1', 'org-1'),
+    ).rejects.toBeInstanceOf(ForbiddenException);
+    expect(planLimits.getLimitStatus).toHaveBeenCalledWith('products', 'org-1');
+    expect(productsService.create).not.toHaveBeenCalled();
+    expect(prisma.category.create).not.toHaveBeenCalled();
+  });
+
+  it('accepts a file whose duplicate, invalid and skipped rows push the raw count over the limit but whose real creates fit', async () => {
+    planLimits.getLimitStatus.mockResolvedValue({
+      current: 99,
+      limit: 100,
+      exceeded: false,
+    });
+    const buffer = await buildXlsxBuffer([
+      ['Pan', 'PAN-1', 5000, '', 10, '', 0, ''],
+      ['Otro', 'PAN-1', 6000, '', 5, '', 0, ''],
+      ['Mal', 'MAL-1', '', '', 10, '', 0, ''],
+      ['', 'SKIP-1', 5000, '', 10, '', 0, ''],
+    ]);
+
+    const started = await service.startProductsImport(
+      makeFile(buffer),
+      'user-1',
+      'org-1',
+    );
+    await flush();
+
+    expect(productsService.create).toHaveBeenCalledTimes(1);
+    const status = service.getImportStatus(started.jobId, 'user-1');
+    expect(status.status).toBe('COMPLETED');
+    expect(status.importedCount).toBe(1);
+    expect(status.skippedCount).toBe(1);
+    expect(status.errors.map((error) => error.code)).toEqual([
+      'DUPLICATE_SKU_FILE',
+      'INVALID_PRICE',
+    ]);
+  });
+
+  it('does not count DB SKU, DB barcode or in-file barcode duplicates in the gate', async () => {
+    planLimits.getLimitStatus.mockResolvedValue({
+      current: 99,
+      limit: 100,
+      exceeded: false,
+    });
+    prisma.product.findMany.mockResolvedValue([
+      { sku: 'EXISTING-1', barcode: 'BC-EXIST' },
+    ]);
+    const buffer = await buildXlsxBuffer([
+      ['Dup Sku', 'EXISTING-1', 5000, '', 10, '', 0, ''],
+      ['Dup Barcode', 'NEW-1', 5000, '', 10, '', 0, 'BC-EXIST'],
+      ['Real', 'NEW-2', 5000, '', 10, '', 0, 'BC-NEW'],
+      ['Dup In-File Barcode', 'NEW-3', 5000, '', 10, '', 0, 'BC-NEW'],
+    ]);
+
+    const started = await service.startProductsImport(
+      makeFile(buffer),
+      'user-1',
+      'org-1',
+    );
+    await flush();
+
+    expect(productsService.create).toHaveBeenCalledTimes(1);
+    const status = service.getImportStatus(started.jobId, 'user-1');
+    expect(status.status).toBe('COMPLETED');
+    expect(status.importedCount).toBe(1);
+    expect(status.errors.map((error) => error.code)).toEqual([
+      'DUPLICATE_SKU_DB',
+      'DUPLICATE_BARCODE_DB',
+      'DUPLICATE_BARCODE_FILE',
+    ]);
+  });
+
+  it('rejects the whole file when a stale low cached count hides a full quota', async () => {
+    let cachedCurrent = 0;
+    planLimits.invalidateCache.mockImplementation(() => {
+      cachedCurrent = 100;
+    });
+    planLimits.getLimitStatus.mockImplementation(() =>
+      Promise.resolve({
+        current: cachedCurrent,
+        limit: 100,
+        exceeded: cachedCurrent >= 100,
+      }),
+    );
+    const buffer = await buildXlsxBuffer([
+      ['Pan', 'PAN-1', 5000, '', 10, '', 0, ''],
+      ['Otro', 'PAN-2', 6000, '', 5, '', 0, ''],
+    ]);
+
+    let caught: any;
+    try {
+      await service.startProductsImport(makeFile(buffer), 'user-1', 'org-1');
+    } catch (error) {
+      caught = error;
+    }
+
+    expect(caught).toBeInstanceOf(ForbiddenException);
+    expect(caught.getResponse()).toMatchObject({
+      message: 'Plan limit exceeded for products',
+      limit: 100,
+      current: 100,
+      exceeded: true,
+      type: 'products',
+    });
+    expect(productsService.create).not.toHaveBeenCalled();
+    expect(prisma.category.create).not.toHaveBeenCalled();
+  });
+
+  it('accepts an import when a stale high cached count overstates the current products', async () => {
+    let cachedCurrent = 100;
+    planLimits.invalidateCache.mockImplementation(() => {
+      cachedCurrent = 99;
+    });
+    planLimits.getLimitStatus.mockImplementation(() =>
+      Promise.resolve({
+        current: cachedCurrent,
+        limit: 100,
+        exceeded: cachedCurrent >= 100,
+      }),
+    );
+    const buffer = await buildXlsxBuffer([
+      ['Pan', 'PAN-1', 5000, '', 10, '', 0, ''],
+    ]);
+
+    const started = await service.startProductsImport(
+      makeFile(buffer),
+      'user-1',
+      'org-1',
+    );
+    await flush();
+
+    expect(productsService.create).toHaveBeenCalledTimes(1);
+    const status = service.getImportStatus(started.jobId, 'user-1');
+    expect(status.status).toBe('COMPLETED');
+    expect(status.importedCount).toBe(1);
+    expect(status.errorCount).toBe(0);
+  });
+
+  it('imports under the product quota (previous behaviour preserved)', async () => {
+    planLimits.getLimitStatus.mockResolvedValue({
+      current: 98,
+      limit: 100,
+      exceeded: false,
+    });
+    const buffer = await buildXlsxBuffer([
+      ['Pan', 'PAN-OK', 5000, '', 10, '', 0, ''],
+    ]);
+    const started = await service.startProductsImport(
+      makeFile(buffer),
+      'user-1',
+      'org-1',
+    );
+    await flush();
+    expect(productsService.create).toHaveBeenCalledTimes(1);
+    const status = service.getImportStatus(started.jobId, 'user-1');
+    expect(status.importedCount).toBe(1);
+  });
 
   it('imports a product and returns a sheet-aware job status', async () => {
     const buffer = await buildXlsxBuffer([
@@ -150,6 +333,130 @@ describe('ImportsService', () => {
     expect(status.errors[0].sheetId).toBe('productos');
   });
 
+  it('reports PLAN_LIMIT_EXCEEDED on the row when a retry arrives at a full quota and creates nothing', async () => {
+    planLimits.getLimitStatus.mockResolvedValue({
+      current: 0,
+      limit: 100,
+      exceeded: false,
+    });
+    const buffer = await buildXlsxBuffer([
+      ['Pan', 'PAN-1', '', '', 10, '', 0, ''],
+    ]);
+    const started = await service.startProductsImport(
+      makeFile(buffer),
+      'user-1',
+      'org-1',
+    );
+    await flush();
+
+    let status = service.getImportStatus(started.jobId, 'user-1');
+    expect(status.errors[0].code).toBe('INVALID_PRICE');
+
+    planLimits.getLimitStatus.mockResolvedValue({
+      current: 100,
+      limit: 100,
+      exceeded: true,
+    });
+    status = await service.retryImportRow(started.jobId, 'user-1', {
+      rowIndex: status.errors[0].row,
+      correctedData: { salePrice: 5000 },
+    });
+
+    expect(productsService.create).not.toHaveBeenCalled();
+    expect(status.status).toBe('COMPLETED');
+    expect(status.importedCount).toBe(0);
+    expect(status.errorCount).toBe(1);
+    expect(status.errors[0]).toMatchObject({
+      row: 2,
+      code: 'PLAN_LIMIT_EXCEEDED',
+      message: 'Supera el limite del plan',
+      retried: true,
+      retriedSuccess: false,
+    });
+    expect(status.sheets[0].rowErrors?.[0]).toMatchObject({
+      code: 'PLAN_LIMIT_EXCEEDED',
+      message: 'Supera el limite del plan',
+      retriedSuccess: false,
+    });
+  });
+
+  it('maps a plan-limit throw from create to a PLAN_LIMIT_EXCEEDED row error', async () => {
+    productsService.create.mockRejectedValue(
+      new ForbiddenException({
+        message: 'Plan limit exceeded for products',
+        limit: 100,
+        current: 100,
+        exceeded: true,
+        type: 'products',
+      }),
+    );
+    const buffer = await buildXlsxBuffer([
+      ['Pan', 'PAN-1', 5000, '', 10, '', 0, ''],
+    ]);
+
+    const started = await service.startProductsImport(
+      makeFile(buffer),
+      'user-1',
+      'org-1',
+    );
+    await flush();
+
+    const status = service.getImportStatus(started.jobId, 'user-1');
+    expect(status.status).toBe('COMPLETED');
+    expect(status.importedCount).toBe(0);
+    expect(status.errorCount).toBe(1);
+    expect(status.errors[0]).toMatchObject({
+      row: 2,
+      code: 'PLAN_LIMIT_EXCEEDED',
+      message: 'Supera el limite del plan',
+    });
+    expect(status.sheets[0].rowErrors?.[0]).toMatchObject({
+      code: 'PLAN_LIMIT_EXCEEDED',
+      message: 'Supera el limite del plan',
+    });
+  });
+
+  it('maps a plan-limit throw from create on retry to a PLAN_LIMIT_EXCEEDED row error', async () => {
+    const buffer = await buildXlsxBuffer([
+      ['Pan', 'PAN-1', '', '', 10, '', 0, ''],
+    ]);
+    const started = await service.startProductsImport(
+      makeFile(buffer),
+      'user-1',
+      'org-1',
+    );
+    await flush();
+
+    let status = service.getImportStatus(started.jobId, 'user-1');
+    expect(status.errors[0].code).toBe('INVALID_PRICE');
+
+    productsService.create.mockRejectedValue(
+      new ForbiddenException({
+        message: 'Plan limit exceeded for products',
+        limit: 100,
+        current: 100,
+        exceeded: true,
+        type: 'products',
+      }),
+    );
+    status = await service.retryImportRow(started.jobId, 'user-1', {
+      rowIndex: status.errors[0].row,
+      correctedData: { salePrice: 5000 },
+    });
+
+    expect(productsService.create).toHaveBeenCalledTimes(1);
+    expect(status.status).toBe('COMPLETED');
+    expect(status.importedCount).toBe(0);
+    expect(status.errorCount).toBe(1);
+    expect(status.errors[0]).toMatchObject({
+      row: 2,
+      code: 'PLAN_LIMIT_EXCEEDED',
+      message: 'Supera el limite del plan',
+      retried: true,
+      retriedSuccess: false,
+    });
+  });
+
   it('sanitizes unexpected row creation diagnostics in status and events', async () => {
     const marker = 'sensitive-products-db-marker';
     productsService.create.mockRejectedValueOnce(new Error(marker));
@@ -157,7 +464,9 @@ describe('ImportsService', () => {
       protectedDiagnostics,
       'recordProtectedDiagnostic',
     );
-    const buffer = await buildXlsxBuffer([['Pan', 'PAN-1', 5000, '', 10, '', 0, '']]);
+    const buffer = await buildXlsxBuffer([
+      ['Pan', 'PAN-1', 5000, '', 10, '', 0, ''],
+    ]);
 
     const started = await service.startProductsImport(
       makeFile(buffer),
@@ -177,7 +486,9 @@ describe('ImportsService', () => {
     });
     expect(status.errors[0]).not.toHaveProperty('rawData');
     expect(status.errors[0]).not.toHaveProperty('mappedData');
-    expect(status.recentEvents.every((event) => !event.message.includes(marker))).toBe(true);
+    expect(
+      status.recentEvents.every((event) => !event.message.includes(marker)),
+    ).toBe(true);
     expect(recordDiagnostic).toHaveBeenCalledWith(
       expect.objectContaining({ jobId: started.jobId, row: 2 }),
       expect.any(Error),
@@ -193,10 +504,20 @@ describe('ImportsService', () => {
     (service as any).parseFile = jest.fn().mockRejectedValue(new Error(marker));
 
     await expect(
-      service.startProductsImport(makeFile(Buffer.from('invalid')), 'user-1', 'org-1', 'request-products-2'),
-    ).rejects.toMatchObject({ message: 'The import file could not be processed' });
+      service.startProductsImport(
+        makeFile(Buffer.from('invalid')),
+        'user-1',
+        'org-1',
+        'request-products-2',
+      ),
+    ).rejects.toMatchObject({
+      message: 'The import file could not be processed',
+    });
     expect(recordDiagnostic).toHaveBeenCalledWith(
-      expect.objectContaining({ boundary: 'product-import-parser', requestId: 'request-products-2' }),
+      expect.objectContaining({
+        boundary: 'product-import-parser',
+        requestId: 'request-products-2',
+      }),
       expect.any(Error),
     );
   });
@@ -321,9 +642,16 @@ describe('Product opening — atomic stock and kárdex', () => {
     productsService = new ProductsService(
       prisma as never,
       {} as never,
-      { invalidateCache } as never,
+      {
+        invalidateCache,
+        assertCanCreateWithinTx: jest.fn().mockResolvedValue(undefined),
+      } as never,
     );
-    service = new ImportsService(prisma as never, productsService);
+    service = new ImportsService(
+      prisma as never,
+      productsService,
+      createAlwaysAllowPlanLimitStub(),
+    );
   });
 
   it('commits the product, the trigger-opened site row and the opening PURCHASE', async () => {

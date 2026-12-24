@@ -2,6 +2,10 @@ import { Injectable, Logger, NotFoundException } from '@nestjs/common';
 import type { WhatsAppIdentity } from '@prisma/client';
 import { createHash, randomInt } from 'crypto';
 import { PrismaService } from '../prisma/prisma.service';
+import {
+  assertPlanFeatureAvailable,
+  isPlanFeatureAvailable,
+} from '../settings/plan-features';
 
 /**
  * A code the administrator has to read from the web app and type on a phone:
@@ -45,6 +49,14 @@ const isUniqueViolation = (error: unknown): boolean =>
   error !== null &&
   (error as { code?: unknown }).code === 'P2002';
 
+/**
+ * Rollback signal, never an API error: thrown inside the claim transaction
+ * when the challenge's organization is not on a plan with WhatsApp, so the
+ * challenge consumption is undone with the transaction and `consume`
+ * answers the same null as every other rejection (spec S10).
+ */
+class LinkPlanNotAvailable extends Error {}
+
 /** What a caller may know about its own identities; no user or org leakage. */
 export interface WhatsAppIdentityView {
   id: string;
@@ -77,6 +89,15 @@ export class WhatsAppIdentityService {
     userId: string,
     organizationId: string,
   ): Promise<{ code: string; expiresAt: Date }> {
+    // Spec S10: linking a WhatsApp number is PRO-only. The rejection happens
+    // before any challenge row is touched, so a BASIC organization stores
+    // nothing here.
+    const organization = await this.prisma.organization.findUnique({
+      where: { id: organizationId },
+      select: { plan: true },
+    });
+    assertPlanFeatureAvailable(organization?.plan, 'whatsapp');
+
     const code = generateLinkCode();
     const codeHash = hashLinkCode(code);
 
@@ -110,6 +131,7 @@ export class WhatsAppIdentityService {
     try {
       return await this.claim(codeHash, phone);
     } catch (error) {
+      if (error instanceof LinkPlanNotAvailable) return null;
       if (!isUniqueViolation(error)) throw error;
       // Two live codes for the same phone raced on the phone unique key: the
       // winner created the row, so the loser takes the update path. Retrying is
@@ -117,6 +139,7 @@ export class WhatsAppIdentityService {
       try {
         return await this.claim(codeHash, phone);
       } catch (retryError) {
+        if (retryError instanceof LinkPlanNotAvailable) return null;
         if (!isUniqueViolation(retryError)) throw retryError;
         this.logger.warn({
           event: 'whatsapp_identity',
@@ -157,6 +180,23 @@ export class WhatsAppIdentityService {
         select: { userId: true, organizationId: true },
       });
       if (!challenge) return null;
+
+      // Spec S10: WhatsApp is PRO-only, and a challenge issued while PRO
+      // must not link anything once the organization is on BASIC. The
+      // check runs inside the claim transaction, after the conditional
+      // consumption and before the identity write: throwing rolls the
+      // consumption back, so a BASIC organization writes nothing at all.
+      const organization = await tx.organization.findUnique({
+        where: { id: challenge.organizationId },
+        select: { plan: true },
+      });
+      if (!isPlanFeatureAvailable(organization?.plan, 'whatsapp')) {
+        this.logger.warn({
+          event: 'whatsapp_identity',
+          outcome: 'link_rejected',
+        });
+        throw new LinkPlanNotAvailable();
+      }
 
       // The challenge decides who this phone becomes: it is bound to the user
       // who authenticated in the web app, never to whoever holds the phone. An

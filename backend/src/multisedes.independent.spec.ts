@@ -15,12 +15,16 @@ import { ReceiptsService } from './receipts/receipts.service';
 import { LoansService } from './loans/loans.service';
 import { UsersService } from './users/users.service';
 import { PurchaseOrdersService } from './purchase-orders/purchase-orders.service';
+import { createAlwaysAllowPlanLimitStub } from './testing/plan-limit-stub';
 
 const url = process.env.MULTI_VERIFY_URL;
 (url ? describe : describe.skip)('Independent multisedes release', () => {
   const db = new PrismaClient({ datasourceUrl: url });
   const seq = new SequenceService();
-  const sites = new LocationsService(db as never);
+  const sites = new LocationsService(
+    db as never,
+    createAlwaysAllowPlanLimitStub(),
+  );
   const sales = new SalesService(
     db as never,
     new CacheService(),
@@ -36,12 +40,16 @@ const url = process.env.MULTI_VERIFY_URL;
     {} as never,
     { sendText: jest.fn() } as never,
   );
-  const products = new ProductsService(db as never, {} as never, {} as never);
+  const products = new ProductsService(
+    db as never,
+    {} as never,
+    createAlwaysAllowPlanLimitStub(),
+  );
   const loans = new LoansService(db as never, seq);
   const po = new PurchaseOrdersService(db as never, seq);
   const users = new UsersService(
     db as never,
-    { invalidateCache: () => {} } as never,
+    createAlwaysAllowPlanLimitStub(),
     {} as never,
   );
   afterAll(() => db.$disconnect());

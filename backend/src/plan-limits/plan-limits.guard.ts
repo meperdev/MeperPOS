@@ -29,11 +29,9 @@ export class PlanLimitGuard implements CanActivate {
     const request = context.switchToHttp().getRequest();
     const user = request.user;
 
-    // SuperAdmin bypass
-    if (user?.isSuperAdmin || user?.role === 'SUPER_ADMIN') {
-      return true;
-    }
-
+    // S4: a SuperAdmin creating inside an organization respects that
+    // organization's plan quota like any other actor. Only a request with
+    // no organization scope at all bypasses (non-organization routes).
     const organizationId = user?.organizationId;
 
     if (!organizationId) {

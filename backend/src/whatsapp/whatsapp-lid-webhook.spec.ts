@@ -134,6 +134,9 @@ function makePrisma() {
       findUnique: jest.fn(),
     },
     whatsAppIdentity: { upsert: jest.fn() },
+    organization: {
+      findUnique: jest.fn().mockResolvedValue({ plan: 'PRO' }),
+    },
   };
   return {
     tx,
@@ -161,7 +164,7 @@ function makePrisma() {
     },
     user: { findFirst: jest.fn().mockResolvedValue({ id: 'user' }) },
     organization: {
-      findFirst: jest.fn().mockResolvedValue({ status: 'ACTIVE' }),
+      findFirst: jest.fn().mockResolvedValue({ status: 'ACTIVE', plan: 'PRO' }),
     },
     $transaction: jest.fn((fn: (client: typeof tx) => Promise<unknown>) =>
       fn(tx),

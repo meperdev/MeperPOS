@@ -36,7 +36,7 @@ class FakeAuth implements CanActivate {
   }
 }
 
-function fakePrisma() {
+function fakePrisma(plans: Record<string, string> = {}) {
   return {
     whatsAppConnection: {
       findMany: jest.fn().mockResolvedValue([]),
@@ -45,6 +45,12 @@ function fakePrisma() {
     whatsAppDelivery: { findMany: jest.fn().mockResolvedValue([]) },
     whatsAppIdentity: { findMany: jest.fn().mockResolvedValue([]) },
     organizationUser: { findMany: jest.fn().mockResolvedValue([]) },
+    // Spec S10: every organization is PRO unless the test says otherwise.
+    organization: {
+      findUnique: jest.fn(({ where }: { where: { id: string } }) =>
+        Promise.resolve({ plan: plans[where.id] ?? 'PRO' }),
+      ),
+    },
   };
 }
 
@@ -423,6 +429,33 @@ describe('WhatsApp delivery boundary', () => {
         organizationId: 'org-a',
         phone: '573001112233',
       });
+    } finally {
+      await app.close();
+    }
+  });
+
+  // Spec S10: sending the daily report now is a WhatsApp activation action;
+  // a BASIC organization gets the stable plan-feature 403 and nothing sends.
+  it('rejects sending the report now for a BASIC organization with the plan-feature 403 (S10)', async () => {
+    const identities = fakeIdentities([VERIFIED_ADMIN]);
+    const deliveries = fakeDeliveries();
+    const { app } = await build(
+      fakePrisma({ 'org-a': 'BASIC' }),
+      identities,
+      deliveries,
+    );
+    try {
+      const response = await request(app.getHttpServer())
+        .post('/whatsapp/deliveries/report')
+        .set(auth('ADMIN', 'org-a'));
+
+      expect(response.status).toBe(403);
+      expect(response.body).toMatchObject({
+        feature: 'whatsapp',
+        plan: 'BASIC',
+        exceeded: true,
+      });
+      expect(deliveries.onDemand).not.toHaveBeenCalled();
     } finally {
       await app.close();
     }

@@ -157,6 +157,7 @@ function setup(
     connectionOrganizationId?: string | null;
     identities?: IdentityRow[];
     memberships?: MembershipRow[];
+    plans?: Record<string, string>;
     generate?: jest.Mock;
     sendFile?: jest.Mock;
   } = {},
@@ -340,6 +341,20 @@ function setup(
                 where.role.in.includes(row.role),
             ),
           ),
+      ),
+    },
+    // Spec S10: every organization is PRO unless the test says otherwise.
+    organization: {
+      findUnique: jest.fn(({ where }: { where: { id: string } }) =>
+        Promise.resolve({ plan: options.plans?.[where.id] ?? 'PRO' }),
+      ),
+      findMany: jest.fn(({ where }: { where: { id: { in: string[] } } }) =>
+        Promise.resolve(
+          where.id.in.map((id) => ({
+            id,
+            plan: options.plans?.[id] ?? 'PRO',
+          })),
+        ),
       ),
     },
     $transaction: jest.fn(() => {
@@ -705,6 +720,20 @@ describe('WhatsAppDeliveryService', () => {
       } finally {
         spies.forEach((spy) => spy.mockRestore());
       }
+    });
+
+    // Spec S10: the daily report is PRO-only. A BASIC organization with a
+    // verified administrator still gets no scheduled send and no row.
+    it('sends nothing to a BASIC organization even with a verified administrator (S10)', async () => {
+      const { service, sender, rows } = setup({
+        plans: { [ORGANIZATION_ID]: 'BASIC' },
+      });
+
+      await expect(
+        service.scheduled(COMMERCIAL_CONNECTION_ID, REPORT_DAY),
+      ).resolves.toEqual({ status: 'no_identity' });
+      expect(sender.sendFile).not.toHaveBeenCalled();
+      expect(rows).toHaveLength(0);
     });
 
     it('never sends figures to a verified non-administrator identity', async () => {
@@ -1090,6 +1119,20 @@ describe('WhatsAppDeliveryService', () => {
         kind: 'ON_DEMAND',
         status: 'SENT',
       });
+    });
+
+    // Spec S10: the on-demand report is PRO-only too — a BASIC organization
+    // gets the no-identity outcome, no row and no provider call.
+    it('sends nothing on demand to a BASIC organization (S10)', async () => {
+      const { service, sender, rows } = setup({
+        plans: { [ORGANIZATION_ID]: 'BASIC' },
+      });
+
+      await expect(service.onDemand(context)).resolves.toEqual({
+        status: 'no_identity',
+      });
+      expect(sender.sendFile).not.toHaveBeenCalled();
+      expect(rows).toHaveLength(0);
     });
 
     it('allows a second on-demand report on the same day', async () => {

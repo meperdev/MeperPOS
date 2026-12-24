@@ -2,10 +2,12 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 
-const { statusMock, limitsMock, paymentsMock } = vi.hoisted(() => ({
+const { statusMock, limitsMock, paymentsMock, registerMutateMock, toastErrorMock } = vi.hoisted(() => ({
   statusMock: vi.fn(),
   limitsMock: vi.fn(),
   paymentsMock: vi.fn(),
+  registerMutateMock: vi.fn(),
+  toastErrorMock: vi.fn(),
 }));
 
 const statusRefetchMock = vi.fn();
@@ -16,7 +18,7 @@ vi.mock("@/hooks/useBilling", () => ({
   useBillingStatus: () => statusMock(),
   useBillingPayments: () => paymentsMock(),
   useRegisterPayment: () => ({
-    mutateAsync: vi.fn(),
+    mutateAsync: registerMutateMock,
     isPending: false,
   }),
 }));
@@ -40,7 +42,7 @@ vi.mock("@/contexts/AuthContext", () => ({
 vi.mock("@/contexts/ToastContext", () => ({
   useToast: () => ({
     success: vi.fn(),
-    error: vi.fn(),
+    error: toastErrorMock,
     info: vi.fn(),
   }),
 }));
@@ -52,6 +54,8 @@ const statusData = {
   plan: "PRO" as const,
   status: "ACTIVE" as const,
   trialEndsAt: null,
+  paidUntil: null,
+  planPrice: null as number | null,
   billingStatus: "PAID" as const,
 };
 
@@ -60,6 +64,8 @@ const limitsData = {
   limits: [
     { type: "users" as const, current: 2, limit: 5, exceeded: false, warningAt: 4 },
     { type: "products" as const, current: 3, limit: 10, exceeded: false, warningAt: 8 },
+    { type: "customers" as const, current: 123, limit: -1, exceeded: false, warningAt: 0 },
+    { type: "locations" as const, current: 1, limit: 3, exceeded: false, warningAt: 2 },
   ],
 };
 
@@ -102,6 +108,8 @@ function mockQueries(
   limits: QueryState = okState(limitsData),
   payments: QueryState = okState(paymentsData),
 ) {
+  registerMutateMock.mockReset();
+  toastErrorMock.mockReset();
   statusRefetchMock.mockReset();
   limitsRefetchMock.mockReset();
   paymentsRefetchMock.mockReset();
@@ -142,6 +150,16 @@ describe("Billing settings page", () => {
     expect(
       screen.getByRole("button", { name: "Registrar pago" }),
     ).toBeInTheDocument();
+  });
+
+  it("shows the sites usage bar and Ilimitado for an unlimited limit (S9)", () => {
+    mockQueries();
+    render(<BillingSettingsPage />);
+
+    expect(screen.getByText("Sedes")).toBeInTheDocument();
+    expect(screen.getByText("1 / 3")).toBeInTheDocument();
+    expect(screen.getByText("Clientes")).toBeInTheDocument();
+    expect(screen.getByText("Ilimitado")).toBeInTheDocument();
   });
 
   it("shows a limits error card when only plan-limits fail while plan and payments still render (S9)", async () => {
@@ -219,5 +237,161 @@ describe("Billing settings page", () => {
     ).toBeNull();
     expect(screen.getByText("Profesional")).toBeInTheDocument();
     expect(screen.getByText("Activo")).toBeInTheDocument();
+  });
+
+  it("shows the downgrade banner only for BASIC with a real flag set (S5)", () => {
+    mockQueries(
+      okState({
+        ...statusData,
+        plan: "BASIC" as const,
+        settings: {
+          downgradeFlags: {
+            usersOverLimit: true,
+            cashRegistersDisabled: ["cr-2", "cr-3"],
+          },
+        },
+      }),
+      okState(limitsData),
+      okState(paymentsData),
+    );
+    render(<BillingSettingsPage />);
+
+    expect(screen.getByText("Ajuste de plan requerido")).toBeInTheDocument();
+    expect(screen.getByText(/2 caja\(s\) excedentes deshabilitadas/)).toBeInTheDocument();
+  });
+
+  it("hides the downgrade banner on PRO even when flags persist (S5)", () => {
+    mockQueries(
+      okState({
+        ...statusData,
+        settings: {
+          downgradeFlags: { cashRegistersDisabled: ["cr-2"] },
+        },
+      }),
+      okState(limitsData),
+      okState(paymentsData),
+    );
+    render(<BillingSettingsPage />);
+
+    expect(screen.queryByText("Ajuste de plan requerido")).toBeNull();
+  });
+
+  it("hides the downgrade banner on BASIC when no flag is actually set (S5)", () => {
+    mockQueries(
+      okState({
+        ...statusData,
+        plan: "BASIC" as const,
+        settings: {
+          downgradeFlags: {
+            usersOverLimit: false,
+            productsOverLimit: false,
+            customersOverLimit: false,
+            cashRegistersDisabled: [],
+          },
+        },
+      }),
+      okState(limitsData),
+      okState(paymentsData),
+    );
+    render(<BillingSettingsPage />);
+
+    expect(screen.queryByText("Ajuste de plan requerido")).toBeNull();
+  });
+
+  it("shows the plan price as pending while it is null (S3)", () => {
+    mockQueries();
+    render(<BillingSettingsPage />);
+
+    expect(screen.getByText("Por definir")).toBeInTheDocument();
+  });
+
+  it("shows the plan price when the backend exposes one (S3)", () => {
+    mockQueries(
+      okState({ ...statusData, planPrice: 150000 }),
+      okState(limitsData),
+      okState(paymentsData),
+    );
+    render(<BillingSettingsPage />);
+
+    expect(screen.getByText(/150\.000/)).toBeInTheDocument();
+    expect(screen.queryByText("Por definir")).toBeNull();
+  });
+
+  it("pre-fills the covered period from paidUntil and reuses the idempotency key on retry (S3/S-04)", async () => {
+    mockQueries(
+      okState({
+        ...statusData,
+        paidUntil: "2099-03-15T00:00:00.000Z",
+      }),
+      okState(limitsData),
+      okState([]),
+    );
+    registerMutateMock
+      .mockRejectedValueOnce(new Error("network"))
+      .mockResolvedValueOnce({ id: "pay_1" });
+    render(<BillingSettingsPage />);
+
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "Registrar pago" }));
+
+    expect(screen.getByLabelText(/Inicio del periodo/, { selector: "input" })).toHaveValue("2099-03-15");
+    expect(screen.getByLabelText(/Fin del periodo/, { selector: "input" })).toHaveValue("2099-04-15");
+
+    await user.type(screen.getByLabelText(/Monto/, { selector: "input" }), "150000");
+    await user.click(screen.getByRole("button", { name: "Guardar pago" }));
+    await user.click(screen.getByRole("button", { name: "Guardar pago" }));
+
+    expect(registerMutateMock).toHaveBeenCalledTimes(2);
+    const firstPayload = registerMutateMock.mock.calls[0][0];
+    const secondPayload = registerMutateMock.mock.calls[1][0];
+    expect(firstPayload.periodStart).toBe("2099-03-15");
+    expect(firstPayload.periodEnd).toBe("2099-04-15");
+    expect(firstPayload.idempotencyKey).toBeTruthy();
+    expect(secondPayload.idempotencyKey).toBe(firstPayload.idempotencyKey);
+  });
+
+  it("uses a new idempotency key when the payment is edited after a failure (S-04)", async () => {
+    mockQueries(
+      okState({ ...statusData, paidUntil: "2099-03-15T00:00:00.000Z" }),
+      okState(limitsData),
+      okState([]),
+    );
+    registerMutateMock
+      .mockRejectedValueOnce(new Error("network"))
+      .mockResolvedValueOnce({ id: "pay_2" });
+    render(<BillingSettingsPage />);
+
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "Registrar pago" }));
+    const amountInput = screen.getByLabelText(/Monto/, { selector: "input" });
+    await user.type(amountInput, "150000");
+    await user.click(screen.getByRole("button", { name: "Guardar pago" }));
+    await user.clear(amountInput);
+    await user.type(amountInput, "160000");
+    await user.click(screen.getByRole("button", { name: "Guardar pago" }));
+
+    expect(registerMutateMock).toHaveBeenCalledTimes(2);
+    const firstPayload = registerMutateMock.mock.calls[0][0];
+    const secondPayload = registerMutateMock.mock.calls[1][0];
+    expect(secondPayload.amount).toBe(160000);
+    expect(secondPayload.idempotencyKey).toBeTruthy();
+    expect(secondPayload.idempotencyKey).not.toBe(firstPayload.idempotencyKey);
+  });
+
+  it("blocks a zero amount in the web form without calling the API (S-02)", async () => {
+    mockQueries(
+      okState(statusData),
+      okState(limitsData),
+      okState([]),
+    );
+    registerMutateMock.mockResolvedValue({ id: "pay_1" });
+    render(<BillingSettingsPage />);
+
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "Registrar pago" }));
+    await user.type(screen.getByLabelText(/Monto/, { selector: "input" }), "0");
+    await user.click(screen.getByRole("button", { name: "Guardar pago" }));
+
+    expect(registerMutateMock).not.toHaveBeenCalled();
   });
 });

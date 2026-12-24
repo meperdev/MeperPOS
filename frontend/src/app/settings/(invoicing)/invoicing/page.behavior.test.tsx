@@ -7,10 +7,13 @@ const {
   updateReceiptPrefixMutateAsyncMock,
   toastSuccessMock,
   settingsData,
+  billingPlan,
 } = vi.hoisted(() => ({
   updateSettingsMutateAsyncMock: vi.fn(),
   updateReceiptPrefixMutateAsyncMock: vi.fn(),
   toastSuccessMock: vi.fn(),
+  // Spec S10: electronic invoicing is PRO-only; tests flip this per case.
+  billingPlan: { value: "PRO" as "BASIC" | "PRO" },
   settingsData: {
     organization: { name: "Mi Empresa", logoUrl: null },
     invoicing: { printHeader: "Header actual", printFooter: "Footer actual" },
@@ -32,6 +35,10 @@ vi.mock("@/hooks/useSettings", () => ({
   }),
 }));
 
+vi.mock("@/hooks/useBilling", () => ({
+  useBillingStatus: () => ({ data: { plan: billingPlan.value } }),
+}));
+
 vi.mock("@/contexts/ToastContext", () => ({
   useToast: () => ({
     success: toastSuccessMock,
@@ -45,6 +52,7 @@ import InvoicingSettingsPage from "./page";
 describe("Invoicing & Receipts settings page", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    billingPlan.value = "PRO";
     updateSettingsMutateAsyncMock.mockResolvedValue(settingsData);
     updateReceiptPrefixMutateAsyncMock.mockResolvedValue(settingsData);
   });
@@ -64,6 +72,27 @@ describe("Invoicing & Receipts settings page", () => {
     expect(preview.getByText("Header actual")).toBeInTheDocument();
     expect(preview.getByText("Footer actual")).toBeInTheDocument();
     expect(preview.getByText(/REC-000184/)).toBeInTheDocument();
+  });
+
+  // Spec S10: on BASIC the electronic-invoicing feature reads as PRO-only;
+  // the print settings below it keep working (display only, never a gate).
+  it("shows electronic invoicing as available on the Profesional plan when the organization is BASIC (S10)", () => {
+    billingPlan.value = "BASIC";
+
+    render(<InvoicingSettingsPage />);
+
+    expect(
+      screen.getByText(/Disponible en el plan Profesional/),
+    ).toBeInTheDocument();
+    expect(screen.getByLabelText(/encabezado/i)).toBeInTheDocument();
+  });
+
+  it("shows no plan notice on a PRO organization (S10)", () => {
+    render(<InvoicingSettingsPage />);
+
+    expect(
+      screen.queryByText(/Disponible en el plan Profesional/),
+    ).toBeNull();
   });
 
   it("shows a balanced fallback when the organization has no logo", () => {

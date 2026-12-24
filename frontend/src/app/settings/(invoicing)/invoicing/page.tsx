@@ -7,6 +7,7 @@ import {
   useUpdateSettings,
   useUpdateReceiptPrefix,
 } from "@/hooks/useSettings";
+import { useBillingStatus } from "@/hooks/useBilling";
 import { Input } from "@/components/ui/Input";
 import { Button } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
@@ -189,6 +190,11 @@ function ReceiptPreview({
 export default function InvoicingSettingsPage() {
   const toast = useToast();
   const { data: settings, isLoading } = useSettings();
+  const { data: billingStatus } = useBillingStatus();
+  // Spec S10: electronic invoicing (DIAN) is PRO-only. On BASIC the page
+  // says so; the print settings keep working either way (display only —
+  // the backend enforces the gate).
+  const isBasicPlan = billingStatus?.plan === "BASIC";
   const updateSettings = useUpdateSettings();
   const updateReceiptPrefix = useUpdateReceiptPrefix();
 
@@ -245,6 +251,21 @@ export default function InvoicingSettingsPage() {
           Personaliza los textos e identificadores de tus comprobantes
         </p>
       </div>
+
+      {isBasicPlan && (
+        <SettingsCard
+          title="Facturación electrónica"
+          description="Facturación electrónica ante la DIAN"
+          icon={<Receipt className="w-4 h-4" />}
+        >
+          <p className="text-[13px] font-medium text-foreground">
+            Disponible en el plan Profesional
+          </p>
+          <p className="mt-0.5 text-[13px] text-muted-foreground">
+            La facturación electrónica no está incluida en tu plan actual.
+          </p>
+        </SettingsCard>
+      )}
 
       <div className="@container">
         <div className="grid items-start gap-4 @4xl:gap-5 @4xl:grid-cols-[minmax(0,1fr)_minmax(320px,0.85fr)]">

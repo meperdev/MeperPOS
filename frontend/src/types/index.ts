@@ -99,6 +99,8 @@ export interface Sale {
    * before site attribution, so the history never guesses the default site.
    */
   originSite?: { id: string; name: string } | null;
+  /** S13: the register the sale was charged at; null on legacy sales. */
+  cashRegisterId?: string | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -759,11 +761,14 @@ export interface SkippedDuplicateItem {
 }
 
 export interface PlanLimit {
-  type: "users" | "products" | "customers" | "cashRegisters";
+  type: "users" | "products" | "customers" | "cashRegisters" | "locations";
   current: number;
+  /** Cap for this limit type; -1 is the unlimited sentinel (no cap). */
   limit: number;
   exceeded: boolean;
   warningAt: number;
+  /** Locations only (S12): active sites exceed the plan limit, so the org admin must choose which sites to keep. */
+  mustChoose?: boolean;
 }
 
 export interface PlanLimitsStatus {
@@ -777,6 +782,9 @@ export interface PaymentRecord {
   amount: number;
   method: "CASH" | "CARD" | "TRANSFER";
   date: string;
+  periodStart: string;
+  periodEnd: string;
+  idempotencyKey: string;
   status: "PENDING" | "PAID" | "FAILED";
   createdAt: string;
   updatedAt: string;
@@ -787,6 +795,9 @@ export interface BillingStatus {
   plan: "BASIC" | "PRO";
   status: "TRIAL" | "ACTIVE" | "PAST_DUE" | "SUSPENDED";
   trialEndsAt: string | null;
+  paidUntil: string | null;
+  /** Fixed price per plan in COP; null while the price is pending definition. */
+  planPrice: number | null;
   billingStatus: "PENDING" | "PAID" | "OVERDUE";
 }
 
@@ -1153,9 +1164,42 @@ export interface LocationSite {
   name: string;
   type: LocationType;
   isDefault: boolean;
+  /**
+   * Stored flag: false when the plan paused this site (S11); absent on
+   * older payloads means active. This is the directory's "paused" mark,
+   * not the effective gate — see `operational` for precedence.
+   */
+  active?: boolean;
+  /**
+   * True when the plan paused this site, so an upgrade reactivates it
+   * (S12). A reactivation marker only: it never gates operations.
+   */
+  deactivatedByPlan?: boolean;
+  /**
+   * Server-computed effective gate (S11/S12) and the flag operations must
+   * use when present: a site operates when it is active AND (within the
+   * plan's sites limit OR the default site; -1 is unlimited). Precedence:
+   * `operational` wins over `active`/`deactivatedByPlan` — an active
+   * over-limit non-default site is NOT operational until the admin
+   * chooses, and an inactive site never operates. Absent from the plain
+   * directory payload; the POS context and plan-choice responses carry it.
+   */
+  operational?: boolean;
   /** Printed on the receipt; null until an administrator fills it in. */
   address?: string | null;
   phone?: string | null;
+}
+
+/** A cash register of a site, as the cash-registers API returns it (S13). */
+export interface CashRegister {
+  id: string;
+  name: string;
+  organizationId: string;
+  locationId: string;
+  isDefault: boolean;
+  active: boolean;
+  createdAt: string;
+  updatedAt: string;
 }
 
 /** Where a transfer stands: only an in-transit one can be received or cancelled. */

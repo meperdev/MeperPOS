@@ -152,9 +152,21 @@ async function seed(prisma: PrismaClient): Promise<void> {
       ],
     });
 
+    // S13: the seeded register lives on the organization's default site.
+    const defaultLocation = await tx.location.create({
+      data: {
+        organizationId: organization.id,
+        name: 'Sede principal',
+        type: 'STORE',
+        isDefault: true,
+      },
+      select: { id: true },
+    });
+
     await tx.cashRegister.create({
       data: {
         organizationId: organization.id,
+        locationId: defaultLocation.id,
         name: 'Caja Principal',
         isDefault: true,
       },

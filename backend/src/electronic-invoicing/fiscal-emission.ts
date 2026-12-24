@@ -16,7 +16,7 @@
  * nothing here invents one or contacts DIAN.
  */
 import { Prisma } from '@prisma/client';
-import { isElectronicInvoicingActive } from '../settings/schema';
+import { isElectronicInvoicingActiveForPlan } from '../settings/schema';
 import {
   buildFiscalSnapshot,
   type FiscalSnapshotLineInput,
@@ -58,10 +58,18 @@ export async function emitFiscalDocumentForSale(
   // system key (spec S9), read defensively so a malformed blob cannot invoice.
   const organization = await tx.organization.findFirst({
     where: { id: facts.organizationId },
-    select: { settings: true, taxId: true },
+    select: { settings: true, plan: true, taxId: true },
   });
 
-  if (!organization || !isElectronicInvoicingActive(organization.settings)) {
+  // Spec S10: the plan gate rides along — a BASIC organization with a stored
+  // `on` flag emits nothing, exactly like one that never activated.
+  if (
+    !organization ||
+    !isElectronicInvoicingActiveForPlan(
+      organization.settings,
+      organization.plan,
+    )
+  ) {
     return false;
   }
 

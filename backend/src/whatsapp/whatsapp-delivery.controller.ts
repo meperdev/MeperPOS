@@ -20,6 +20,7 @@ import { OrganizationRequiredGuard } from '../common/guards/organization-require
 import { RolesGuard } from '../common/guards/roles.guard';
 import type { RequestUser } from '../common/interfaces/request-user.interface';
 import { PrismaService } from '../prisma/prisma.service';
+import { assertPlanFeatureAvailable } from '../settings/plan-features';
 import {
   WhatsAppDeliveryService,
   type WhatsAppAutomaticSend,
@@ -136,6 +137,15 @@ export class WhatsAppDeliveryController {
     @CurrentUser() user: RequestUser,
   ): Promise<WhatsAppDeliveryOutcome> {
     const organizationId = requireOrganization(user);
+    // Spec S10: sending the report now is a WhatsApp activation action and
+    // the daily report is PRO-only — a BASIC organization gets the stable
+    // plan-feature 403 before any identity lookup or send is attempted.
+    const organization = await this.prisma.organization.findUnique({
+      where: { id: organizationId },
+      select: { plan: true },
+    });
+    assertPlanFeatureAvailable(organization?.plan, 'whatsapp');
+
     const phone = await this.verifiedRecipient(user.userId, organizationId);
     if (!phone) throw noVerifiedIdentity();
 

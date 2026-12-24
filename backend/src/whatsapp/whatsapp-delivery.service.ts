@@ -7,6 +7,7 @@ import {
 import type { OrgRole, WhatsAppDeliveryStatus } from '@prisma/client';
 import { formatDateInBogota } from '../common/utils/bogota-date';
 import { PrismaService } from '../prisma/prisma.service';
+import { isPlanFeatureAvailable } from '../settings/plan-features';
 import { renderDailyReportPdf } from '../reports/daily-report.pdf';
 import {
   DailyReportService,
@@ -488,6 +489,22 @@ export class WhatsAppDeliveryService {
       return { status: 'no_identity' };
     }
 
+    // Spec S10: the daily report is PRO-only. A BASIC organization behaves
+    // as if nobody were verified: no row is claimed and nothing is sent.
+    // The HTTP caller is answered earlier with the plan-feature 403; this
+    // runtime gate is what the scheduler and the assistant inherit.
+    const organization = await this.prisma.organization.findUnique({
+      where: { id: context.organizationId },
+      select: { plan: true },
+    });
+    if (!isPlanFeatureAvailable(organization?.plan, 'whatsapp')) {
+      this.logger.warn({
+        event: 'whatsapp_delivery',
+        outcome: 'plan_not_allowed',
+      });
+      return { status: 'no_identity' };
+    }
+
     const connection = await this.connections.getOrCreateIntelligence();
     const day = bogotaReportDay(new Date());
     const row = await this.prisma.whatsAppDelivery.create({
@@ -628,7 +645,26 @@ export class WhatsAppDeliveryService {
           organizationId: row.organizationId,
         });
     }
-    return recipients;
+
+    // Spec S10: the daily report is PRO-only. Recipients of a BASIC
+    // organization are not recipients at all here, so the scheduled send,
+    // the central-channel ambiguity count and the automatic-send state all
+    // treat the organization as unserved — no row, no send.
+    if (recipients.length === 0) return recipients;
+    const organizations = await this.prisma.organization.findMany({
+      where: {
+        id: { in: [...new Set(recipients.map((row) => row.organizationId))] },
+      },
+      select: { id: true, plan: true },
+    });
+    const available = new Set(
+      organizations
+        .filter((organization) =>
+          isPlanFeatureAvailable(organization.plan, 'whatsapp'),
+        )
+        .map((organization) => organization.id),
+    );
+    return recipients.filter((row) => available.has(row.organizationId));
   }
 
   /** Build, render and send the document, then finalize the claimed row. */
