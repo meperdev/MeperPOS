@@ -16,7 +16,7 @@ import { ErrorState } from "@/components/ui/ErrorState";
 import { Input } from "@/components/ui/Input";
 import { FilterBar, FilterClearButton } from "@/components/ui/FilterBar";
 import { Select } from "@/components/ui/Select";
-import { SettledStrip } from "@/components/ui/SettledStrip";
+import { SettledStamp } from "@/components/ui/SettledStamp";
 import { Table, TableHeader, TableRow, TableCell } from "@/components/ui/Table";
 import { ViewModeToggle } from "@/components/ui/ViewModeToggle";
 import {
@@ -191,31 +191,47 @@ function PurchaseOrderCard({
         </div>
       </div>
 
-      <div className="flex flex-wrap items-end justify-between gap-x-3 gap-y-1">
-        <div>
-          <p className="text-xs text-muted-foreground">Total compra</p>
-          <p className="whitespace-nowrap text-xl font-semibold text-foreground tabular-nums">
-            {formatCurrency(toFiniteNumber(order.total))}
-          </p>
+      {fullyReceived ? (
+        // The stamp says it arrived whole; beside it, what and when.
+        <div className="flex flex-wrap items-center justify-between gap-x-2">
+          <div className="flex-1 basis-28">
+            <p className="text-xs text-muted-foreground">Total compra</p>
+            <p className="whitespace-nowrap text-xl font-semibold text-foreground tabular-nums">
+              {formatCurrency(toFiniteNumber(order.total))}
+            </p>
+            {summary && (
+              <p className="mt-0.5 text-[13px] text-muted-foreground tabular-nums">
+                {summary}
+              </p>
+            )}
+            {order.receivedAt && (
+              <p className="mt-0.5 text-xs text-muted-foreground">
+                El {formatDateShort(order.receivedAt)}
+              </p>
+            )}
+          </div>
+          <SettledStamp testId="po-settled-line" label="Recibida" className="-mr-1" />
         </div>
-        {summary && (
-          <p className="text-[13px] text-muted-foreground tabular-nums">
-            {summary}
-          </p>
-        )}
-      </div>
+      ) : (
+        <div className="flex flex-wrap items-end justify-between gap-x-3 gap-y-1">
+          <div>
+            <p className="text-xs text-muted-foreground">Total compra</p>
+            <p className="whitespace-nowrap text-xl font-semibold text-foreground tabular-nums">
+              {formatCurrency(toFiniteNumber(order.total))}
+            </p>
+          </div>
+          {summary && (
+            <p className="text-[13px] text-muted-foreground tabular-nums">
+              {summary}
+            </p>
+          )}
+        </div>
+      )}
 
       {/* Received against ordered: the bar reads at a glance what the line under
-          it states exactly. A fully received order replaces both with the shared
-          settled strip at the same height. */}
-      {progress &&
-        (fullyReceived ? (
-          <SettledStrip
-            testId="po-settled-line"
-            label="Recibida completa"
-            date={order.receivedAt ? formatDateShort(order.receivedAt) : null}
-          />
-        ) : (
+          it states exactly. A fully received order
+          carries the stamp instead. */}
+      {progress && !fullyReceived && (
           <div>
             <div
               role="progressbar"
@@ -246,7 +262,7 @@ function PurchaseOrderCard({
               </span>
             </div>
           </div>
-        ))}
+      )}
 
       <div className="mt-auto border-t border-border/60 pt-3">
         <dl className="grid grid-cols-2 gap-x-3 gap-y-1.5">

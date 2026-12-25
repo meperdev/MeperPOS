@@ -549,6 +549,18 @@ describe("transfers cards and table layout (S12, S30)", () => {
       ] as StockTransfer["items"],
     });
 
+  it("stamps a received transfer and does not repeat its status in a badge", () => {
+    state.transfers = [makeTransfer({ status: "RECEIVED" })];
+    render(<TransfersPage />);
+
+    const card = within(screen.getByRole("button", { name: "Ver transferencia TR-7" }));
+    expect(card.getByTestId("transfer-received-stamp")).toBeInTheDocument();
+    expect(card.getAllByText("Recibida")).toHaveLength(1);
+    // The route stays whole beside it.
+    expect(card.getByText("Sede centro")).toBeInTheDocument();
+    expect(card.getByText("Bodega norte")).toBeInTheDocument();
+  });
+
   it("keeps the date and both site names whole in a card", () => {
     state.transfers = [twoLines()];
     render(<TransfersPage />);

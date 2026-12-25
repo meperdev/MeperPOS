@@ -121,6 +121,7 @@ Checks, in `frontend/`: `npx vitest run <files>`, `npm run test`, `npm run lint:
   - S50.4 The new tables follow the tenant rules of the project: cleanup plan, permission matrix, composite keys, migration that does not lock or rewrite existing tables.
 - S51 cashiers do not receive product cost nor profit in any answer of the API: products, sales and their creation, customers, loans, and whatever comes later, so it is decided in one place on the server by the role of the session, on the way out, never on what is stored or compared. Administrators and inventory users see what they see today. The inventory page does not print a cost of zero nor a margin when there is no cost: the column and the fields are not there. Selling, returning and paying do not change.
 - S52 a change started by one user is never saved under another one who signed in on the same browser in between. A tab keeps the user it started with: renewing the session never swaps it for another person's. The request is not sent, nothing is saved, and the tab says that another person signed in on this browser and offers to continue as that person (reload). It does not sign the other person out. The POS message is that one too, not "No se pudo confirmar el cobro".
+- S53 settled stamp (user, with a screenshot of a closed loan: "saber como quedaria la card que tiene ese completado lo cambiaras por el nuevo diseño de tipo sello", then "solo las que si lo pondrias", then "Si subelo asi" on the preview). Loans (Saldado), purchase orders received whole (Recibida), completed payroll payments (Pagado) and received transfers (Recibida) carry a green rubber stamp instead of the gray strip. The badge that said the same is gone in the last three; the date stays beside the amount. A payroll payment paid in full says its amount once. Expenses keep the strip: most end up paid. Upper case is part of the drawing; the word read aloud is the normal one.
 
 Constraints (project rules, they win over any skill default):
 - `AGENTS.md` and `docs/design-system/POLISH_DECISIONS_2026_11.md`: palette tokens, 12px type floor, proportional dates, tabular money, sentence case Spanish copy, no gradients, no hover scale, no `transition-all`, no backdrop blur.
@@ -169,6 +170,7 @@ Constraints (project rules, they win over any skill default):
 - [x] T16 (S52): writes tied to the user who started them. Risk items 2 and 3. Commit: fix(session).
 - [x] T17 (S51): cost and profit hidden from cashiers. Risk items 2 and 3. Commit: feat(security).
 - [x] T18 (S50): notifications kept on the server. Risk item 1 (migration). Commit: feat(alerts): record every notice.
+- [x] T19 (S53): settled stamp. Route: parent. Approved by the user on the preview.
 
 ## Log
 

@@ -31,7 +31,7 @@ import { LoadingState } from "@/components/ui/LoadingState";
 import { Modal } from "@/components/ui/Modal";
 import { Pagination } from "@/components/ui/Pagination";
 import { Select } from "@/components/ui/Select";
-import { SettledStrip } from "@/components/ui/SettledStrip";
+import { SettledStamp } from "@/components/ui/SettledStamp";
 import { Table, TableCell, TableHeader, TableRow } from "@/components/ui/Table";
 import { ViewModeToggle } from "@/components/ui/ViewModeToggle";
 import { useEffectiveViewMode } from "@/hooks/useEffectiveViewMode";
@@ -229,7 +229,15 @@ function LoanCard({ loan, onOpen }: { loan: Loan; onOpen: () => void }) {
         <StatusBadge domain="loan" status={loan.status} />
       </div>
 
-      <div>
+      {/* A settled loan carries its stamp beside the balance, in the height the
+          balance and the bar take on the other cards. */}
+      <div
+        className={cn(
+          "flex gap-3",
+          settled ? "flex-wrap items-center justify-between" : "flex-col",
+        )}
+      >
+      <div className={cn(settled && "flex-1 basis-28")}>
         <p className="text-xs text-muted-foreground">Saldo</p>
         <p
           className={cn(
@@ -249,7 +257,7 @@ function LoanCard({ loan, onOpen }: { loan: Loan; onOpen: () => void }) {
       {/* Paid so far against the agreed amount. A settled loan replaces the bar
           with the shared settled strip at the same height. */}
       {settled ? (
-        <SettledStrip testId="loan-settled-line" label="Saldado" />
+        <SettledStamp testId="loan-settled-line" label="Saldado" className="-mr-1" />
       ) : (
         <div className="flex h-7 items-center gap-2">
           <div
@@ -271,6 +279,7 @@ function LoanCard({ loan, onOpen }: { loan: Loan; onOpen: () => void }) {
           </span>
         </div>
       )}
+      </div>
 
       {/* Wraps instead of cutting a long amount. */}
       <dl className="flex flex-wrap justify-between gap-x-3 gap-y-1">

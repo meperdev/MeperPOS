@@ -1,6 +1,7 @@
 "use client";
 
 import { RowActions, type RowActionItem } from "@/components/ui/RowActions";
+import { SettledStamp } from "@/components/ui/SettledStamp";
 import { TransferStatusBadge } from "@/components/transfers/TransferStatusBadge";
 import { activationProps } from "@/lib/activation";
 import { formatDateTime } from "@/lib/utils";
@@ -52,6 +53,8 @@ export function TransferCard({
 }) {
   const lines = transfer.items.length;
   const units = totalUnits(transfer);
+  // The stamp says it, so the badge would say it twice.
+  const received = transfer.status === "RECEIVED";
 
   return (
     <article
@@ -66,7 +69,7 @@ export function TransferCard({
           <p className="id-text text-sm font-semibold leading-tight text-foreground">
             TR-{transfer.number}
           </p>
-          <TransferStatusBadge status={transfer.status} />
+          {!received && <TransferStatusBadge status={transfer.status} />}
         </div>
         {/* A date reads as text, so it keeps proportional figures. */}
         <p className="mt-1 text-[13px] text-muted-foreground">
@@ -74,7 +77,16 @@ export function TransferCard({
         </p>
       </div>
 
-      <TransferRoute transfer={transfer} />
+      {received ? (
+        <div className="flex flex-wrap items-center justify-between gap-x-2">
+          <div className="flex-1 basis-28">
+            <TransferRoute transfer={transfer} />
+          </div>
+          <SettledStamp testId="transfer-received-stamp" label="Recibida" className="-mr-1" />
+        </div>
+      ) : (
+        <TransferRoute transfer={transfer} />
+      )}
 
       <div className="mt-auto flex items-center justify-between gap-2 border-t border-border/60 pt-3">
         <p className="flex min-w-0 flex-wrap items-baseline gap-x-1 text-[13px] font-medium text-foreground">

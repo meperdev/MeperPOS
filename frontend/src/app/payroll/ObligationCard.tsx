@@ -10,7 +10,7 @@ import {
 } from "lucide-react";
 import { Card } from "@/components/ui/Card";
 import { RowActions, type RowActionItem } from "@/components/ui/RowActions";
-import { SettledStrip } from "@/components/ui/SettledStrip";
+import { SettledStamp } from "@/components/ui/SettledStamp";
 import { StatusBadge } from "@/components/ui/StatusBadge";
 import { cn, toFiniteNumber } from "@/lib/utils";
 import type {
@@ -167,6 +167,7 @@ export function ObligationCard({
   const paid = toFiniteNumber(obligation.summary.paid);
   const progress =
     total > 0 ? Math.min(100, Math.max(0, Math.round((paid / total) * 100))) : 0;
+  const paidOn = latestInstallmentDate(obligation.installments);
   const hasBalance = toFiniteNumber(obligation.summary.balance) > 0;
 
   const actions = buildObligationActions(obligation, {
@@ -207,10 +208,8 @@ export function ObligationCard({
           <p className="text-[13px] font-medium text-muted-foreground">
             {KIND_LABELS[obligation.kind]}
           </p>
-          <StatusBadge
-            domain="payroll"
-            status={completed ? "COMPLETED" : "PENDING"}
-          />
+          {/* The stamp already says a completed one is paid. */}
+          {!completed && <StatusBadge domain="payroll" status="PENDING" />}
         </div>
       </div>
 
@@ -228,15 +227,8 @@ export function ObligationCard({
 
         {/* Paid so far against the agreed total; the bar reads at a glance what
             the money triple then states exactly, like the loan card. A completed
-            payment replaces it with the shared settled strip at the same
-            height. */}
-        {completed ? (
-          <SettledStrip
-            testId="payroll-settled-line"
-            label="Pagado completo"
-            date={latestInstallmentDate(obligation.installments)}
-          />
-        ) : (
+            payment carries the stamp instead. */}
+        {!completed && (
           <div>
             <div
               role="progressbar"
@@ -258,26 +250,47 @@ export function ObligationCard({
           </div>
         )}
 
-        <dl className="divide-y divide-border/50 border-y border-border/50">
-          <MoneyFact
-            label="Total"
-            value={payrollMoney(obligation.summary.total)}
-            testId={`summary-total-${obligation.id}`}
-          />
-          <MoneyFact
-            label="Pagado"
-            value={payrollMoney(obligation.summary.paid)}
-            testId={`summary-paid-${obligation.id}`}
-          />
-          <MoneyFact
-            label="Saldo"
-            value={payrollMoney(obligation.summary.balance)}
-            testId={`summary-balance-${obligation.id}`}
-            valueClassName={
-              hasBalance ? "text-warning-text" : "text-muted-foreground"
-            }
-          />
-        </dl>
+        {completed && (
+          <div className="flex flex-wrap items-center justify-between gap-x-2 border-y border-border/50 py-2">
+            <div className="flex-1 basis-28">
+              <p className="text-xs text-muted-foreground">Total pagado</p>
+              <p
+                data-testid={`summary-paid-${obligation.id}`}
+                className="whitespace-nowrap text-base font-semibold text-foreground tabular-nums"
+              >
+                {payrollMoney(obligation.summary.paid)}
+              </p>
+              {paidOn && (
+                <p className="mt-0.5 text-xs text-muted-foreground">El {paidOn}</p>
+              )}
+            </div>
+            <SettledStamp testId="payroll-settled-line" label="Pagado" className="-mr-1" />
+          </div>
+        )}
+
+        {/* Paid in full, the three would say one amount twice and a zero. */}
+        {(!completed || paid !== total || hasBalance) && (
+          <dl className="divide-y divide-border/50 border-y border-border/50">
+            <MoneyFact
+              label="Total"
+              value={payrollMoney(obligation.summary.total)}
+              testId={`summary-total-${obligation.id}`}
+            />
+            <MoneyFact
+              label="Pagado"
+              value={payrollMoney(obligation.summary.paid)}
+              testId={`summary-paid-${obligation.id}`}
+            />
+            <MoneyFact
+              label="Saldo"
+              value={payrollMoney(obligation.summary.balance)}
+              testId={`summary-balance-${obligation.id}`}
+              valueClassName={
+                hasBalance ? "text-warning-text" : "text-muted-foreground"
+              }
+            />
+          </dl>
+        )}
 
         <div className="space-y-1.5">
           <h3 className="text-[13px] font-medium text-muted-foreground">
