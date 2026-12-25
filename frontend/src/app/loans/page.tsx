@@ -2,13 +2,13 @@
 
 import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 import Link from "next/link";
-import { ArrowRight, HandCoins, Wrench } from "lucide-react";
+import { ArrowRight, HandCoins } from "lucide-react";
 import { DashboardLayout } from "@/components/layout/DashboardLayout";
 import {
   useCollectLoan,
   useCompletePosLoan,
   useLoan,
-  useLoanHistory,
+  useLoanHistoryNewestFirst,
   useLoans,
 } from "@/hooks/useLoans";
 import { Badge } from "@/components/ui/Badge";
@@ -22,6 +22,7 @@ import { EmptyState } from "@/components/ui/EmptyState";
 import { ErrorState } from "@/components/ui/ErrorState";
 import {
   FilterBar,
+  FilterClearButton,
   FilterGroup,
   FilterOptionButton,
 } from "@/components/ui/FilterBar";
@@ -30,7 +31,7 @@ import { LoadingState } from "@/components/ui/LoadingState";
 import { Modal } from "@/components/ui/Modal";
 import { Pagination } from "@/components/ui/Pagination";
 import { Select } from "@/components/ui/Select";
-import { SettledStrip } from "@/components/ui/SettledStrip";
+import { SettledStamp } from "@/components/ui/SettledStamp";
 import { Table, TableCell, TableHeader, TableRow } from "@/components/ui/Table";
 import { ViewModeToggle } from "@/components/ui/ViewModeToggle";
 import { useEffectiveViewMode } from "@/hooks/useEffectiveViewMode";
@@ -46,6 +47,7 @@ import {
 import { useToast } from "@/contexts/ToastContext";
 import { TIMEZONE } from "@/lib/constants";
 import { getApiErrorMessage } from "@/lib/api";
+import { activationProps } from "@/lib/activation";
 import {
   cn,
   formatCalendarDay,
@@ -95,6 +97,11 @@ function counterpartyName(loan: Loan): string {
   );
 }
 
+/** Only an open loan can still be collected; anything else is settled. */
+function owesBalance(loan: Loan): boolean {
+  return loan.status === "OPEN" && toFiniteNumber(loan.balance) > 0;
+}
+
 /**
  * A loan the projection marks as POS financing can only be completed while it is
  * still open and once its balance is fully paid. An ordinary loan carries no
@@ -116,52 +123,24 @@ function DetailField({
   label,
   value,
   testId,
+  className,
 }: {
   label: string;
   value: ReactNode;
   testId?: string;
+  className?: string;
 }) {
   return (
-    <div className="min-w-0 rounded-lg bg-muted/40 p-3">
+    <div className={cn("min-w-0 rounded-lg bg-muted/40 p-3", className)}>
       <dt className="text-[13px] font-medium text-muted-foreground">
         {label}
       </dt>
       <dd
         data-testid={testId}
-        className="mt-1 truncate text-sm font-semibold text-foreground"
+        className="mt-1 break-words text-sm font-semibold text-foreground"
       >
         {value}
       </dd>
-    </div>
-  );
-}
-
-/**
- * One money figure inside a loan card. The title keeps the whole amount
- * reachable when a long COP value has to truncate in a narrow column.
- */
-function MoneyCell({
-  label,
-  value,
-  muted = false,
-}: {
-  label: string;
-  value: string;
-  muted?: boolean;
-}) {
-  const formatted = money(value);
-  return (
-    <div className="min-w-0 px-1 text-center">
-      <p className="text-xs text-muted-foreground">{label}</p>
-      <p
-        className={cn(
-          "mt-0.5 truncate text-sm font-semibold tabular-nums",
-          muted ? "text-muted-foreground" : "text-foreground",
-        )}
-        title={formatted}
-      >
-        {formatted}
-      </p>
     </div>
   );
 }
@@ -211,21 +190,20 @@ function isLoanOverdue(loan: Loan, now: Date = new Date()): boolean {
 }
 
 /**
- * One loan as a scannable card: the counterparty and its status up top, how much
- * is paid so far, the server-owned money triple, and the dates and motive that
+ * One loan as a scannable card: the counterparty and its status up top, the
+ * balance it is about, how much is paid so far, and the dates and motive that
  * make the loan legible without opening it.
  */
 function LoanCard({ loan, onOpen }: { loan: Loan; onOpen: () => void }) {
-  const TypeIcon = loan.type === "MONEY" ? HandCoins : Wrench;
   const percentage = collectedPercentage(loan);
-  const hasBalance = toFiniteNumber(loan.balance) > 0;
+  const owes = owesBalance(loan);
   // A loan is settled only when it is closed, or still open with nothing left
   // to collect: the bar has nothing to say and becomes the settled strip.
   // Cancelled is deliberately excluded — cancelling writes the debt off, so a
-  // zero balance there is not money that came back in, and the card keeps the
-  // bar and caption it always carried.
+  // zero balance there is not money that came back in, and the card keeps its
+  // bar.
   const settled =
-    loan.status === "CLOSED" || (loan.status === "OPEN" && !hasBalance);
+    loan.status === "CLOSED" || (loan.status === "OPEN" && !owes);
   const overdue = isLoanOverdue(loan);
   // Half-width footer cells read the compact day; the prose wording the long
   // formatter owns stays reachable in each cell's `title`.
@@ -235,38 +213,60 @@ function LoanCard({ loan, onOpen }: { loan: Loan; onOpen: () => void }) {
   const dueDayLong = loan.dueAt ? formatCalendarDay(loan.dueAt) : null;
 
   return (
-    <Card onClick={onOpen} className="flex h-full flex-col gap-3 p-4 active:bg-muted/40">
+    <Card
+      {...activationProps(onOpen, `Ver préstamo de ${counterpartyName(loan)}`)}
+      className="flex h-full flex-col gap-3 p-4 active:bg-muted/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 focus-visible:ring-offset-1 focus-visible:ring-offset-background"
+    >
       <div className="flex items-start justify-between gap-2">
-        <div className="flex min-w-0 items-center gap-2.5">
-          <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-border/70 bg-muted/50 text-muted-foreground">
-            <TypeIcon className="h-4 w-4" aria-hidden="true" />
-          </span>
-          <div className="min-w-0">
-            <p className="truncate text-sm font-semibold text-foreground leading-tight">
-              {counterpartyName(loan)}
-            </p>
-            <p className="mt-0.5 text-[13px] font-medium text-muted-foreground">
-              {TYPE_LABELS[loan.type]}
-            </p>
-          </div>
+        <div className="min-w-0">
+          <p className="break-words text-sm font-semibold text-foreground leading-tight">
+            {counterpartyName(loan)}
+          </p>
+          <p className="mt-0.5 text-[13px] font-medium text-muted-foreground">
+            {TYPE_LABELS[loan.type]}
+          </p>
         </div>
         <StatusBadge domain="loan" status={loan.status} />
       </div>
 
-      {/* Paid so far against the agreed amount; the bar reads at a glance what
-          the money triple then states exactly. A settled loan replaces it with
-          the shared settled strip at the same height. */}
+      {/* A settled loan carries its stamp beside the balance, in the height the
+          balance and the bar take on the other cards. */}
+      <div
+        className={cn(
+          "flex gap-3",
+          settled ? "flex-wrap items-center justify-between" : "flex-col",
+        )}
+      >
+      <div className={cn(settled && "flex-1 basis-28")}>
+        <p className="text-xs text-muted-foreground">Saldo</p>
+        <p
+          className={cn(
+            "text-xl font-semibold tabular-nums",
+            // Every open loan owes: only a late one deserves the warning.
+            overdue
+              ? "text-warning-text"
+              : owes
+                ? "text-foreground"
+                : "text-muted-foreground",
+          )}
+        >
+          {money(loan.balance)}
+        </p>
+      </div>
+
+      {/* Paid so far against the agreed amount. A settled loan replaces the bar
+          with the shared settled strip at the same height. */}
       {settled ? (
-        <SettledStrip testId="loan-settled-line" label="Saldado" />
+        <SettledStamp testId="loan-settled-line" label="Saldado" className="-mr-1" />
       ) : (
-        <div>
+        <div className="flex h-7 items-center gap-2">
           <div
             role="progressbar"
             aria-label="Abonado"
             aria-valuemin={0}
             aria-valuemax={100}
             aria-valuenow={percentage}
-            className="h-1.5 w-full overflow-hidden rounded-full bg-muted"
+            className="h-1.5 flex-1 overflow-hidden rounded-full bg-muted"
           >
             <div
               data-testid="loan-progress-fill"
@@ -274,27 +274,27 @@ function LoanCard({ loan, onOpen }: { loan: Loan; onOpen: () => void }) {
               style={{ width: `${percentage}%` }}
             />
           </div>
-          <div className="mt-1.5 flex items-baseline justify-between gap-2">
-            <span className="text-xs text-muted-foreground tabular-nums">
-              Abonado {percentage}%
-            </span>
-            <span
-              className={cn(
-                "truncate text-xs font-semibold tabular-nums",
-                hasBalance ? "text-warning-text" : "text-muted-foreground",
-              )}
-            >
-              Saldo {money(loan.balance)}
-            </span>
-          </div>
+          <span className="text-xs text-muted-foreground tabular-nums">
+            {percentage}%
+          </span>
         </div>
       )}
-
-      <div className="grid grid-cols-3 divide-x divide-border/60">
-        <MoneyCell label="Monto" value={loan.amount} />
-        <MoneyCell label="Abonado" value={loan.collected} />
-        <MoneyCell label="Saldo" value={loan.balance} muted={!hasBalance} />
       </div>
+
+      {/* Wraps instead of cutting a long amount. */}
+      <dl className="flex flex-wrap justify-between gap-x-3 gap-y-1">
+        {[
+          ["Abonado", loan.collected],
+          ["Monto", loan.amount],
+        ].map(([label, value]) => (
+          <div key={label}>
+            <dt className="text-xs text-muted-foreground">{label}</dt>
+            <dd className="text-sm font-semibold text-foreground tabular-nums">
+              {money(value)}
+            </dd>
+          </div>
+        ))}
+      </dl>
 
       <div className="mt-auto border-t border-border/60 pt-3">
         <dl className="grid grid-cols-2 gap-x-3 gap-y-1.5">
@@ -393,7 +393,7 @@ export default function LoansPage() {
       : { page, limit: pageSize },
   );
   const loanQuery = useLoan(selectedId ?? "");
-  const historyQuery = useLoanHistory(selectedId ?? "");
+  const historyQuery = useLoanHistoryNewestFirst(selectedId ?? "");
   const collectLoan = useCollectLoan();
   const completePosLoan = useCompletePosLoan();
 
@@ -409,7 +409,20 @@ export default function LoansPage() {
     });
   }, [rawLoans, search, statusFilter]);
   const loan = loanQuery.data ?? null;
-  const history = historyQuery.data?.data ?? [];
+  const history = historyQuery.data ?? [];
+  // The server filters by type only; status and search see the loaded page.
+  const pageOnlyFilter = Boolean(search.trim() || statusFilter);
+  const noneRegistered = rawLoans.length === 0 && !typeFilter;
+  const total = loansQuery.data?.total;
+
+  const clearFilters = () => {
+    setSearch("");
+    setStatusFilter("");
+    if (typeFilter) {
+      setPage(1);
+      setTypeFilter("");
+    }
+  };
 
   const handleCollect = async (event: FormEvent) => {
     event.preventDefault();
@@ -467,8 +480,8 @@ export default function LoansPage() {
           title="Préstamos"
           subtitle="Obligaciones activas y ventas financiadas desde caja"
           count={
-            loansQuery.data?.total !== undefined
-              ? `${loansQuery.data.total} registros`
+            total !== undefined
+              ? `${total} ${total === 1 ? "registro" : "registros"}`
               : undefined
           }
         />
@@ -523,6 +536,11 @@ export default function LoansPage() {
         />
 
         <div className="flex flex-1 flex-col gap-4">
+          {pageOnlyFilter && (
+            <p role="status" className="text-[13px] text-muted-foreground">
+              El estado y la búsqueda solo revisan los préstamos de esta página.
+            </p>
+          )}
           {loansQuery.isLoading ? (
             <CardSkeleton count={6} label="Cargando préstamos…" />
           ) : loansQuery.isError ? (
@@ -534,6 +552,18 @@ export default function LoansPage() {
               retryLabel="Reintentar"
               onRetry={() => void loansQuery.refetch()}
             />
+          ) : loans.length === 0 && !noneRegistered ? (
+            <div className="flex flex-col items-center gap-2">
+              <EmptyState
+                icon={<HandCoins className="h-5 w-5 text-muted-foreground" />}
+                title={
+                  rawLoans.length === 0
+                    ? "Sin préstamos de este tipo"
+                    : "Sin coincidencias en esta página"
+                }
+              />
+              <FilterClearButton label="Limpiar filtros" onClick={clearFilters} />
+            </div>
           ) : loans.length === 0 ? (
             <EmptyState
               icon={<HandCoins className="h-5 w-5 text-muted-foreground" />}
@@ -541,13 +571,12 @@ export default function LoansPage() {
               subtitle="Las obligaciones y las ventas financiadas aparecerán aquí."
             />
           ) : viewMode === "table" ? (
-            <div className="flex-1 overflow-hidden rounded-xl border border-border/70 bg-card shadow-2xs">
+            <div className="overflow-hidden rounded-xl border border-border/70 bg-card shadow-2xs">
               <div ref={tableRef} className="overflow-x-auto">
-                <Table className="min-w-[720px]">
+                <Table>
                   <TableHeader>
                     <TableRow>
                       <TableCell as="th">Contraparte</TableCell>
-                      <TableCell as="th">Tipo</TableCell>
                       <TableCell as="th">Estado</TableCell>
                       <TableCell as="th" numeric>
                         Monto
@@ -565,35 +594,33 @@ export default function LoansPage() {
                       <TableRow
                         key={row.id}
                         data-testid="loan-row"
-                        className="cursor-pointer active:bg-muted/40"
-                        onClick={() => {
+                        {...activationProps(() => {
                           setSelectedId(row.id);
                           setAmount(undefined);
-                        }}
+                        }, `Ver préstamo de ${counterpartyName(row)}`)}
+                        className="cursor-pointer active:bg-muted/40 focus-visible:outline-none focus-visible:bg-muted/40"
                       >
                         <TableCell>
-                          <span className="text-sm font-medium text-foreground truncate">
+                          <span className="block break-words text-sm font-medium text-foreground">
                             {counterpartyName(row)}
                           </span>
-                        </TableCell>
-                        <TableCell>
-                          <span className="text-[13px] text-muted-foreground">
+                          <span className="block text-[13px] text-muted-foreground">
                             {TYPE_LABELS[row.type]}
                           </span>
                         </TableCell>
                         <TableCell>
                           <StatusBadge domain="loan" status={row.status} />
                         </TableCell>
-                        <TableCell numeric className="text-sm text-foreground">
+                        <TableCell numeric className="whitespace-nowrap text-sm text-foreground">
                           {money(row.amount)}
                         </TableCell>
-                        <TableCell numeric className="text-sm text-muted-foreground">
+                        <TableCell numeric className="whitespace-nowrap text-sm text-muted-foreground">
                           {money(row.collected)}
                         </TableCell>
-                        <TableCell numeric className="text-sm font-semibold">
+                        <TableCell numeric className="whitespace-nowrap text-sm font-semibold">
                           <span
                             className={
-                              toFiniteNumber(row.balance) > 0
+                              isLoanOverdue(row)
                                 ? "text-warning-text"
                                 : "text-foreground"
                             }
@@ -729,7 +756,7 @@ export default function LoansPage() {
                   ["Saldo", loan.balance, true],
                 ] as const
               ).map(([label, value, isBalance]) => {
-                const hasBalance = isBalance && toFiniteNumber(value) > 0;
+                const late = isBalance && isLoanOverdue(loan);
                 return (
                   <div
                     key={label}
@@ -744,7 +771,7 @@ export default function LoansPage() {
                     <p
                       className={cn(
                         "mt-1 text-base sm:text-lg font-semibold tabular-nums",
-                        hasBalance ? "text-warning-text" : "text-foreground",
+                        late ? "text-warning-text" : "text-foreground",
                       )}
                     >
                       {money(value)}
@@ -789,43 +816,17 @@ export default function LoansPage() {
                 {loan.dueAt && (
                   <DetailField
                     label="Vencimiento"
-                    value={formatDateTime(loan.dueAt)}
+                    value={formatCalendarDay(loan.dueAt)}
                     testId="loan-due-at"
                   />
                 )}
+                <DetailField
+                  label="Motivo"
+                  value={loan.reason}
+                  testId="loan-reason"
+                  className="sm:col-span-2"
+                />
               </dl>
-              <div
-                className={cn(
-                  "rounded-lg border px-3 py-2.5",
-                  loan.status === "CANCELLED"
-                    ? "border-danger/30 bg-danger/10"
-                    : toFiniteNumber(loan.balance) <= 0
-                      ? "border-success/30 bg-success/10"
-                      : "border-warning/30 bg-warning/10",
-                )}
-              >
-                <div className="mb-0.5 flex items-center justify-between gap-2">
-                  <span className="text-[13px] font-medium text-muted-foreground">
-                    Motivo
-                  </span>
-                  {loan.status === "CANCELLED" ? (
-                    <Badge variant="danger" dot>
-                      Cancelado
-                    </Badge>
-                  ) : toFiniteNumber(loan.balance) <= 0 ? (
-                    <Badge variant="success" dot>
-                      Abonado
-                    </Badge>
-                  ) : (
-                    <Badge variant="warning" dot>
-                      Con saldo
-                    </Badge>
-                  )}
-                </div>
-                <p className="text-sm text-foreground">
-                  {loan.reason}
-                </p>
-              </div>
             </section>
 
             {/* The additive POS financing reference, when the loan has one. */}
@@ -900,7 +901,7 @@ export default function LoansPage() {
                 >
                   Cargando historial…
                 </p>
-              ) : historyQuery.isError ? (
+              ) : historyQuery.isError && !historyQuery.data ? (
                 <div
                   data-testid="loan-history-error"
                   className="mt-2 flex items-center gap-2 text-[13px] text-muted-foreground"
@@ -947,6 +948,24 @@ export default function LoansPage() {
                     </li>
                   ))}
                 </ul>
+              )}
+              {historyQuery.hasNextPage && (
+                <div className="mt-2 flex flex-wrap items-center justify-end gap-2">
+                  {historyQuery.isFetchNextPageError && (
+                    <p role="alert" className="text-[13px] text-danger-text">
+                      No se pudieron cargar los anteriores.
+                    </p>
+                  )}
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    loading={historyQuery.isFetchingNextPage}
+                    onClick={() => void historyQuery.fetchNextPage()}
+                  >
+                    Ver anteriores
+                  </Button>
+                </div>
               )}
             </section>
           </div>

@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen } from "@testing-library/react";
 import { useState, useRef } from "react";
 import { BottomSheet } from "./BottomSheet";
+import { Modal } from "./Modal";
 
 const globalsCss = readFileSync(path.resolve(process.cwd(), "src/app/globals.css"), "utf8");
 const REDUCED_MOTION = "(prefers-reduced-motion: reduce)";
@@ -481,5 +482,63 @@ describe("BottomSheet", () => {
     const sheetRules = reduced.slice(start, start + 160);
     expect(sheetRules).toContain("fade-in");
     expect(sheetRules).not.toContain("translateY");
+  });
+});
+
+describe("the page lock shared with dialogs", () => {
+  const overlays = (sheet: boolean, dialog: boolean) => (
+    <>
+      <BottomSheet isOpen={sheet} onClose={() => {}} title="Carrito de compras">
+        uno
+      </BottomSheet>
+      <Modal isOpen={dialog} onClose={() => {}} title="Cobrar">
+        dos
+      </Modal>
+    </>
+  );
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it("gives the page back when a sheet outlives the dialog opened before it", () => {
+    const { rerender } = render(overlays(false, true));
+    rerender(overlays(true, true));
+    rerender(overlays(true, false));
+    expect(document.body.style.overflow).toBe("hidden");
+
+    rerender(overlays(false, false));
+    expect(document.body.style.overflow).toBe("unset");
+  });
+
+  it("stays locked when a sheet closes under a dialog opened after it", () => {
+    const { rerender } = render(overlays(true, false));
+    rerender(overlays(true, true));
+    rerender(overlays(false, true));
+    expect(document.body.style.overflow).toBe("hidden");
+
+    rerender(overlays(false, false));
+    expect(document.body.style.overflow).toBe("unset");
+  });
+
+  it("holds the scrollbar's space behind a sheet", () => {
+    vi.spyOn(document.documentElement, "clientWidth", "get").mockReturnValue(
+      window.innerWidth - 15,
+    );
+
+    const { rerender } = render(overlays(true, false));
+    expect(document.body.style.paddingRight).toBe("15px");
+
+    rerender(overlays(false, false));
+    expect(document.body.style.paddingRight).toBe("");
+  });
+
+  it("gives the page back when both unmount while open", () => {
+    const { unmount } = render(overlays(true, true));
+    expect(document.body.style.overflow).toBe("hidden");
+
+    unmount();
+    expect(document.body.style.overflow).toBe("unset");
+    expect(document.body.style.paddingRight).toBe("");
   });
 });

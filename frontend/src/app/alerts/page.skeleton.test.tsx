@@ -10,6 +10,25 @@ vi.mock("@/components/layout/DashboardLayout", () => ({
 
 vi.mock("@/hooks/useAlertNotifications", () => ({
   useAlertNotifications: (params: unknown) => historyMock(params),
+  useAlertHistory: (params: unknown) => historyMock(params),
+}));
+
+vi.mock("@/hooks/useAlerts", () => ({
+  useAlerts: () => ({
+    alerts: [],
+    unavailable: [],
+    isError: false,
+    isAnswered: true,
+    hasScope: true,
+    isFetching: false,
+    refetch: vi.fn(),
+  }),
+}));
+
+vi.mock("@/contexts/AuthContext", () => ({
+  useAuth: () => ({
+    user: { id: "u1", role: "ADMIN", organizationId: "org-1" },
+  }),
 }));
 
 import AlertHistoryPage from "./page";

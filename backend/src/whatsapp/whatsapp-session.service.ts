@@ -16,6 +16,11 @@ import {
   type WhatsAppSessionStatus,
 } from './whatsapp-provider';
 import { deriveWebhookKey } from './waha-signature';
+import type { PlanType } from '@prisma/client';
+import {
+  assertPlanFeatureAvailable,
+  isPlanFeatureAvailable,
+} from '../settings/plan-features';
 
 /**
  * Which persisted channel an administrative call addresses. A caller names a
@@ -56,6 +61,7 @@ export class WhatsAppSessionService {
   async connect(
     scope: WhatsAppChannelScope,
   ): Promise<{ status: WhatsAppSessionStatus }> {
+    await this.assertCommercialAvailable(scope);
     const channel = await this.resolve(scope);
     await this.provider.ensureStarted(channel.sessionName, channel.webhookKey);
     return this.mirror(channel);
@@ -64,10 +70,16 @@ export class WhatsAppSessionService {
   async status(
     scope: WhatsAppChannelScope,
   ): Promise<{ status: WhatsAppSessionStatus }> {
+    // Spec S10: a BASIC commercial channel reports as stopped without
+    // resolving it — a read must never create the connection row.
+    if (!(await this.commercialAvailable(scope))) {
+      return { status: 'STOPPED' };
+    }
     return this.mirror(await this.resolve(scope));
   }
 
   async qr(scope: WhatsAppChannelScope): Promise<{ data: string }> {
+    await this.assertCommercialAvailable(scope);
     const { sessionName } = await this.resolve(scope);
     return this.provider.qr(sessionName);
   }
@@ -83,6 +95,19 @@ export class WhatsAppSessionService {
     sessionName: string;
     lastObservedAt: Date | null;
   }> {
+    // Spec S10: same rule as `status` — reporting must not create the row.
+    if (!(await this.commercialAvailable(scope))) {
+      return {
+        status: 'STOPPED',
+        accountId: null,
+        sessionName: commercialSessionName(
+          requireOrganization(
+            scope.channel === 'COMMERCIAL' ? scope.organizationId : undefined,
+          ),
+        ),
+        lastObservedAt: null,
+      };
+    }
     const channel = await this.resolve(scope);
     const { status } = await this.mirror(channel);
     const row = await this.connections.findById(channel.connectionId);
@@ -102,6 +127,7 @@ export class WhatsAppSessionService {
   }
 
   async restart(scope: WhatsAppChannelScope): Promise<void> {
+    await this.assertCommercialAvailable(scope);
     const channel = await this.resolve(scope);
     await this.provider.restart(channel.sessionName);
     await this.mirror(channel);
@@ -129,6 +155,48 @@ export class WhatsAppSessionService {
     await this.provider.logout(channel.sessionName);
     await this.provider.ensureStarted(channel.sessionName, channel.webhookKey);
     return this.mirror(channel);
+  }
+
+  /**
+   * Spec S10: the commercial channel is PRO-only. Linking it (connect /
+   * QR) is its activation, and restarting it resurrects it, so both run
+   * this gate before `resolve` — a BASIC organization creates no
+   * connection row and never reaches the provider. Status and describe
+   * report as not available instead of throwing (see `commercialAvailable`),
+   * and stop stays ungated: stopping a session is always safe. The
+   * central INTELLIGENCE channel has no organization and is platform-owned,
+   * so it is never gated here.
+   */
+  private async assertCommercialAvailable(
+    scope: WhatsAppChannelScope,
+  ): Promise<void> {
+    const plan = await this.commercialPlan(scope);
+    if (plan === undefined) return;
+    assertPlanFeatureAvailable(plan, 'whatsapp');
+  }
+
+  /**
+   * Whether the commercial channel may be reported on at all. Reading the
+   * status of a BASIC organization must not create its connection row, so
+   * callers answer STOPPED without resolving the channel or the provider.
+   */
+  private async commercialAvailable(
+    scope: WhatsAppChannelScope,
+  ): Promise<boolean> {
+    const plan = await this.commercialPlan(scope);
+    return plan === undefined || isPlanFeatureAvailable(plan, 'whatsapp');
+  }
+
+  /**
+   * The commercial organization's plan, or `undefined` for the central
+   * channel, which has no organization to gate.
+   */
+  private async commercialPlan(
+    scope: WhatsAppChannelScope,
+  ): Promise<PlanType | null | undefined> {
+    if (scope.channel !== 'COMMERCIAL') return undefined;
+    const organizationId = requireOrganization(scope.organizationId);
+    return this.connections.organizationPlan(organizationId);
   }
 
   private async resolve(scope: WhatsAppChannelScope): Promise<ResolvedChannel> {

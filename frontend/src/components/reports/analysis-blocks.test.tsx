@@ -1,15 +1,18 @@
-import { afterEach, describe, expect, it } from "vitest";
-import { cleanup, render, screen, within } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import type {
   AppliedRange,
   CashFlowReport,
   CustomerStatistics,
+  FinancialOverview,
+  FinancialReport,
   InventorySnapshotReport,
   UserPerformanceReport,
 } from "@/types";
 import { CashPaymentsBlock } from "./CashPaymentsBlock";
 import { CategoriesBlock } from "./CategoriesBlock";
 import { CustomersBlock } from "./CustomersBlock";
+import { EconomySection } from "./EconomySection";
 import { InventoryBlock } from "./InventoryBlock";
 import { SellerPerformanceBlock } from "./SellerPerformanceBlock";
 import { ProductProfitBlock } from "./ProductProfitBlock";
@@ -303,7 +306,7 @@ describe("Ventas por vendedor", () => {
 
     const row = screen.getByText("Vendedor 1").closest("tr");
     expect(row).not.toBeNull();
-    expect(within(row!).getByText(/60\.000/)).toBeInTheDocument();
+    expect(within(row!).getByText(/^\$\s*60\.000$/)).toBeInTheDocument();
     expect(within(row!).getByText("3")).toBeInTheDocument();
   });
 
@@ -340,7 +343,7 @@ describe("Ganancia por producto", () => {
 
     const rows = screen.getAllByRole("row").slice(1);
     expect(within(rows[0]).getByText("Llanta")).toBeInTheDocument();
-    expect(within(rows[0]).getByText("60.0%")).toBeInTheDocument();
+    expect(within(rows[0]).getByText("60,0%")).toBeInTheDocument();
     expect(within(rows[1]).getByText("Casco")).toBeInTheDocument();
   });
 
@@ -348,5 +351,257 @@ describe("Ganancia por producto", () => {
     render(<ProductProfitBlock products={[]} />);
 
     expect(screen.getByText("Sin ganancia por producto en el período.")).toBeInTheDocument();
+  });
+});
+
+describe("Economía", () => {
+  const report = (overrides: Partial<FinancialReport> = {}): FinancialReport => ({
+    netIncome: "100000.00",
+    attributableRevenue: "95000.00",
+    tax: "0.00",
+    cogs: "40000.00",
+    grossProfit: "55000.00",
+    grossMarginPercentage: 45.3,
+    operatingExpenses: "9000.00",
+    netProfit: "46000.00",
+    netMarginPercentage: 24.5,
+    products: [],
+    dataQuality: { snapshotBackedItems: 3, excludedItems: 0, excludedQuantity: 0 },
+    ...overrides,
+  });
+  const overview: FinancialOverview = {
+    current: report(),
+    previous: report({ netIncome: "80000.00", netProfit: "30000.00", operatingExpenses: "12000.00" }),
+    deltas: {
+      netIncome: { absolute: "20000.00", percentage: 25 },
+      operatingExpenses: { absolute: "-3000.00", percentage: -25 },
+    },
+    appliedRange: range,
+    comparisonRange: range,
+  };
+  const renderEconomy = (data: FinancialOverview = overview) => {
+    render(<EconomySection query={{ data, ...idle }} />);
+    return screen.getByRole("heading", { name: "Economía" }).closest("section")!;
+  };
+
+  it("never paints a fall in expenses red nor a rise green", () => {
+    for (const percentage of [-25, 25]) {
+      renderEconomy({
+        ...overview,
+        deltas: { operatingExpenses: { absolute: "0.00", percentage } },
+      });
+      const pill = screen.getByText(`${percentage > 0 ? "+" : ""}${percentage},0%`);
+      expect(pill.className).not.toMatch(/success|danger/);
+      cleanup();
+    }
+
+    renderEconomy();
+    expect(screen.getByText("+25,0%").className).toContain("text-success-text");
+  });
+
+  it("writes the margins with es-CO decimals", () => {
+    renderEconomy();
+
+    expect(screen.getByText("45,3% de margen sobre ventas")).toBeInTheDocument();
+    expect(screen.getByText("24,5% de margen neto")).toBeInTheDocument();
+  });
+
+  it("divides its inner groups instead of boxing them inside the card", () => {
+    const section = renderEconomy();
+
+    // The shared KPI cards are flattened into divided columns.
+    const columns = screen.getByText("Lo que entró por ventas").closest("[data-kpi-columns]")!;
+    expect(columns).toHaveClass(
+      "gap-px",
+      "[&>div]:border-0",
+      "[&>div]:rounded-none",
+      "[&>div]:shadow-none",
+    );
+    const boxes = Array.from(section.querySelectorAll("*")).filter(
+      (node) =>
+        node.parentElement !== columns && /(^| )rounded-(lg|xl)( |$)/.test(node.getAttribute("class") ?? ""),
+    );
+    expect(boxes).toEqual([]);
+  });
+
+  it("keeps the costs in neutral ink and colours only the result", () => {
+    renderEconomy();
+
+    for (const label of ["(-) Costo de productos", "(-) Gastos"]) {
+      expect(screen.getByText(label).parentElement!.outerHTML).not.toMatch(/danger|success/);
+    }
+    const result = screen.getAllByText("Ganancia real").at(-1)!.parentElement!;
+    expect(result.outerHTML).toContain("text-success-text");
+  });
+
+  it("leaves the compared figures readable by a screen reader", () => {
+    renderEconomy();
+
+    for (const figure of [/80\.000/, /30\.000/, /12\.000/]) {
+      expect(screen.getByText(figure).closest("[role='img']")).toBeNull();
+    }
+    expect(screen.queryByText(/Granularidad/)).toBeNull();
+  });
+});
+
+describe("Inventario y caja sin cajas anidadas", () => {
+  it("separates the figures with lines, without a frame of their own", () => {
+    render(
+      <CashPaymentsBlock cash={{ data: cash(), ...idle }} payments={envelope([])} />,
+    );
+    const strip = screen.getByText("Plata que entró").closest(".gap-px")!;
+    expect(strip).not.toHaveClass("border");
+    expect(strip).not.toHaveClass("rounded-lg");
+    cleanup();
+
+    const { container } = render(
+      <InventoryBlock
+        query={{
+          data: {
+            isCurrentSnapshot: true,
+            valuationBasis: "CURRENT_STOCK_AT_CURRENT_COST",
+            current: { stockQuantity: 1, stockValue: "1.00", retailValue: "2.00", potentialProfit: "1.00" },
+            movements: { totalQuantity: 0, byType: {} },
+            appliedRange: range,
+          },
+          ...idle,
+        }}
+      />,
+    );
+    const inventory = container.querySelector("[data-stat-strip='inventory']")!;
+    expect(inventory).not.toHaveClass("border");
+    expect(inventory).not.toHaveClass("rounded-lg");
+  });
+});
+
+describe("Tablas sin desplazamiento lateral", () => {
+  const name = "Nombre muy largo que no cabe en la columna de un teléfono";
+
+  function expectFits() {
+    const table = screen.getByRole("table");
+    expect(table.className).not.toMatch(/min-w-/);
+    const label = screen.getByTitle(name);
+    expect(label).toHaveClass("truncate");
+    expect(label.closest("td")).toHaveClass("w-full", "max-w-0");
+  }
+
+  it("folds units and margin under the product name on a phone", () => {
+    render(
+      <ProductProfitBlock
+        products={[
+          { productId: "a", productName: name, categoryName: "R", quantity: 7, netRevenue: "1.00", cogs: "0.00", grossProfit: "118990600.00", marginPercentage: 60 },
+        ]}
+      />,
+    );
+
+    expectFits();
+    for (const header of ["Unidades", "Margen"]) {
+      expect(screen.getByRole("columnheader", { name: header })).toHaveClass("hidden", "sm:table-cell");
+    }
+    expect(screen.getByText("7 unidades · Margen 60,0%")).toHaveClass("sm:hidden");
+    expect(screen.getByText(/118\.990\.600/)).toHaveClass("whitespace-nowrap");
+  });
+
+  it("truncates a long customer name instead of widening the table", () => {
+    render(
+      <CustomersBlock
+        query={{
+          data: {
+            totalCustomers: 2,
+            activeCustomers: 2,
+            topCustomers: [
+              { customerId: "a", customerName: name, totalSales: 1, totalRevenue: 118990600 },
+              { customerId: "b", customerName: "Ana", totalSales: 1, totalRevenue: 1 },
+            ],
+            appliedRange: range,
+          },
+          ...idle,
+        }}
+      />,
+    );
+
+    expectFits();
+    expect(screen.getByText(/118\.990\.600/)).toHaveClass("whitespace-nowrap");
+  });
+
+  it("folds sales and ticket under the seller name on a phone", () => {
+    render(
+      <SellerPerformanceBlock
+        query={{
+          data: {
+            data: [{ userId: "u", userName: name, salesCount: 1, revenue: 118990600, avgTicket: 60000, uniqueCustomers: 1 }],
+            appliedRange: range,
+          },
+          ...idle,
+        }}
+      />,
+    );
+
+    expectFits();
+    for (const header of ["Ventas", "Ticket promedio"]) {
+      expect(screen.getByRole("columnheader", { name: header })).toHaveClass("hidden", "sm:table-cell");
+    }
+    expect(screen.getByText("1 venta").parentElement).toHaveClass("sm:hidden");
+    expect(screen.getByText(/^Ticket .*60\.000$/)).toHaveClass("whitespace-nowrap");
+    expect(screen.getByText(/118\.990\.600/)).toHaveClass("whitespace-nowrap");
+  });
+});
+
+describe("Ganancia por producto cuando la consulta falla", () => {
+  it("says the request failed and offers a retry instead of an empty period", () => {
+    const onRetry = vi.fn();
+    render(<ProductProfitBlock products={[]} error={new Error("network")} onRetry={onRetry} />);
+
+    expect(screen.getByRole("alert")).toBeInTheDocument();
+    expect(screen.queryByText("Sin ganancia por producto en el período.")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: /Reintentar/ }));
+    expect(onRetry).toHaveBeenCalled();
+  });
+});
+
+describe("Resaltado desde la leyenda", () => {
+  function expectHighlight(barName: RegExp, rowText: string, position: number) {
+    const segments = () => Array.from(screen.getByRole("img", { name: barName }).children);
+    const row = screen.getByText(rowText).closest("li")!;
+    expect(row).toHaveAttribute("tabindex", "0");
+
+    for (const [enter, leave] of [
+      [fireEvent.mouseEnter, fireEvent.mouseLeave],
+      [fireEvent.focus, fireEvent.blur],
+    ]) {
+      enter(row);
+      segments().forEach((segment, index) => {
+        expect(segment.classList.contains("opacity-30")).toBe(index !== position);
+      });
+      leave(row);
+      for (const segment of segments()) expect(segment).not.toHaveClass("opacity-30");
+    }
+  }
+
+  it("highlights the category of the hovered or focused row", () => {
+    render(
+      <CategoriesBlock
+        query={envelope([
+          { category: "Cascos", total: 75, quantity: 3 },
+          { category: "Repuestos", total: 25, quantity: 2 },
+        ])}
+      />,
+    );
+
+    expectHighlight(/por categoría/, "Repuestos", 1);
+  });
+
+  it("highlights the payment method of the hovered or focused row", () => {
+    render(
+      <CashPaymentsBlock
+        cash={{ data: cash(), ...idle }}
+        payments={envelope([
+          { paymentMethod: "CASH", total: 75, subtotal: 75, count: 1 },
+          { paymentMethod: "CARD", total: 25, subtotal: 25, count: 1 },
+        ])}
+      />,
+    );
+
+    expectHighlight(/por método de pago/, "Tarjeta", 1);
   });
 });

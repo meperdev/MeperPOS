@@ -40,7 +40,7 @@ export function MobileCartFloatingBar({
             <p className="text-[13px] font-medium text-white/80 leading-none mb-1">
               Ver carrito
             </p>
-            <p className="stat-number text-base font-semibold tabular-nums text-white leading-none truncate">
+            <p className="stat-number text-base font-semibold tabular-nums text-white leading-none whitespace-nowrap">
               {formatCurrency(total)}
             </p>
           </div>

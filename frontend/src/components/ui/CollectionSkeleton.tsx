@@ -58,8 +58,13 @@ export function CollectionSkeleton({
  */
 export function CollectionViewSkeleton({
   storageKey,
+  fallback,
   ...props
-}: Omit<CollectionSkeletonProps, "viewMode"> & { storageKey: string }) {
-  const [viewMode] = useEffectiveViewMode(storageKey);
+}: Omit<CollectionSkeletonProps, "viewMode"> & {
+  storageKey: string;
+  /** The page's own default view, when it is not cards. */
+  fallback?: ViewMode;
+}) {
+  const [viewMode] = useEffectiveViewMode(storageKey, fallback);
   return <CollectionSkeleton viewMode={viewMode} {...props} />;
 }

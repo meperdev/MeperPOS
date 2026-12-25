@@ -1,11 +1,8 @@
 import {
   Building2,
   ClipboardList,
-  CreditCard,
-  Database,
   MessageCircle,
   Receipt,
-  UsersRound,
   type LucideIcon,
 } from "lucide-react";
 
@@ -36,27 +33,9 @@ export const settingsSections: SettingsSection[] = [
     icon: ClipboardList,
   },
   {
-    key: "team",
-    label: "Equipo y acceso",
-    href: "/settings/team",
-    icon: UsersRound,
-  },
-  {
     key: "whatsapp",
     label: "WhatsApp",
     href: "/settings/whatsapp",
     icon: MessageCircle,
-  },
-  {
-    key: "data",
-    label: "Importar y exportar datos",
-    href: "/settings/data",
-    icon: Database,
-  },
-  {
-    key: "billing",
-    label: "Suscripción",
-    href: "/settings/billing",
-    icon: CreditCard,
   },
 ];

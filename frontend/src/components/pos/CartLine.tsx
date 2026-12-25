@@ -24,8 +24,8 @@ import type { CartItem } from "@/types";
 export interface CartLineProps {
   item: CartItem;
   /**
-   * `compact` tightens the card for the mobile drawer: one name line, a smaller
-   * thumbnail and 40px touch targets. Same data, same callbacks.
+   * `compact` tightens the card for the mobile drawer: smaller name type, a
+   * smaller thumbnail and 40px touch targets. Same data, same callbacks.
    */
   variant?: "default" | "compact";
   className?: string;
@@ -144,10 +144,8 @@ export function CartLine({
           <div className="min-w-0 flex-1">
             <p
               className={cn(
-                "break-words font-semibold leading-snug text-foreground",
-                isCompact
-                  ? "line-clamp-1 text-[13px]"
-                  : "line-clamp-2 text-[15px]",
+                "line-clamp-2 break-words font-semibold leading-snug text-foreground",
+                isCompact ? "text-[13px]" : "text-[15px]",
               )}
             >
               {item.product.name}
@@ -244,7 +242,9 @@ export function CartLine({
                 className="whitespace-nowrap rounded-md bg-success/10 px-1.5 py-0.5 text-xs font-medium tabular-nums text-success-text"
               >
                 Ahorro {formatCurrency(item.discountAmount)}
-                {item.discountPercent ? ` · ${item.discountPercent}%` : ""}
+                {item.discountPercent
+                  ? ` · ${item.discountPercent.toLocaleString("es-CO")}%`
+                  : ""}
               </span>
             </div>
           )}

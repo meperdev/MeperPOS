@@ -1,6 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, renderHook, waitFor } from "@testing-library/react";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
+import {
+  focusManager,
+  QueryClient,
+  QueryClientProvider,
+} from "@tanstack/react-query";
 
 vi.mock("@/lib/api", () => ({
   api: { get: vi.fn() },
@@ -128,5 +132,36 @@ describe("useAlertNotifications", () => {
         ["alerts", "notifications", "org-2", { page: 1, limit: 20 }],
       ]),
     );
+  });
+
+  it("asks again when the page opens and when the tab is focused", async () => {
+    vi.mocked(api.get).mockResolvedValue(respond(page));
+    // The app's own freshness window: a cached page would not be asked again.
+    client = new QueryClient({
+      defaultOptions: { queries: { retry: false, staleTime: 60_000 } },
+    });
+    client.mount();
+    const open = () =>
+      renderHook(() => useAlertNotifications({ page: 2, limit: 20 }), {
+        wrapper,
+      });
+    const first = open();
+    await waitFor(() => expect(first.result.current.data).toEqual(page));
+    first.unmount();
+
+    const again = open();
+    // What was on screen stays while it asks.
+    expect(again.result.current.data).toEqual(page);
+    await waitFor(() => expect(api.get).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(client.isFetching()).toBe(0));
+
+    act(() => {
+      focusManager.setFocused(false);
+      focusManager.setFocused(true);
+    });
+
+    await waitFor(() => expect(api.get).toHaveBeenCalledTimes(3));
+    focusManager.setFocused(undefined);
+    client.unmount();
   });
 });

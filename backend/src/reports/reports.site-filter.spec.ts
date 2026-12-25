@@ -22,7 +22,10 @@ function createPrismaMock() {
     productStock: { findMany: jest.fn() },
     customer: { count: jest.fn(), findMany: jest.fn() },
     saleItem: { findMany: jest.fn(), groupBy: jest.fn() },
-    payment: { groupBy: jest.fn() },
+    payment: {
+      findMany: jest.fn().mockResolvedValue([]),
+      groupBy: jest.fn(),
+    },
     inventoryMovement: { findMany: jest.fn() },
     $queryRaw: jest.fn(),
   };

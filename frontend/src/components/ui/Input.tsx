@@ -1,7 +1,8 @@
 import { InputHTMLAttributes, forwardRef, useEffect, useId, useRef, useState } from "react";
-import { ChevronDown, ChevronUp } from "lucide-react";
+import { Minus, Plus } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { shouldAutoFocusTextInput } from "@/lib/input-focus";
+import { counterButtonClass, counterFieldButtonWidth } from "./Stepper";
 
 /**
  * Numeric fields keep the text the user sees. Native number inputs re-render
@@ -88,17 +89,22 @@ export const Input = forwardRef<HTMLInputElement | HTMLTextAreaElement, InputPro
       "disabled:cursor-not-allowed disabled:opacity-50 disabled:bg-muted/40",
       icon && "pl-9",
       prefixText && "pl-8 tabular-nums",
-      (Boolean(suffixIcon) || showStepper) && "pr-9",
+      Boolean(suffixIcon) && "pr-9",
       isNumber &&
         "tabular-nums [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none",
       error
         ? "border-danger focus:border-danger focus:ring-danger/25"
         : "border-border/70 hover:border-border",
       className,
-      // Keep right clearance AFTER caller className for numeric steppers so
-      // `px-*` overrides on compact cells cannot let digits slide under the
-      // stepper, while leaving wider caller `pr-*` (like PasswordInput `pr-12`) intact.
-      showStepper && !/\bpr-(?:9|1[0-9])\b/.test(className) && "pr-9",
+      // AFTER the caller className, so `px-*` or `text-right` on compact cells
+      // cannot slide digits under the buttons or move the value off centre.
+      showStepper && "pl-9 pr-9 sm:pl-7 sm:pr-7 text-center font-semibold",
+    );
+
+    const stepperButtonClass = cn(
+      counterButtonClass,
+      counterFieldButtonWidth,
+      "absolute inset-y-px z-10 cursor-pointer",
     );
 
     return (
@@ -122,6 +128,21 @@ export const Input = forwardRef<HTMLInputElement | HTMLTextAreaElement, InputPro
             <span className="absolute left-3.5 top-1/2 z-10 -translate-y-1/2 text-sm font-medium text-muted-foreground tabular-nums pointer-events-none">
               {prefixText}
             </span>
+          )}
+          {showStepper && (
+            /* Pointer-only shortcuts: the field itself is the keyboard path (ArrowUp/Down). */
+            <button
+              type="button"
+              tabIndex={-1}
+              disabled={disabled || readOnly}
+              aria-label={stepperName ? `Disminuir ${stepperName}` : "Disminuir"}
+              // Keep focus in the field, as the old spans did.
+              onMouseDown={(event) => event.preventDefault()}
+              onClick={() => stepNumber(-1)}
+              className={cn(stepperButtonClass, "left-px rounded-l-[7px] border-r")}
+            >
+              <Minus className="h-3.5 w-3.5" aria-hidden="true" />
+            </button>
           )}
           {textarea ? (
             <textarea
@@ -181,35 +202,17 @@ export const Input = forwardRef<HTMLInputElement | HTMLTextAreaElement, InputPro
             </span>
           )}
           {showStepper && (
-            <div
-              className={cn(
-                "absolute right-1 inset-y-1 flex flex-col w-7 rounded-md border border-border/60 bg-muted/35 overflow-hidden divide-y divide-border/60",
-                (disabled || readOnly) && "opacity-40 pointer-events-none",
-              )}
+            <button
+              type="button"
+              tabIndex={-1}
+              disabled={disabled || readOnly}
+              aria-label={stepperName ? `Aumentar ${stepperName}` : "Aumentar"}
+              onMouseDown={(event) => event.preventDefault()}
+              onClick={() => stepNumber(1)}
+              className={cn(stepperButtonClass, "right-px rounded-r-[7px] border-l")}
             >
-              {/* Pointer-only shortcuts: the field itself is the keyboard path (ArrowUp/Down). */}
-              <button
-                type="button"
-                tabIndex={-1}
-                aria-label={stepperName ? `Aumentar ${stepperName}` : "Aumentar"}
-                // Keep focus in the field, as the old spans did.
-                onMouseDown={(event) => event.preventDefault()}
-                onClick={() => stepNumber(1)}
-                className="flex-1 flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-muted active:bg-muted cursor-pointer transition-colors select-none"
-              >
-                <ChevronUp className="w-3 h-3" aria-hidden="true" />
-              </button>
-              <button
-                type="button"
-                tabIndex={-1}
-                aria-label={stepperName ? `Disminuir ${stepperName}` : "Disminuir"}
-                onMouseDown={(event) => event.preventDefault()}
-                onClick={() => stepNumber(-1)}
-                className="flex-1 flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-muted active:bg-muted cursor-pointer transition-colors select-none"
-              >
-                <ChevronDown className="w-3 h-3" aria-hidden="true" />
-              </button>
-            </div>
+              <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+            </button>
           )}
         </div>
         {error && (

@@ -96,13 +96,22 @@ export function ImportSheetProgress({
               <Badge variant="secondary" className="justify-center">
                 Importados: {sheet.imported}
               </Badge>
-              <Badge variant="warning" className="justify-center">
+              <Badge
+                variant={sheet.skipped ? "warning" : "secondary"}
+                className="justify-center"
+              >
                 Omitidos: {sheet.skipped}
               </Badge>
-              <Badge variant="danger" className="justify-center">
+              <Badge
+                variant={sheet.errors ? "danger" : "secondary"}
+                className="justify-center"
+              >
                 Errores: {sheet.errors}
               </Badge>
-              <Badge variant="primary" className="justify-center">
+              <Badge
+                variant={sheet.warnings ? "primary" : "secondary"}
+                className="justify-center"
+              >
                 Avisos: {sheet.warnings}
               </Badge>
             </div>

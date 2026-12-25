@@ -37,6 +37,8 @@ import { RolesGuard } from '../common/guards/roles.guard';
 import { AdminOrganizationInterceptor } from '../common/interceptors/admin-organization.interceptor';
 import { AuditInterceptor } from '../common/interceptors/audit.interceptor';
 import type { RequestUser } from '../common/interfaces/request-user.interface';
+import { PlanLimitGuard } from '../plan-limits/plan-limits.guard';
+import { PlanLimit } from '../plan-limits/plan-limits.decorator';
 import { LocationsService } from './locations.service';
 
 /** Trimmed before validation so a padded name cannot be stored twice. */
@@ -124,6 +126,18 @@ class UpdateLocationDto {
   phone?: string | null;
 }
 
+class ChooseSitesToKeepDto {
+  @ApiProperty({
+    type: [String],
+    description:
+      'Active site ids to keep operating while over the plan sites limit; they must fit the limit and include at least one store, and the rest are deactivated by plan',
+  })
+  @IsArray()
+  @ArrayUnique()
+  @IsUUID('all', { each: true })
+  locationIds!: string[];
+}
+
 class ReplaceMembershipLocationsDto {
   @ApiProperty({
     type: [String],
@@ -139,7 +153,7 @@ class ReplaceMembershipLocationsDto {
 @ApiBearerAuth()
 @Controller()
 @Roles(OrgRole.ADMIN, OrgRole.CASHIER, OrgRole.INVENTORY_USER)
-@UseGuards(JwtAuthGuard, RolesGuard, OrganizationRequiredGuard)
+@UseGuards(JwtAuthGuard, RolesGuard, OrganizationRequiredGuard, PlanLimitGuard)
 @UseInterceptors(AdminOrganizationInterceptor)
 export class LocationsController {
   constructor(private readonly locations: LocationsService) {}
@@ -171,11 +185,25 @@ export class LocationsController {
 
   @Post('locations')
   @Roles(OrgRole.ADMIN)
+  @PlanLimit('locations')
   @ApiOperation({
     summary: 'Create a store or warehouse in the selected organization',
   })
   create(@CurrentUser() user: RequestUser, @Body() dto: CreateLocationDto) {
     return this.locations.create(user, dto);
+  }
+
+  @Post('locations/plan-choice')
+  @Roles(OrgRole.ADMIN)
+  @ApiOperation({
+    summary:
+      'Choose which active sites keep operating under the plan sites limit; the rest become inactive (deactivated by plan)',
+  })
+  chooseSitesToKeep(
+    @CurrentUser() user: RequestUser,
+    @Body() dto: ChooseSitesToKeepDto,
+  ) {
+    return this.locations.chooseSitesToKeep(user, dto.locationIds);
   }
 
   @Patch('locations/:id')

@@ -93,7 +93,10 @@ describe('UsersService multi-org privacy — Integration (real DB)', () => {
       },
     });
 
-    const planLimitServiceStub = { invalidateCache: jest.fn() };
+    const planLimitServiceStub = {
+      assertCanCreateWithinTx: jest.fn().mockResolvedValue(undefined),
+      invalidateCache: jest.fn(),
+    };
     const realAuthService = new AuthService(prisma, {} as JwtService);
     usersService = new UsersService(
       prisma as never,

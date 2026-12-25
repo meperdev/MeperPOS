@@ -13,6 +13,7 @@ import { CreateUserDto } from './dto/create-user.dto';
 import { UpdateUserDto } from './dto/update-user.dto';
 import { ResetUserPasswordDto } from './dto/reset-user-password.dto';
 import { PlanLimitService } from '../plan-limits/plan-limits.service';
+import { PLAN_LIMIT_TRANSACTION_OPTIONS } from '../plan-limits/plan-limits.constants';
 import { AuthService } from '../auth/auth.service';
 import { hasEffectiveRole } from '../common/guards/role-hierarchy';
 
@@ -83,24 +84,44 @@ export class UsersService {
 
     const hashedPassword = await bcrypt.hash(password, BCRYPT_ROUNDS);
 
-    const createdUser = await this.prisma.user.create({
-      data: {
-        email,
-        password: hashedPassword,
-        name,
-        ...(organizationId
-          ? {
-              organizationUsers: {
-                create: {
-                  organizationId,
-                  role: role ?? OrgRole.CASHIER,
-                },
+    const userCreateData = {
+      email,
+      password: hashedPassword,
+      name,
+      ...(organizationId
+        ? {
+            organizationUsers: {
+              create: {
+                organizationId,
+                role: role ?? OrgRole.CASHIER,
               },
-            }
-          : {}),
-      },
-      select: userAdminSelect,
-    });
+            },
+          }
+        : {}),
+    };
+
+    // S-05: when the user joins an organization, re-check the user quota
+    // inside the write transaction, under the per-organization advisory
+    // lock, so concurrent creates cannot both take the last slot. A
+    // creation with no organization has no quota to check. B4: the
+    // transaction carries the shared lock-wait budget, not Prisma's 5s
+    // default, so queueing behind the lock holder cannot abort first.
+    const createdUser = organizationId
+      ? await this.prisma.$transaction(async (tx) => {
+          await this.planLimitService.assertCanCreateWithinTx(
+            tx,
+            'users',
+            organizationId,
+          );
+          return tx.user.create({
+            data: userCreateData,
+            select: userAdminSelect,
+          });
+        }, PLAN_LIMIT_TRANSACTION_OPTIONS)
+      : await this.prisma.user.create({
+          data: userCreateData,
+          select: userAdminSelect,
+        });
 
     if (organizationId) {
       this.planLimitService.invalidateCache('users', organizationId);
@@ -246,6 +267,12 @@ export class UsersService {
       select: userAdminSelect,
     });
 
+    // S-06: (de)activation is a removal-path mutation for quota purposes;
+    // refresh the cached count for the organization now.
+    if (organizationId) {
+      this.planLimitService.invalidateCache('users', organizationId);
+    }
+
     return attachAuditContext(updatedUser, {
       resource: 'User',
       resourceId: updatedUser.id,
@@ -343,39 +370,98 @@ export class UsersService {
           'Only the primary owner of the organization or a SUPER_ADMIN can remove an ADMIN',
       });
 
-      if (orgUser.role === OrgRole.ADMIN) {
-        const adminCount = await this.prisma.organizationUser.count({
-          where: {
-            organizationId,
-            role: OrgRole.ADMIN,
-          },
+      // S14: every removal re-reads the membership and the ADMIN count
+      // inside one transaction, under the per-organization users advisory
+      // lock the plan-limit creates already take, so concurrent removals,
+      // demotions or a promotion racing this removal can never leave the
+      // organization without an ADMIN.
+      // S15: after the organization lock, a user-scoped advisory lock
+      // serializes removals of the same user from DIFFERENT organizations
+      // (each org lock alone cannot): without it both transactions could
+      // count the other's still-uncommitted membership, both skip the
+      // global deletion and orphan the account. Lock ordering is always
+      // organization 'users' first, then 'user-memberships:<userId>'; no
+      // other path takes this key (the refresh-session lock in
+      // auth.service.ts uses a different key), so contending removals
+      // wait on the user lock and re-count only after the first commits.
+      // The global account is deleted inside this same transaction when
+      // the count after this membership goes reaches zero.
+      deletedGlobalUser = await this.prisma.$transaction(async (tx) => {
+        await this.planLimitService.lockWithinTx(tx, 'users', organizationId);
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${'user-memberships:' + userId}))`;
+
+        const lockedOrgUser = await tx.organizationUser.findFirst({
+          where: { userId, organizationId },
         });
 
-        if (adminCount <= 1) {
-          throw new BadRequestException(
-            'Cannot remove the last admin of an organization',
+        if (!lockedOrgUser) {
+          throw new ForbiddenException(
+            'User does not belong to this organization',
           );
         }
-      }
 
-      // Organization-scoped removal: only the membership in the caller's
-      // organization is deleted so other organizations sharing this user
-      // keep their account intact.
-      await this.prisma.organizationUser.delete({
-        where: { id: orgUser.id },
+        if (lockedOrgUser.isPrimaryOwner) {
+          throw new BadRequestException(
+            'Cannot remove the primary owner. Transfer ownership first.',
+          );
+        }
+
+        if (lockedOrgUser.role === OrgRole.ADMIN) {
+          // The member became an ADMIN after the unlocked read: the
+          // actor must still be allowed to remove an ADMIN.
+          if (orgUser.role !== OrgRole.ADMIN) {
+            await this.assertMayManageAdminAccount(
+              actor,
+              userId,
+              organizationId,
+              {
+                primaryOwner:
+                  'Only the primary owner can remove the primary owner',
+                admin:
+                  'Only the primary owner of the organization or a SUPER_ADMIN can remove an ADMIN',
+              },
+            );
+          }
+          const adminCount = await tx.organizationUser.count({
+            where: {
+              organizationId,
+              role: OrgRole.ADMIN,
+            },
+          });
+
+          if (adminCount <= 1) {
+            throw new BadRequestException(
+              'Cannot remove the last admin of an organization',
+            );
+          }
+        }
+
+        await tx.organizationUser.delete({
+          where: { id: lockedOrgUser.id },
+        });
+
+        const remainingMemberships = await tx.organizationUser.count({
+          where: { userId },
+        });
+
+        if (remainingMemberships === 0) {
+          await tx.user.delete({ where: { id: userId } });
+          return true;
+        }
+
+        return false;
       });
-
-      const remainingMemberships = await this.prisma.organizationUser.count({
-        where: { userId },
-      });
-
-      deletedGlobalUser = remainingMemberships === 0;
     }
 
-    if (deletedGlobalUser || !organizationId) {
+    if (!organizationId) {
       await this.prisma.user.delete({
         where: { id: userId },
       });
+    }
+
+    // S-06: removing the membership frees a user-quota slot now.
+    if (organizationId) {
+      this.planLimitService.invalidateCache('users', organizationId);
     }
 
     return attachAuditContext(

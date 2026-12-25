@@ -45,8 +45,8 @@ export default function AdminLayout({
   return (
     <div className="min-h-screen bg-background">
       <header className="border-b border-border/70 bg-card">
-        <div className="mx-auto flex w-full max-w-7xl flex-col gap-3 px-4 py-3 sm:px-6 lg:flex-row lg:items-center lg:justify-between">
-          <div className="flex min-w-0 items-center gap-3">
+        <div className="mx-auto flex w-full max-w-7xl flex-col gap-3 px-4 py-3 sm:px-6 xl:flex-row xl:items-center xl:justify-between">
+          <div className="flex min-w-0 flex-wrap items-center gap-3">
             <Link href="/admin" className="flex min-w-0 items-center gap-2">
               <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-border/70 bg-muted/60 text-foreground">
                 <Building2 className="h-4 w-4" />
@@ -61,7 +61,7 @@ export default function AdminLayout({
 
             <nav
               aria-label="Secciones de administración"
-              className="ml-1 flex items-center gap-1 overflow-x-auto"
+              className="flex flex-wrap items-center gap-1"
             >
               {navItems.map((item) => (
                 <Link
@@ -81,7 +81,7 @@ export default function AdminLayout({
             </nav>
           </div>
 
-          <div className="flex min-w-0 items-center justify-between gap-2 lg:justify-end">
+          <div className="flex min-w-0 items-center justify-between gap-2 xl:justify-end">
             <span className="hidden truncate id-text text-[13px] text-muted-foreground sm:block">
               {user.email}
             </span>

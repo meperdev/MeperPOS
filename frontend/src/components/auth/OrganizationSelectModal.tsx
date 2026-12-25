@@ -1,5 +1,6 @@
 "use client";
 
+import { useState } from "react";
 import { Building2, Shield, Crown } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Badge } from "@/components/ui/Badge";
@@ -13,7 +14,7 @@ interface Organization {
 
 interface OrganizationSelectModalProps {
   organizations: Organization[];
-  onSelect: (organizationId: string) => void;
+  onSelect: (organizationId: string) => void | Promise<void>;
 }
 
 const planLabels: Record<string, string> = {
@@ -31,6 +32,17 @@ export function OrganizationSelectModal({
   organizations,
   onSelect,
 }: OrganizationSelectModalProps) {
+  const [failed, setFailed] = useState(false);
+
+  const handleSelect = async (organizationId: string) => {
+    setFailed(false);
+    try {
+      await onSelect(organizationId);
+    } catch {
+      setFailed(true);
+    }
+  };
+
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
       {/* Backdrop */}
@@ -52,11 +64,17 @@ export function OrganizationSelectModal({
           </p>
         </div>
 
+        {failed && (
+          <p role="alert" className="px-6 pt-4 text-[13px] font-medium text-danger-text">
+            No se pudo ingresar a la organización. Elige una para reintentar.
+          </p>
+        )}
+
         <div className="max-h-[60vh] overflow-y-auto p-4 space-y-3 scrollbar-hide">
           {organizations.map((org) => (
             <button
               key={org.id}
-              onClick={() => onSelect(org.id)}
+              onClick={() => void handleSelect(org.id)}
               className={cn(
                 "w-full flex items-center gap-4 rounded-lg border border-border/60 p-4",
                 "bg-card text-left transition-colors hover:bg-muted/60 hover:border-primary/40",

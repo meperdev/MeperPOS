@@ -4,13 +4,14 @@ import { useState } from "react";
 import { CalendarClock, History } from "lucide-react";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
+import { CurrencyInput } from "@/components/ui/CurrencyInput";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { ErrorState } from "@/components/ui/ErrorState";
 import { Input } from "@/components/ui/Input";
 import { Modal } from "@/components/ui/Modal";
 import { Select } from "@/components/ui/Select";
 import { useToast } from "@/contexts/ToastContext";
-import { formatCurrency, formatDate, toFiniteNumber } from "@/lib/utils";
+import { formatCalendarDay, formatCurrency, toFiniteNumber } from "@/lib/utils";
 import { getApiErrorMessage } from "@/lib/api";
 import {
   useCreateEmployeeShift,
@@ -49,22 +50,31 @@ export function ShiftDialog({
   const [amount, setAmount] = useState("");
   const [observation, setObservation] = useState("");
   const [saving, setSaving] = useState(false);
+  // The money field keeps its own text while focused: a new key empties it after a save.
+  const [savedCount, setSavedCount] = useState(0);
 
   async function submit(event: React.FormEvent) {
     event.preventDefault();
     if (!employee.active || saving) return;
+    const value = Number(amount);
+    // The money field is text, so the limits the server enforces are checked here.
+    if (!(value > 0 && value <= 9999999999.99)) {
+      toast.error("Ingresa un valor entre $ 0,01 y $ 9.999.999.999,99");
+      return;
+    }
     setSaving(true);
     try {
       await create.mutateAsync({
         employeeId: employee.id,
         date,
         kind,
-        amount: Number(amount),
+        amount: value,
         ...(observation.trim() ? { observation: observation.trim() } : {}),
       });
       toast.success("Jornada registrada");
       setDate("");
       setAmount("");
+      setSavedCount((count) => count + 1);
       setObservation("");
     } catch (error) {
       toast.error(getApiErrorMessage(error, "No se pudo registrar la jornada"));
@@ -140,7 +150,7 @@ export function ShiftDialog({
                 <li key={shift.id} className="flex flex-wrap items-center gap-2 px-3 py-2.5">
                   <div className="min-w-0 flex-1">
                     <p className="text-[13px] font-medium text-foreground">
-                      {formatDate(shift.date)}
+                      {formatCalendarDay(shift.date)}
                     </p>
                     <p className="text-[13px] text-muted-foreground">
                       {KIND_LABELS[shift.kind as ShiftKind] ?? shift.kind}
@@ -176,16 +186,13 @@ export function ShiftDialog({
                 value={kind}
                 onChange={(value) => setKind(value as ShiftKind)}
               />
-              <Input
+              <CurrencyInput
+                key={savedCount}
+                decimals
                 label="Valor"
-                type="number"
-                inputMode="decimal"
                 required
-                min="0.01"
-                max="9999999999.99"
-                step="0.01"
                 value={amount}
-                onChange={(event) => setAmount(event.target.value)}
+                onChange={setAmount}
               />
               <Input
                 label="Observación (opcional)"

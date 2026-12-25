@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render, screen } from "@testing-library/react";
+import { render, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import AdminPage from "./page";
 
 const pushMock = vi.fn();
@@ -118,5 +119,34 @@ describe("AdminPage", () => {
     expect(
       screen.getByText("Ninguna organización requiere atención."),
     ).toBeInTheDocument();
+  });
+
+  it("shows the attention count only once the organizations have answered", () => {
+    const counter = () =>
+      within(
+        screen.getByRole("heading", { name: "Requieren atención" }).parentElement as HTMLElement,
+      ).queryByText("0");
+
+    mockOrganizations.mockReturnValue({ data: undefined, isLoading: true, isError: false });
+    const view = render(<AdminPage />);
+    expect(counter()).toBeNull();
+
+    mockOrganizations.mockReturnValue({ data: undefined, isLoading: false, isError: true });
+    view.rerender(<AdminPage />);
+    expect(counter()).toBeNull();
+
+    mockOrganizations.mockReturnValue({ data: [], isLoading: false, isError: false });
+    view.rerender(<AdminPage />);
+    expect(counter()).toBeInTheDocument();
+  });
+
+  it("offers a retry when the attention list fails", async () => {
+    const refetch = vi.fn();
+    mockOrganizations.mockReturnValue({ data: undefined, isLoading: false, isError: true, refetch });
+    render(<AdminPage />);
+
+    expect(screen.getByRole("alert")).toHaveTextContent("No se pudieron cargar las organizaciones.");
+    await userEvent.click(screen.getByRole("button", { name: "Reintentar" }));
+    expect(refetch).toHaveBeenCalledTimes(1);
   });
 });

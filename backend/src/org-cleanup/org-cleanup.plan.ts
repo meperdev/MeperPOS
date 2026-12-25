@@ -177,6 +177,13 @@ export const ORG_CLEANUP_STEPS: readonly CleanupTableStep[] = [
     scope: 'organization',
   },
   { table: 'ProductStockAlert', label: 'stock alerts', scope: 'organization' },
+  { table: 'AlertRecord', label: 'alert history', scope: 'organization' },
+  {
+    table: 'AlertHistoryState',
+    label: 'alert history starts',
+    scope: 'organization',
+  },
+  { table: 'AlertReadMark', label: 'alert read marks', scope: 'organization' },
   { table: 'Product', label: 'products', scope: 'organization' },
   { table: 'Category', label: 'categories', scope: 'organization' },
   {

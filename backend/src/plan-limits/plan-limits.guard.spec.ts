@@ -27,25 +27,59 @@ describe('PlanLimitGuard', () => {
     reflector.getAllAndOverride.mockReturnValue(undefined);
 
     await expect(
-      guard.canActivate(createContext({ organizationId: 'org-1', role: 'ADMIN' })),
+      guard.canActivate(
+        createContext({ organizationId: 'org-1', role: 'ADMIN' }),
+      ),
     ).resolves.toBe(true);
     expect(planLimitService.checkLimit).not.toHaveBeenCalled();
   });
 
-  it('lets a SuperAdmin through without checking the limit', async () => {
+  it('checks the limit for a SuperAdmin creating inside an organization', async () => {
     reflector.getAllAndOverride.mockReturnValue('users');
+    planLimitService.checkLimit.mockResolvedValue({
+      allowed: true,
+      current: 2,
+      limit: 3,
+    });
 
     await expect(
-      guard.canActivate(createContext({ organizationId: 'org-1', isSuperAdmin: true })),
+      guard.canActivate(
+        createContext({ organizationId: 'org-1', isSuperAdmin: true }),
+      ),
     ).resolves.toBe(true);
-    expect(planLimitService.checkLimit).not.toHaveBeenCalled();
+    expect(planLimitService.checkLimit).toHaveBeenCalledWith('users', 'org-1');
+  });
+
+  it('rejects a SuperAdmin creating inside a BASIC organization over quota', async () => {
+    reflector.getAllAndOverride.mockReturnValue('products');
+    planLimitService.checkLimit.mockResolvedValue({
+      allowed: false,
+      current: 100,
+      limit: 100,
+    });
+
+    await expect(
+      guard.canActivate(
+        createContext({
+          organizationId: 'org-1',
+          isSuperAdmin: true,
+          role: 'SUPER_ADMIN',
+        }),
+      ),
+    ).rejects.toBeInstanceOf(ForbiddenException);
+    expect(planLimitService.checkLimit).toHaveBeenCalledWith(
+      'products',
+      'org-1',
+    );
   });
 
   it('lets a user without an organization scope through', async () => {
     reflector.getAllAndOverride.mockReturnValue('users');
 
     await expect(
-      guard.canActivate(createContext({ organizationId: undefined, role: 'ADMIN' })),
+      guard.canActivate(
+        createContext({ organizationId: undefined, role: 'ADMIN' }),
+      ),
     ).resolves.toBe(true);
     expect(planLimitService.checkLimit).not.toHaveBeenCalled();
   });
@@ -59,7 +93,9 @@ describe('PlanLimitGuard', () => {
     });
 
     await expect(
-      guard.canActivate(createContext({ organizationId: 'org-1', role: 'ADMIN' })),
+      guard.canActivate(
+        createContext({ organizationId: 'org-1', role: 'ADMIN' }),
+      ),
     ).resolves.toBe(true);
     expect(planLimitService.checkLimit).toHaveBeenCalledWith('users', 'org-1');
   });

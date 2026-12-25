@@ -26,6 +26,14 @@ Roles: `ADMIN`, `CASHIER`, `INVENTORY_USER` (org roles), `SUPER_ADMIN` (platform
 "any org role" = any authenticated membership role (no `@Roles` restriction).
 Where a row shows an inherited role in parentheses — `CASHIER (ADMIN inherits)` — the leading value is the single role declared in `@Roles(...)` and the parenthetical is what `RolesGuard.getEffectiveRoles` additionally admits.
 
+## Field visibility
+
+A role that passes a route still does not receive every field: no answer to a `CASHIER`
+session carries a cost, margin or profit field (`COST_FIELDS` in
+`backend/src/common/interceptors/cost-visibility.interceptor.ts`, applied globally on the way
+out). `ADMIN`, `INVENTORY_USER` and `SUPER_ADMIN` receive them as before.
+Test: `backend/src/common/interceptors/cost-visibility.http.int.spec.ts`.
+
 ---
 
 ## app
@@ -272,6 +280,8 @@ module and add its rows in the same change that exposes it.
 |---|---|---|---|---|
 | /api/alerts | GET | any org role (per-category visibility decided server-side) | org-scoped | backend/src/alerts/alerts.service.spec.ts |
 | /api/alerts/notifications | GET | ADMIN, INVENTORY_USER | org-scoped | backend/src/alerts/alerts.controller.spec.ts |
+| /api/alerts/history | GET | ADMIN, INVENTORY_USER (per-category visibility decided server-side) | org-scoped | backend/src/alerts/alert-records.int.spec.ts |
+| /api/alerts/read | POST | any org role (only categories the role sees are stored; also while PAST_DUE or SUSPENDED) | org-scoped; the caller's own marks | backend/src/alerts/alert-read-marks.int.spec.ts |
 
 Note: the route admits every organization role on purpose; `alerts.logic.ts`
 decides which categories each one receives, mirroring the guard hierarchy.
@@ -390,6 +400,7 @@ Note: `GET /api/products/search` and `GET /api/products/quick-search` are served
 | /api/locations/pos-context | GET | ADMIN, CASHIER, INVENTORY_USER, SUPER_ADMIN | selected org; eligible checkout site must be assigned or accessible and the organization's sole default site | backend/src/locations/locations.pos-context.spec.ts |
 | /api/locations/:id | GET | ADMIN, CASHIER, INVENTORY_USER, SUPER_ADMIN | selected org; limited roles require a membership assignment | backend/src/locations/locations.http.int.spec.ts |
 | /api/locations/:id | PATCH | ADMIN, SUPER_ADMIN | selected org; the principal site stays a store | backend/src/locations/locations.http.int.spec.ts |
+| /api/locations/plan-choice | POST | ADMIN, SUPER_ADMIN | selected org; only while active sites exceed the plan limit; keeps the chosen sites (at least one store) and pauses the rest | backend/src/locations/site-operational.int.spec.ts |
 
 ## transfers
 

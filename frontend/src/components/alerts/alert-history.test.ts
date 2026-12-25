@@ -95,20 +95,25 @@ describe("ALERT_EVENT_KIND_META", () => {
     "SKIPPED",
   ];
 
-  it("names every kind with a single state word", () => {
-    expect(kinds.map((kind) => ALERT_EVENT_KIND_META[kind].label)).toEqual([
-      "Abierto",
-      "Resuelto",
-      "Enviado",
-      "Falló",
-      "Omitido",
+  it("has a sentence around the product for every kind", () => {
+    expect(
+      kinds.map((kind) => {
+        const [before, after] = ALERT_EVENT_KIND_META[kind].sentence;
+        return `${before}X${after}`;
+      }),
+    ).toEqual([
+      "X quedó con stock bajo",
+      "X ya no tiene stock bajo",
+      "Se envió por WhatsApp el aviso de X",
+      "No se pudo enviar por WhatsApp el aviso de X",
+      "No se envió por WhatsApp el aviso de X",
     ]);
   });
 
-  it("gives a delivery dot to the three WhatsApp outcomes only", () => {
+  it("gives a delivery dot to a sent notice only", () => {
     expect(
       kinds.map((kind) => ALERT_EVENT_KIND_META[kind].tone ?? null),
-    ).toEqual([null, null, "success", "danger", "warning"]);
+    ).toEqual([null, null, "success", null, null]);
   });
 });
 

@@ -32,7 +32,11 @@ interface ProductRow {
 }
 
 function build(
-  options: { products?: ProductRow[]; failHistoryFor?: string } = {},
+  options: {
+    products?: ProductRow[];
+    failHistoryFor?: string;
+    plan?: string;
+  } = {},
 ) {
   const products: ProductRow[] = options.products ?? [];
   const alerts: AlertRow[] = [];
@@ -146,13 +150,20 @@ function build(
     whatsAppIdentity: {
       findMany: jest.fn().mockResolvedValue([]),
     },
+    // Spec S10: every organization is PRO unless the test says otherwise.
+    organization: {
+      findUnique: jest.fn().mockResolvedValue({ plan: options.plan ?? 'PRO' }),
+    },
     organizationUser: {
       findMany: jest.fn().mockResolvedValue([]),
     },
     productStockAlertEvent: {
       createMany: jest.fn(
         async (args: { data: Array<Record<string, unknown>> }) => {
-          if (options.failHistoryFor && args.data[0]?.kind === options.failHistoryFor) {
+          if (
+            options.failHistoryFor &&
+            args.data[0]?.kind === options.failHistoryFor
+          ) {
             throw new Error('history unavailable');
           }
           events.push(...args.data);
@@ -222,6 +233,30 @@ describe('StockAlertsService', () => {
     expect(message.text).toContain('Café molido 500 g');
   });
 
+  it('skips the WhatsApp alert on a BASIC organization without sending (S10)', async () => {
+    const { service, prisma, alerts, events, sender, connections } = build({
+      products: [product()],
+      plan: 'BASIC',
+    });
+    recipient(prisma);
+
+    const summary = await service.scanOrganization('org-1');
+
+    // The episode is handled as skipped, not failed: nothing was sent and the
+    // provider was never even resolved.
+    expect(summary).toEqual({ opened: 1, resolved: 0, notified: 0, failed: 0 });
+    expect(alerts[0]).toMatchObject({
+      notificationStatus: 'SKIPPED',
+      notifiedAt: null,
+    });
+    expect(events).toEqual([
+      expect.objectContaining({ kind: 'OPENED', episode: 1, productId: 'p1' }),
+      expect.objectContaining({ kind: 'SKIPPED', episode: 1, productId: 'p1' }),
+    ]);
+    expect(sender.sendText).not.toHaveBeenCalled();
+    expect(connections.getOrCreateIntelligence).not.toHaveBeenCalled();
+  });
+
   it('appends the episode history without overwriting it', async () => {
     const { service, prisma, events } = build({ products: [product()] });
     recipient(prisma);
@@ -234,10 +269,22 @@ describe('StockAlertsService', () => {
 
     expect(events).toEqual([
       expect.objectContaining({ kind: 'OPENED', episode: 1, productId: 'p1' }),
-      expect.objectContaining({ kind: 'NOTIFIED', episode: 1, productId: 'p1' }),
-      expect.objectContaining({ kind: 'RESOLVED', episode: 1, productId: 'p1' }),
+      expect.objectContaining({
+        kind: 'NOTIFIED',
+        episode: 1,
+        productId: 'p1',
+      }),
+      expect.objectContaining({
+        kind: 'RESOLVED',
+        episode: 1,
+        productId: 'p1',
+      }),
       expect.objectContaining({ kind: 'OPENED', episode: 2, productId: 'p1' }),
-      expect.objectContaining({ kind: 'NOTIFIED', episode: 2, productId: 'p1' }),
+      expect.objectContaining({
+        kind: 'NOTIFIED',
+        episode: 2,
+        productId: 'p1',
+      }),
     ]);
   });
 

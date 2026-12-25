@@ -14,6 +14,10 @@ import {
   HandCoins,
   Building2,
   ArrowLeftRight,
+  CreditCard,
+  FileSpreadsheet,
+  ListTodo,
+  UserCog,
 } from "lucide-react";
 import { APP_NAME } from "@/lib/constants";
 import { hasAnyRole, type AppRole } from "@/lib/auth";
@@ -25,7 +29,8 @@ import { hasAnyRole, type AppRole } from "@/lib/auth";
  *
  * Not to be confused with `DashboardLayout`'s route gate, which answers "may
  * this role be on this path at all" and also covers paths that never appear in
- * navigation (users, alerts, settings). This map answers "is this item shown".
+ * navigation (alerts, the Configuración sections). This map answers "is this
+ * item shown".
  */
 export interface NavItem {
   label: string;
@@ -34,6 +39,8 @@ export interface NavItem {
   roles?: AppRole[];
   /** Section header shown above the item when the rail is expanded. */
   group: string;
+  /** Other words the command palette finds this destination by. */
+  keywords?: string[];
 }
 
 /**
@@ -146,11 +153,22 @@ export const navItems: NavItem[] = [
     group: "Equipo",
   },
   {
+    // Not the clipboard Compras wears: the two are neighbours for Bodega.
     label: "Tareas",
     href: "/tasks",
-    icon: <ClipboardList className="w-4 h-4" />,
+    icon: <ListTodo className="w-4 h-4" />,
     roles: ["ADMIN", "CASHIER", "INVENTORY_USER"],
     group: "Equipo",
+  },
+  {
+    // This and the two rows below live under `/settings` but are everyday
+    // business, so each is its own destination, not a part of Configuración.
+    label: "Usuarios",
+    href: "/settings/team",
+    icon: <UserCog className="w-4 h-4" />,
+    roles: ["ADMIN"],
+    group: "Equipo",
+    keywords: ["equipo y acceso"],
   },
   {
     label: "Sedes",
@@ -158,6 +176,22 @@ export const navItems: NavItem[] = [
     icon: <Building2 className="w-4 h-4" />,
     roles: ["ADMIN"],
     group: "Administración",
+  },
+  {
+    label: "Importar y exportar",
+    href: "/settings/data",
+    icon: <FileSpreadsheet className="w-4 h-4" />,
+    roles: ["ADMIN"],
+    group: "Administración",
+    keywords: ["importar y exportar datos"],
+  },
+  {
+    label: "Suscripción",
+    href: "/settings/billing",
+    icon: <CreditCard className="w-4 h-4" />,
+    roles: ["ADMIN"],
+    group: "Administración",
+    keywords: ["plan", "facturación del plan"],
   },
   {
     label: "SuperAdmin",
@@ -176,7 +210,7 @@ export const navItems: NavItem[] = [
 const sectionLabels: Record<string, string> = {
   "/settings": "Configuración",
   "/profile": "Mi perfil",
-  "/alerts": "Alertas",
+  "/alerts": "Notificaciones",
   "/users": "Usuarios",
   "/locations": "Sedes",
 };
@@ -203,7 +237,7 @@ export const accountMenuSections: AccountMenuSection[] = [
   },
   {
     href: "/alerts",
-    label: "Historial de alertas",
+    label: "Notificaciones",
     roles: ["ADMIN", "INVENTORY_USER"],
   },
   { href: "/settings", label: "Configuración", roles: ["ADMIN"] },
@@ -244,8 +278,15 @@ export function isNavItemActive(pathname: string, href: string): boolean {
   );
 }
 
-/** The first path segment, e.g. `/sales/abc` -> `/sales`. */
+/**
+ * The section a path belongs to: the navigation row that owns it, so
+ * `/settings/team` is its own section, else the first path segment.
+ */
 export function sectionHref(pathname: string): string {
+  const owner = navItems.find(
+    (item) => pathname === item.href || pathname.startsWith(`${item.href}/`),
+  );
+  if (owner) return owner.href;
   const [, first] = pathname.split("/");
   return first ? `/${first}` : "/";
 }
@@ -266,7 +307,10 @@ export function parentPath(pathname: string): string {
 
 /** True when the path is below a section root, i.e. a detail or creation page. */
 export function isNestedPath(pathname: string): boolean {
-  return parentPath(pathname) !== "/";
+  return (
+    parentPath(pathname) !== "/" &&
+    !navItems.some((item) => item.href === pathname)
+  );
 }
 
 export interface MobileTab {

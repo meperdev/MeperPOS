@@ -7,10 +7,13 @@ const {
   updateReceiptPrefixMutateAsyncMock,
   toastSuccessMock,
   settingsData,
+  billingPlan,
 } = vi.hoisted(() => ({
   updateSettingsMutateAsyncMock: vi.fn(),
   updateReceiptPrefixMutateAsyncMock: vi.fn(),
   toastSuccessMock: vi.fn(),
+  // Spec S10: electronic invoicing is PRO-only; tests flip this per case.
+  billingPlan: { value: "PRO" as "BASIC" | "PRO" },
   settingsData: {
     organization: { name: "Mi Empresa", logoUrl: null },
     invoicing: { printHeader: "Header actual", printFooter: "Footer actual" },
@@ -20,8 +23,13 @@ const {
   },
 }));
 
+const settingsQuery = vi.hoisted(() => ({ failed: false, refetch: vi.fn() }));
+
 vi.mock("@/hooks/useSettings", () => ({
-  useSettings: () => ({ data: settingsData, isLoading: false }),
+  useSettings: () =>
+    settingsQuery.failed
+      ? { data: undefined, isLoading: false, isError: true, refetch: settingsQuery.refetch }
+      : { data: settingsData, isLoading: false },
   useUpdateSettings: () => ({
     mutateAsync: updateSettingsMutateAsyncMock,
     isPending: false,
@@ -30,6 +38,10 @@ vi.mock("@/hooks/useSettings", () => ({
     mutateAsync: updateReceiptPrefixMutateAsyncMock,
     isPending: false,
   }),
+}));
+
+vi.mock("@/hooks/useBilling", () => ({
+  useBillingStatus: () => ({ data: { plan: billingPlan.value } }),
 }));
 
 vi.mock("@/contexts/ToastContext", () => ({
@@ -45,6 +57,8 @@ import InvoicingSettingsPage from "./page";
 describe("Invoicing & Receipts settings page", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    settingsQuery.failed = false;
+    billingPlan.value = "PRO";
     updateSettingsMutateAsyncMock.mockResolvedValue(settingsData);
     updateReceiptPrefixMutateAsyncMock.mockResolvedValue(settingsData);
   });
@@ -64,6 +78,27 @@ describe("Invoicing & Receipts settings page", () => {
     expect(preview.getByText("Header actual")).toBeInTheDocument();
     expect(preview.getByText("Footer actual")).toBeInTheDocument();
     expect(preview.getByText(/REC-000184/)).toBeInTheDocument();
+  });
+
+  // Spec S10: on BASIC the electronic-invoicing feature reads as PRO-only;
+  // the print settings below it keep working (display only, never a gate).
+  it("shows electronic invoicing as available on the Profesional plan when the organization is BASIC (S10)", () => {
+    billingPlan.value = "BASIC";
+
+    render(<InvoicingSettingsPage />);
+
+    expect(
+      screen.getByText(/Disponible en el plan Profesional/),
+    ).toBeInTheDocument();
+    expect(screen.getByLabelText(/encabezado/i)).toBeInTheDocument();
+  });
+
+  it("shows no plan notice on a PRO organization (S10)", () => {
+    render(<InvoicingSettingsPage />);
+
+    expect(
+      screen.queryByText(/Disponible en el plan Profesional/),
+    ).toBeNull();
   });
 
   it("shows a balanced fallback when the organization has no logo", () => {
@@ -140,5 +175,31 @@ describe("Invoicing & Receipts settings page", () => {
     ).toBe(true);
     expect(previewWrapper.className).toContain("@4xl:sticky");
     expect(previewWrapper.className).not.toContain("lg:sticky");
+  });
+
+  it("says the settings request failed and retries, instead of loading forever", async () => {
+    const user = userEvent.setup();
+    settingsQuery.failed = true;
+
+    render(<InvoicingSettingsPage />);
+
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "No se pudo cargar la configuración.",
+    );
+    expect(screen.queryByText("Cargando configuración…")).toBeNull();
+
+    await user.click(screen.getByRole("button", { name: "Reintentar" }));
+    expect(settingsQuery.refetch).toHaveBeenCalledTimes(1);
+  });
+
+  it("offers one primary action", () => {
+    render(<InvoicingSettingsPage />);
+
+    expect(screen.getByRole("button", { name: "Guardar" }).className).toContain(
+      "bg-primary",
+    );
+    expect(
+      screen.getByRole("button", { name: "Guardar prefijo" }).className,
+    ).not.toContain("bg-primary");
   });
 });

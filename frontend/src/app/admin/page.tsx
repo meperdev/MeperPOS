@@ -41,6 +41,7 @@ export default function AdminPage() {
     data: organizations,
     isLoading: organizationsLoading,
     isError: organizationsError,
+    refetch: refetchOrganizations,
   } = useOrganizations();
 
   const attention = useMemo(
@@ -173,9 +174,11 @@ export default function AdminPage() {
         <Card className="lg:col-span-2">
           <CardHeader className="flex items-center justify-between gap-2">
             <h2 className="text-sm font-medium text-foreground">Requieren atención</h2>
-            <span className="text-[13px] text-muted-foreground tabular-nums">
-              {attention.length}
-            </span>
+            {!organizationsLoading && !organizationsError && (
+              <span className="text-[13px] text-muted-foreground tabular-nums">
+                {attention.length}
+              </span>
+            )}
           </CardHeader>
           <CardContent className="p-0">
             {organizationsLoading ? (
@@ -183,9 +186,12 @@ export default function AdminPage() {
                 Cargando organizaciones…
               </p>
             ) : organizationsError ? (
-              <p className="px-5 py-6 text-[13px] text-muted-foreground">
-                No se pudieron cargar las organizaciones.
-              </p>
+              <ErrorState
+                message="No se pudieron cargar las organizaciones."
+                retryLabel="Reintentar"
+                onRetry={() => void refetchOrganizations()}
+                className="border-0 shadow-none"
+              />
             ) : attention.length === 0 ? (
               <p className="px-5 py-6 text-[13px] text-muted-foreground">
                 Ninguna organización requiere atención.

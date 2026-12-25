@@ -45,6 +45,7 @@ describe('SalesService payment rule (S3)', () => {
     organization: {
       findFirst: jest.fn().mockResolvedValue({
         taxId: '900123456',
+        plan: 'PRO',
         settings: { electronicInvoicing: { enabled: true } },
       }),
     },
@@ -324,6 +325,69 @@ describe('SalesService payment rule (S3)', () => {
     });
   });
 
+  // S49: cash that covers the total by itself is accepted next to a card or a
+  // transfer. Each payment keeps what was handed over; the change is the
+  // surplus. The first row used to be refused as "not needed" (S3/D1).
+  describe('change in a mixed payment (S49)', () => {
+    it.each([
+      {
+        name: 'the reported S3/D1 split: exact cash plus a transfer',
+        total: 112931,
+        payments: [
+          { method: 'CASH', amount: 112931 },
+          { method: 'TRANSFER', amount: 100000 },
+        ],
+        amountPaid: 212931,
+        change: 100000,
+      },
+      {
+        name: 'a card and a bill that covers the total',
+        total: 83300,
+        payments: [
+          { method: 'CARD', amount: 20000 },
+          { method: 'CASH', amount: 100000 },
+        ],
+        amountPaid: 120000,
+        change: 36700,
+      },
+      {
+        name: 'card plus transfer one cent below the total',
+        total: 83300,
+        payments: [
+          { method: 'CARD', amount: 40000 },
+          { method: 'TRANSFER', amount: 43299.99 },
+          { method: 'CASH', amount: 83300 },
+        ],
+        amountPaid: 166599.99,
+        change: 83299.99,
+      },
+      {
+        name: 'three methods where the cash alone does not cover the total',
+        total: 83300,
+        payments: [
+          { method: 'CARD', amount: 30000 },
+          { method: 'TRANSFER', amount: 10000 },
+          { method: 'CASH', amount: 60000 },
+        ],
+        amountPaid: 100000,
+        change: 16700,
+      },
+    ])('accepts $name', async ({ total, payments, amountPaid, change }) => {
+      const { create } = prime(total, payments);
+
+      await create();
+
+      expect(tx.sale.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({ amountPaid, change }),
+        }),
+      );
+      expect(tx.payment.create.mock.calls).toEqual(
+        payments.map((payment) => [{ data: expect.objectContaining(payment) }]),
+      );
+    });
+  });
+
   describe('rejected overpayments', () => {
     it('rejects a non-cash tender on an overpaid zero-total sale', async () => {
       const { create } = prime(
@@ -341,15 +405,31 @@ describe('SalesService payment rule (S3)', () => {
       expect(prismaMock.$transaction).not.toHaveBeenCalled();
     });
 
-    it('rejects a surplus tender that the rest of the payment already covers', async () => {
-      const { create } = prime(112931, [
-        { method: 'CASH', amount: 112931 },
-        { method: 'TRANSFER', amount: 100000 },
-      ]);
+    // S49: card and transfer that already cover the total leave the cash over.
+    it.each([
+      {
+        name: 'card plus transfer equal the total with cash on top',
+        payments: [
+          { method: 'CARD', amount: 40000 },
+          { method: 'TRANSFER', amount: 43300 },
+          { method: 'CASH', amount: 1000 },
+        ],
+        surplus: 'CASH (1000)',
+      },
+      {
+        name: 'the card alone exceeds the total',
+        payments: [
+          { method: 'CARD', amount: 90000 },
+          { method: 'CASH', amount: 10000 },
+        ],
+        surplus: 'CASH (10000)',
+      },
+    ])('rejects cash when $name (S49)', async ({ payments, surplus }) => {
+      const { create } = prime(83300, payments);
 
       await expect(create()).rejects.toThrow(
         new BadRequestException(
-          'Payment TRANSFER (100000) is not needed: the other payments already cover the total (112931)',
+          `Payment ${surplus} is not needed: the other payments already cover the total (83300)`,
         ),
       );
       expect(prismaMock.$transaction).not.toHaveBeenCalled();

@@ -7,7 +7,10 @@ const decimal = (value: string | number) => new Prisma.Decimal(value);
 describe('ReportsService financial read model', () => {
   const prismaMock = {
     sale: { findMany: jest.fn() },
-    payment: { findMany: jest.fn(), groupBy: jest.fn() },
+    payment: {
+      findMany: jest.fn().mockResolvedValue([]),
+      groupBy: jest.fn(),
+    },
     expensePayment: { findMany: jest.fn() },
     payrollCashOutflow: { findMany: jest.fn() },
     payrollCashReturn: { findMany: jest.fn() },

@@ -1,6 +1,7 @@
 "use client";
 
 import { useMemo, useState } from "react";
+import { Card } from "@/components/ui/Card";
 import { Select } from "@/components/ui/Select";
 import { CategoryStackedChart } from "./CategoryStackedChart";
 import { PaymentMethodsCard } from "./PaymentMethodsCard";
@@ -27,10 +28,10 @@ export function RevenueSection({ siteId }: { siteId?: string }) {
  * piece owns the range state and hands each child the resolved `startDate` /
  * `endDate`; every child fetches its own data.
  *
- * Height is fixed on `lg` (`lg:h-[30rem]`) so switching the range — which only
+ * Height is fixed on `xl` (`xl:h-[30rem]`) so switching the range — which only
  * changes the number of bars, not the number of cards — never resizes the
- * section. Below `lg` the two side cards size to their content, so a long
- * legend or five product rows never clip on a phone.
+ * section. Below `xl` the chart takes the full row, since beside the sidebar the
+ * side cards would cut their names, and those two size to their content.
  */
 export function RevenueSectionInner({
   today,
@@ -62,18 +63,18 @@ export function RevenueSectionInner({
         </div>
       </div>
 
-      <div className="mt-2.5 grid gap-3 lg:h-[30rem] lg:grid-cols-5">
-        <div className="flex h-[24rem] min-w-0 flex-col overflow-visible relative rounded-xl border border-border/70 bg-card p-4 text-foreground transition-colors hover:border-border sm:p-5 lg:col-span-3 lg:h-full lg:min-h-0">
+      <div className="mt-2.5 grid gap-3 xl:h-[30rem] xl:grid-cols-5">
+        <Card className="relative flex h-[26rem] min-w-0 flex-col overflow-visible p-4 text-foreground sm:p-5 xl:col-span-3 xl:h-full xl:min-h-0">
           <CategoryStackedChart startDate={startDate} endDate={endDate} siteId={siteId} />
-        </div>
+        </Card>
 
-        <div className="grid min-w-0 gap-3 lg:col-span-2 lg:h-full lg:min-h-0 lg:grid-rows-2">
-          <div className="flex h-auto min-h-0 flex-col overflow-hidden rounded-xl border border-border/70 bg-card p-4 text-foreground transition-colors hover:border-border lg:h-full">
+        <div className="grid min-w-0 gap-3 md:grid-cols-2 xl:col-span-2 xl:h-full xl:min-h-0 xl:grid-cols-1 xl:grid-rows-2">
+          <Card className="flex h-auto min-h-0 flex-col overflow-hidden p-4 text-foreground xl:h-full">
             <PaymentMethodsCard startDate={startDate} endDate={endDate} siteId={siteId} />
-          </div>
-          <div className="flex h-auto min-h-0 flex-col overflow-hidden rounded-xl border border-border/70 bg-card p-4 text-foreground transition-colors hover:border-border lg:h-full">
+          </Card>
+          <Card className="flex h-auto min-h-0 flex-col overflow-hidden p-4 text-foreground xl:h-full">
             <TopProductsCard startDate={startDate} endDate={endDate} siteId={siteId} />
-          </div>
+          </Card>
         </div>
       </div>
     </section>

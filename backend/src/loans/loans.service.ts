@@ -48,7 +48,7 @@ import {
   applySiteStockDelta,
   resolveDefaultSiteWithin,
 } from '../inventory/site-stock';
-import { isElectronicInvoicingActive } from '../settings/schema';
+import { isElectronicInvoicingActiveForPlan } from '../settings/schema';
 import { hasEffectiveRole } from '../common/guards/role-hierarchy';
 
 /** The catalog tribute codes a stored quote row may carry. */
@@ -277,10 +277,13 @@ export class LoansService {
           // previous behaviour, including quotes stored before tax codes.
           const issuer = await tx.organization.findFirst({
             where: { id: orgId },
-            select: { settings: true, taxId: true },
+            select: { settings: true, plan: true, taxId: true },
           });
-          const electronicInvoicingActive = isElectronicInvoicingActive(
+          // Spec S10: a BASIC organization with a stored `on` flag completes
+          // exactly like a non-activated one — no fiscal facts, no document.
+          const electronicInvoicingActive = isElectronicInvoicingActiveForPlan(
             issuer?.settings,
+            issuer?.plan,
           );
           // A quote written before this feature carries the rate but not the
           // DIAN tribute code. For an activated organization, guessing IVA would
@@ -1327,6 +1330,10 @@ export class LoansService {
                 orgId,
                 actor,
                 cancelIntent.originSite.locationId,
+                // Releasing a hold only undoes the initiation reservation;
+                // like a transfer cancellation it may touch a site that has
+                // since become non-operational (S11).
+                { allowNonOperational: true },
               )
             ).locationId;
           }

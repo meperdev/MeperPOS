@@ -1,28 +1,21 @@
 "use client";
 
 import Link from "next/link";
-import { formatReportClockTime } from "@/lib/reportPresentation";
 import { cn } from "@/lib/utils";
 import type { StockAlertHistoryItem } from "@/hooks/useAlertNotifications";
 import {
   ALERT_EVENT_KIND_META,
   alertProductHref,
   describeFailureReason,
+  formatAlertTime,
   groupAlertEventsByDay,
-  type AlertOutcomeTone,
 } from "./alert-history";
-
-const toneDotClass: Record<AlertOutcomeTone, string> = {
-  success: "bg-success",
-  warning: "bg-warning",
-  danger: "bg-danger",
-};
 
 /**
  * The notification history as a day list: one hairline card, a quiet band per
- * day, and one row per episode transition. A row is icon, product, the
- * identifiers behind it, the hour, and — only when a message was involved — the
- * WhatsApp outcome as a 6px dot plus its word.
+ * day, and one row per episode transition. A row is icon, a sentence saying what
+ * happened to which product, the identifiers behind it, the hour, and — only
+ * when a message was sent — a 6px dot.
  */
 export function AlertHistoryList({
   items,
@@ -50,12 +43,12 @@ export function AlertHistoryList({
             className="border-t border-border/60 first:border-t-0"
           >
             <div className="flex items-baseline justify-between gap-3 border-b border-border/60 bg-muted/35 px-4 py-2">
-              <h2
+              <h3
                 id={headingId}
                 className="min-w-0 truncate text-[13px] font-medium text-muted-foreground"
               >
                 {group.label}
-              </h2>
+              </h3>
               <span className="shrink-0 text-[13px] tabular-nums text-muted-foreground">
                 {group.items.length}
               </span>
@@ -75,6 +68,7 @@ export function AlertHistoryList({
 function AlertHistoryRow({ item }: { item: StockAlertHistoryItem }) {
   const meta = ALERT_EVENT_KIND_META[item.kind];
   const Icon = meta.icon;
+  const [before, after] = meta.sentence;
 
   return (
     <li className="flex items-start gap-3 px-4 py-3">
@@ -84,17 +78,19 @@ function AlertHistoryRow({ item }: { item: StockAlertHistoryItem }) {
       />
 
       <div className="min-w-0 flex-1">
-        <Link
-          href={alertProductHref(item.kind)}
-          aria-label={`${item.product.name} en inventario`}
-          className="block truncate rounded-sm text-[13px] font-medium text-foreground underline-offset-2 transition-colors duration-150 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 focus-visible:ring-offset-1 focus-visible:ring-offset-background"
-        >
-          {item.product.name}
-        </Link>
-        <p className="mt-0.5 truncate text-[13px] text-muted-foreground">
+        <p className="break-words text-[13px] text-foreground">
+          {before}
+          <Link
+            href={alertProductHref(item.kind)}
+            aria-label={`${item.product.name} en inventario`}
+            className="break-words rounded-sm font-medium underline-offset-2 transition-colors duration-150 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 focus-visible:ring-offset-1 focus-visible:ring-offset-background"
+          >
+            {item.product.name}
+          </Link>
+          {after}
+        </p>
+        <p className="mt-0.5 break-words text-[13px] text-muted-foreground">
           <span className="id-text tabular-nums">{item.product.sku}</span>
-          {" · "}
-          <span className="tabular-nums">episodio {item.episode}</span>
           {item.failureReason ? (
             <span> · {describeFailureReason(item.failureReason)}</span>
           ) : null}
@@ -106,19 +102,17 @@ function AlertHistoryRow({ item }: { item: StockAlertHistoryItem }) {
           dateTime={item.createdAt}
           className="text-[13px] text-muted-foreground"
         >
-          {formatReportClockTime(item.createdAt)}
+          {formatAlertTime(item.createdAt)}
         </time>
-        <span
-          data-outcome={meta.tone ?? "none"}
-          className="flex items-center gap-1.5 text-[13px] text-muted-foreground"
-        >
+        {/* The sentence already says the outcome; the dot only makes a
+            delivered one findable at a glance. */}
+        <span data-outcome={meta.tone ?? "none"}>
           {meta.tone ? (
             <span
               aria-hidden="true"
-              className={cn("h-1.5 w-1.5 rounded-full", toneDotClass[meta.tone])}
+              className="block h-1.5 w-1.5 rounded-full bg-success"
             />
           ) : null}
-          {meta.label}
         </span>
       </div>
     </li>

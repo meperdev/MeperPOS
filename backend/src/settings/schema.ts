@@ -10,6 +10,7 @@
  *
  * Anything else persisted in the blob is surfaced/preserved under `custom`.
  */
+import { isPlanFeatureAvailable } from './plan-features';
 
 /** System-managed keys that user writes must never touch. */
 export const SYSTEM_KEYS = ['downgradeFlags', 'electronicInvoicing'] as const;
@@ -57,6 +58,24 @@ export function isElectronicInvoicingActive(settings: unknown): boolean {
   }
   const activation = settings[ELECTRONIC_INVOICING_KEY];
   return isPlainRecord(activation) && activation.enabled === true;
+}
+
+/**
+ * Spec S10 — the stored flag through the plan gate. Electronic invoicing is
+ * PRO-only (`PLAN_FEATURES`), so a BASIC organization whose stored setting
+ * says on behaves as off at runtime with no data migration. This is the
+ * reader every runtime caller (sales, financed sales, fiscal emission)
+ * must use; the bare `isElectronicInvoicingActive` above only ever describes
+ * what is stored.
+ */
+export function isElectronicInvoicingActiveForPlan(
+  settings: unknown,
+  plan: unknown,
+): boolean {
+  return (
+    isPlanFeatureAvailable(plan, 'electronicInvoicing') &&
+    isElectronicInvoicingActive(settings)
+  );
 }
 
 export interface InvoicingSettings {

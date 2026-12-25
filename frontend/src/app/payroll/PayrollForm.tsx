@@ -124,7 +124,7 @@ export function PayrollFacts({
           </dt>
           <dd
             data-testid={item.testId}
-            className="mt-0.5 truncate font-semibold text-foreground tabular-nums"
+            className="mt-0.5 break-words font-semibold text-foreground tabular-nums"
           >
             {item.value}
           </dd>

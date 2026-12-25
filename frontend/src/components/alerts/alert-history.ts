@@ -7,41 +7,50 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { LOCALE, TIMEZONE } from "@/lib/constants";
-import { getBogotaDateInputValue, shiftDateInputValue } from "@/lib/utils";
+import {
+  formatCalendarDayShort,
+  getBogotaDateInputValue,
+  shiftDateInputValue,
+} from "@/lib/utils";
 import type {
   StockAlertEventKind,
   StockAlertHistoryItem,
 } from "@/hooks/useAlertNotifications";
 
-/** The only semantic colour a history row uses: the delivery dot. */
-export type AlertOutcomeTone = "success" | "warning" | "danger";
-
 export interface AlertEventKindMeta {
   /** The 16px glyph that leads the row. */
   icon: LucideIcon;
-  /** One sentence-case state word, read alone at the row's trailing edge. */
-  label: string;
+  /** What happened, written before and after the product's name. */
+  sentence: readonly [before: string, after: string];
   /**
-   * Delivery outcome dot. Absent for the two lifecycle transitions, which are
-   * the product crossing its minimum and recovering — nothing was sent, so
-   * nothing claims to have been.
+   * The dot of a delivered message. No other kind has one: on a failed or
+   * skipped row an orange dot read as "unread".
    */
-  tone?: AlertOutcomeTone;
+  tone?: "success";
 }
 
 /**
- * What each kind looks like in the list. The kind words are singular because
- * they name one row's state, while the filter above keeps the plural forms.
+ * What each kind looks like in the list.
  */
 export const ALERT_EVENT_KIND_META: Record<
   StockAlertEventKind,
   AlertEventKindMeta
 > = {
-  OPENED: { icon: PackageMinus, label: "Abierto" },
-  RESOLVED: { icon: PackageCheck, label: "Resuelto" },
-  NOTIFIED: { icon: Send, label: "Enviado", tone: "success" },
-  FAILED: { icon: TriangleAlert, label: "Falló", tone: "danger" },
-  SKIPPED: { icon: CircleSlash, label: "Omitido", tone: "warning" },
+  OPENED: { icon: PackageMinus, sentence: ["", " quedó con stock bajo"] },
+  RESOLVED: { icon: PackageCheck, sentence: ["", " ya no tiene stock bajo"] },
+  NOTIFIED: {
+    icon: Send,
+    sentence: ["Se envió por WhatsApp el aviso de ", ""],
+    tone: "success",
+  },
+  FAILED: {
+    icon: TriangleAlert,
+    sentence: ["No se pudo enviar por WhatsApp el aviso de ", ""],
+  },
+  SKIPPED: {
+    icon: CircleSlash,
+    sentence: ["No se envió por WhatsApp el aviso de ", ""],
+  },
 };
 
 /**
@@ -68,12 +77,30 @@ export function alertProductHref(kind: StockAlertEventKind): string {
   return kind === "RESOLVED" ? "/inventory" : "/inventory?filter=lowStock";
 }
 
-export interface AlertHistoryDayGroup {
+export interface AlertHistoryDayGroup<Item = StockAlertHistoryItem> {
   /** Bogotá calendar day, `YYYY-MM-DD`. */
   key: string;
   /** "Hoy", "Ayer", or the full date for anything older. */
   label: string;
-  items: StockAlertHistoryItem[];
+  items: Item[];
+}
+
+const timeFormatter = new Intl.DateTimeFormat(LOCALE, {
+  hour: "numeric",
+  minute: "2-digit",
+  hour12: true,
+  timeZone: TIMEZONE,
+});
+
+/** Bogotá time on the app's 12 hour clock: "1:25 p. m.". */
+export function formatAlertTime(value: string): string {
+  return timeFormatter.format(new Date(value)).replace(/[\u00a0\u202f]/g, " ");
+}
+
+/** The same clock with its Bogotá day: "2 dic 2026, 4:21 p. m.". */
+export function formatAlertDateTime(value: string): string {
+  const day = formatCalendarDayShort(getBogotaDateInputValue(new Date(value)));
+  return `${day}, ${formatAlertTime(value)}`;
 }
 
 const dayLabelFormatter = new Intl.DateTimeFormat(LOCALE, {
@@ -96,16 +123,17 @@ function dayLabel(key: string, today: string, yesterday: string): string {
  * first, then yesterday's, then each older day. Days are the Bogotá ones the
  * rest of the app uses, not the UTC days the timestamps arrive in.
  */
-export function groupAlertEventsByDay(
-  items: readonly StockAlertHistoryItem[],
+export function groupByDay<Item>(
+  items: readonly Item[],
+  dateOf: (item: Item) => string,
   now: Date = new Date(),
-): AlertHistoryDayGroup[] {
+): AlertHistoryDayGroup<Item>[] {
   const today = getBogotaDateInputValue(now);
   const yesterday = shiftDateInputValue(today, -1);
 
-  const groups = new Map<string, AlertHistoryDayGroup>();
+  const groups = new Map<string, AlertHistoryDayGroup<Item>>();
   for (const item of items) {
-    const key = getBogotaDateInputValue(new Date(item.createdAt));
+    const key = getBogotaDateInputValue(new Date(dateOf(item)));
     const existing = groups.get(key);
     if (existing) {
       existing.items.push(item);
@@ -119,4 +147,12 @@ export function groupAlertEventsByDay(
   }
 
   return [...groups.values()];
+}
+
+/** The WhatsApp deliveries, by the day of each transition. */
+export function groupAlertEventsByDay(
+  items: readonly StockAlertHistoryItem[],
+  now: Date = new Date(),
+): AlertHistoryDayGroup[] {
+  return groupByDay(items, (item) => item.createdAt, now);
 }

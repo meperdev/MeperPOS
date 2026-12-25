@@ -150,12 +150,10 @@ export function SiteAssignmentModal({
                 checked={selected.includes(site.id)}
                 onChange={() => toggle(site.id)}
               />
-              <span className="min-w-0 flex-1 truncate text-sm text-foreground">
+              <span className="min-w-0 flex-1 break-words text-sm text-foreground">
                 {site.name}
               </span>
-              <Badge variant={site.type === "WAREHOUSE" ? "info" : "default"}>
-                {TYPE_LABEL[site.type]}
-              </Badge>
+              <Badge>{TYPE_LABEL[site.type]}</Badge>
               {site.isDefault && <Badge variant="primary">Principal</Badge>}
             </label>
           ))}

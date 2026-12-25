@@ -195,6 +195,7 @@ describe("Expenses page evidence", () => {
 
   afterEach(() => {
     cleanup();
+    window.localStorage.removeItem("meperpos:view-mode:expenses");
   });
 
   it("renders the month total and per-category summary cards (EXP-8)", () => {
@@ -447,6 +448,148 @@ async function openRowActions(user: ReturnType<typeof userEvent.setup>) {
 
     expect(duplicateMutateAsyncMock).toHaveBeenCalledWith("exp-1");
     expect(toastSuccessMock).toHaveBeenCalledWith("Gasto duplicado");
+  });
+
+  function listReturns(expenses: unknown[], total = expenses.length) {
+    useExpensesMock.mockReturnValue({
+      data: {
+        data: expenses,
+        meta: { total, page: 1, limit: 15, totalPages: total ? 1 : 0 },
+      },
+      isLoading: false,
+    });
+  }
+
+  async function showTable(user: ReturnType<typeof userEvent.setup>) {
+    render(<ExpensesPage />);
+    await user.click(screen.getByRole("button", { name: "Vista en lista" }));
+    return screen.getByRole("table");
+  }
+
+  // jsdom has no layout, so the fit is pinned through the fold rules.
+  it("folds the description under the label and drops the supplier below 1400px (S21, S12)", async () => {
+    listReturns([{ ...expenseFixture, receiptUrl: "/receipts/1.png" }]);
+    const table = await showTable(userEvent.setup());
+
+    for (const name of ["Descripción", "Proveedor"]) {
+      const header = within(table).getByRole("columnheader", { name });
+      expect(header).toHaveClass("hidden", "min-[1400px]:table-cell");
+      expect(header).toHaveAttribute("scope", "col");
+    }
+    expect(table.className).not.toContain("min-w-[860px]");
+    const bodyRow = within(table).getByRole("button", { name: "Ver detalle de Arriendo" });
+    const folded = bodyRow.querySelectorAll("td.hidden");
+    expect(folded).toHaveLength(2);
+    // The fixture has no supplier: nothing is printed for it (S21).
+    expect(folded[1].textContent).toBe("");
+
+    // The label reads whole on its own line, with the receipt mark beside it.
+    const label = within(table).getByText("Arriendo");
+    expect(label).not.toHaveClass("truncate");
+    const cell = label.closest("td") as HTMLElement;
+    expect(within(cell).getByTitle("Comprobante adjunto")).toBeInTheDocument();
+
+    const second = within(cell).getByTitle("Gastos del local · Renta agosto");
+    expect(second).toHaveTextContent("Gastos del local · Renta agosto");
+    expect(second).toHaveClass("truncate", "text-muted-foreground");
+    expect(within(second).getByText("· Renta agosto")).toHaveClass("min-[1400px]:hidden");
+  });
+
+  it("keeps the balance on one line under the total (S21)", async () => {
+    const table = await showTable(userEvent.setup());
+
+    const balance = within(table).getByText("Saldo $ 200.000");
+    expect(balance.closest("td")).toHaveClass("whitespace-nowrap", "tabular-nums");
+  });
+
+  it("ends the table card at its last row (S12)", async () => {
+    const table = await showTable(userEvent.setup());
+
+    const card = table.closest("div.rounded-xl") as HTMLElement;
+    expect(card).not.toHaveClass("h-full");
+    expect(card.parentElement).not.toHaveClass("flex-1");
+  });
+
+  it("says the current month is empty, with nothing to clear (S12)", async () => {
+    listReturns([]);
+    const user = userEvent.setup();
+    render(<ExpensesPage />);
+    // The same single message in both views: no empty table behind it.
+    await user.click(screen.getByRole("button", { name: "Vista en lista" }));
+
+    expect(screen.queryByRole("table")).toBeNull();
+    expect(screen.getByText("No hay salidas registradas este mes")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Limpiar filtros" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Ver el mes actual" })).toBeNull();
+  });
+
+  it("says a search found nothing and clears it, keeping the month (S12)", async () => {
+    listReturns([]);
+    const user = userEvent.setup();
+    render(<ExpensesPage />);
+
+    fireEvent.change(screen.getByLabelText("Mes"), { target: { value: "2020-07" } });
+    fireEvent.change(screen.getByRole("searchbox"), { target: { value: "renta" } });
+
+    expect(screen.getByText("Sin resultados")).toBeTruthy();
+    expect(
+      screen.getByText("Ninguna salida de julio de 2020 coincide con la búsqueda o los filtros"),
+    ).toBeTruthy();
+    expect(screen.queryByText(/No hay salidas/)).toBeNull();
+
+    await user.click(screen.getByRole("button", { name: "Limpiar filtros" }));
+
+    expect(useExpensesMock).toHaveBeenLastCalledWith(
+      expect.objectContaining({ month: "2020-07", search: undefined, page: 1 }),
+    );
+  });
+
+  it("names another empty month and offers the way back to the current one (S21)", async () => {
+    listReturns([]);
+    const user = userEvent.setup();
+    render(<ExpensesPage />);
+
+    fireEvent.change(screen.getByLabelText("Mes"), { target: { value: "2020-07" } });
+
+    expect(screen.getByText("No hay salidas en julio de 2020")).toBeTruthy();
+    expect(screen.queryByText(/registradas/)).toBeNull();
+
+    await user.click(screen.getByRole("button", { name: "Ver el mes actual" }));
+
+    expect(useExpensesMock).toHaveBeenLastCalledWith(
+      expect.objectContaining({ month: CURRENT_MONTH, page: 1 }),
+    );
+  });
+
+  it("says nothing is registered only without a month or filter (S12)", () => {
+    listReturns([]);
+    render(<ExpensesPage />);
+
+    fireEvent.change(screen.getByLabelText("Mes"), { target: { value: "" } });
+
+    expect(screen.getByText("No hay salidas registradas")).toBeTruthy();
+  });
+
+  it("shows a failed list with retry, never as an empty one (S12)", async () => {
+    const refetch = vi.fn();
+    useExpensesMock.mockReturnValue({ isLoading: false, isError: true, refetch });
+    const user = userEvent.setup();
+    render(<ExpensesPage />);
+
+    expect(screen.queryByText(/No hay salidas/)).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Reintentar" }));
+    expect(refetch).toHaveBeenCalled();
+  });
+
+  it("shows a failed summary with retry (S21)", async () => {
+    const refetch = vi.fn();
+    useExpenseSummaryMock.mockReturnValue({ isError: true, refetch });
+    const user = userEvent.setup();
+    render(<ExpensesPage />);
+
+    const region = screen.getByRole("region", { name: "Resumen del mes" });
+    await user.click(within(region).getByRole("button", { name: "Reintentar" }));
+    expect(refetch).toHaveBeenCalled();
   });
 
   it("uploads a receipt from the row actions", async () => {

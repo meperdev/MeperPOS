@@ -10,6 +10,7 @@ import {
 } from "./Sidebar";
 import { SidebarProvider, SIDEBAR_COLLAPSED_KEY } from "@/contexts/SidebarContext";
 import { closeMobileDrawer, openMobileDrawer } from "./mobile-drawer";
+import { lockScroll } from "@/lib/scroll-lock";
 import { safeGetItem, safeSetItem } from "@/lib/utils";
 import { guardOrganizationScopeChange } from "@/lib/organizationScope";
 import { SELECTED_ORGANIZATION_KEY } from "@/lib/session";
@@ -182,7 +183,7 @@ describe("Sidebar", () => {
     expect(idle.firstElementChild).toHaveClass("text-muted-foreground");
   });
 
-  it("uses the approved operational order and keeps users out of the main sidebar", async () => {
+  it("uses the approved operational order and keeps account destinations out of the sidebar", async () => {
     (api.get as ReturnType<typeof vi.fn>).mockResolvedValue({
       data: { organizations },
     });
@@ -208,9 +209,11 @@ describe("Sidebar", () => {
       "Empleados",
       "Nómina",
       "Tareas",
+      "Usuarios",
       "Sedes",
+      "Importar y exportar",
+      "Suscripción",
     ]);
-    expect(screen.queryByRole("link", { name: "Usuarios" })).not.toBeInTheDocument();
     // Account destinations live in the account menu, not in the rail spine.
     expect(screen.queryByRole("link", { name: "Mi perfil" })).not.toBeInTheDocument();
     expect(screen.queryByRole("link", { name: "Configuración" })).not.toBeInTheDocument();
@@ -280,7 +283,7 @@ describe("Sidebar", () => {
     else expect(link).not.toBeInTheDocument();
   });
 
-  it("hides the Importar nav item now that it lives under Configuración", async () => {
+  it("carries import and export as one row at its own address (S45)", async () => {
     (api.get as ReturnType<typeof vi.fn>).mockResolvedValue({
       data: { organizations },
     });
@@ -291,7 +294,9 @@ describe("Sidebar", () => {
       expect(api.get).toHaveBeenCalledWith("/auth/organizations");
     });
 
-    expect(screen.queryByRole("link", { name: "Importar" })).not.toBeInTheDocument();
+    expect(
+      screen.getByRole("link", { name: "Importar y exportar" }),
+    ).toHaveAttribute("href", "/settings/data");
   });
 
   it("hides the Salidas nav item for CASHIER users", async () => {
@@ -717,7 +722,7 @@ describe("Sidebar", () => {
     // The mobile header renders its own bell in the DOM, so scope to the footer.
     const footer = within(screen.getByTestId("sidebar-user"));
     const menuTrigger = footer.getByRole("button", { name: "Opciones de cuenta" });
-    const bell = footer.getByRole("button", { name: "Alertas" });
+    const bell = footer.getByRole("button", { name: "Notificaciones" });
 
     // Bell first, then the ⋮ menu, both frameless icon buttons.
     expect(
@@ -742,7 +747,7 @@ describe("Sidebar", () => {
     // The rail half is lg-only, and the header now owns the bell and the account.
     expect(rail.className).toContain("hidden");
     expect(rail.className).toContain("lg:block");
-    expect(within(rail).queryByRole("button", { name: /Alertas/ })).not.toBeInTheDocument();
+    expect(within(rail).queryByRole("button", { name: /Notificaciones/ })).not.toBeInTheDocument();
     expect(
       within(rail).queryByRole("button", { name: "Opciones de cuenta" })
     ).not.toBeInTheDocument();
@@ -766,7 +771,7 @@ describe("Sidebar", () => {
     // The drawer is the account's only home below lg, so it loses nothing.
     expect(drawer.className).toContain("lg:hidden");
     expect(within(drawer).getByRole("button", { name: "Opciones de cuenta" })).toBeInTheDocument();
-    expect(within(drawer).getByRole("button", { name: /Alertas/ })).toBeInTheDocument();
+    expect(within(drawer).getByRole("button", { name: /Notificaciones/ })).toBeInTheDocument();
     expect(within(drawer).getByTestId("sidebar-clock")).toBeInTheDocument();
     expect(within(drawer).getByText("Ana Perez")).toBeInTheDocument();
   });
@@ -1261,17 +1266,17 @@ describe("one bell per surface (mobile shell)", () => {
     // The drawer carries it below lg…
     const drawer = screen.getByTestId("sidebar-user");
     expect(drawer.className).toContain("lg:hidden");
-    expect(within(drawer).getByRole("button", { name: /Alertas/ })).toBeInTheDocument();
+    expect(within(drawer).getByRole("button", { name: /Notificaciones/ })).toBeInTheDocument();
 
     // …the top bar keeps its own…
     expect(
-      within(screen.getByRole("banner")).getByRole("button", { name: /Alertas/ }),
+      within(screen.getByRole("banner")).getByRole("button", { name: /Notificaciones/ }),
     ).toBeInTheDocument();
 
     // …and the rail, which the desktop header now serves, has none.
     expect(
       within(screen.getByTestId("sidebar-user-rail")).queryByRole("button", {
-        name: /Alertas/,
+        name: /Notificaciones/,
       }),
     ).toBeNull();
   });
@@ -1447,7 +1452,7 @@ describe("alerts history in the account menu", () => {
       );
 
       const item = screen.queryByRole("menuitem", {
-        name: /Historial de alertas/,
+        name: /Notificaciones/,
       });
       if (permitted) expect(item).toBeInTheDocument();
       else expect(item).not.toBeInTheDocument();
@@ -1467,7 +1472,7 @@ describe("alerts history in the account menu", () => {
       .map((item) => item.textContent?.trim());
     expect(labels.slice(0, 3)).toEqual([
       "Mi perfil",
-      "Historial de alertas",
+      "Notificaciones",
       "Configuración",
     ]);
   });
@@ -1484,10 +1489,84 @@ describe("alerts history in the account menu", () => {
       within(drawer).getByRole("button", { name: "Opciones de cuenta" }),
     );
     await userEvent.click(
-      screen.getByRole("menuitem", { name: /Historial de alertas/ }),
+      screen.getByRole("menuitem", { name: /Notificaciones/ }),
     );
 
     expect(pushMock).toHaveBeenCalledWith("/alerts");
     expect(drawer).toHaveAttribute("data-state", "closed");
+  });
+});
+
+describe("the page lock behind the mobile drawer", () => {
+  let release: (() => void) | undefined;
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    useAuthMock.mockReturnValue({
+      user: {
+        id: "user-1",
+        name: "Ana Perez",
+        role: "ADMIN",
+        active: true,
+        organizationId: "org-a",
+      },
+      logout: vi.fn(),
+      switchOrganization: switchOrganizationMock,
+    });
+    (api.get as ReturnType<typeof vi.fn>).mockResolvedValue({
+      data: { organizations },
+    });
+    vi.spyOn(document.documentElement, "clientWidth", "get").mockReturnValue(
+      window.innerWidth - 15,
+    );
+  });
+
+  afterEach(() => {
+    act(closeMobileDrawer);
+    release?.();
+    release = undefined;
+    vi.restoreAllMocks();
+  });
+
+  it("leaves another holder's lock alone while the drawer is closed", () => {
+    release = lockScroll();
+
+    const { unmount } = render(<Sidebar />, { wrapper });
+    expect(document.body.style.overflow).toBe("hidden");
+
+    unmount();
+    expect(document.body.style.overflow).toBe("hidden");
+  });
+
+  it("locks the page without shifting it while open, and gives it back on close", () => {
+    render(<Sidebar />, { wrapper });
+
+    act(() => openMobileDrawer());
+    expect(document.body.style.overflow).toBe("hidden");
+    expect(document.body.style.paddingRight).toBe("15px");
+
+    act(() => closeMobileDrawer());
+    expect(document.body.style.overflow).toBe("unset");
+    expect(document.body.style.paddingRight).toBe("");
+  });
+
+  it("stays locked when the drawer closes over another holder", () => {
+    release = lockScroll();
+    render(<Sidebar />, { wrapper });
+
+    act(() => openMobileDrawer());
+    act(() => closeMobileDrawer());
+
+    expect(document.body.style.overflow).toBe("hidden");
+  });
+
+  it("gives the page back when it unmounts while open", () => {
+    const { unmount } = render(<Sidebar />, { wrapper });
+    act(() => openMobileDrawer());
+
+    unmount();
+
+    expect(document.body.style.overflow).toBe("unset");
+    expect(document.body.style.paddingRight).toBe("");
   });
 });

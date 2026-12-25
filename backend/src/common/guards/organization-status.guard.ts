@@ -11,9 +11,10 @@ import { Reflector } from '@nestjs/core';
  * Route metadata that keeps one handler reachable for an organization whose
  * subscription is `PAST_DUE` or `SUSPENDED`.
  *
- * Reserved for an account-level action on the caller's own credential: changing
- * a password is not a tenant write, and blocking it would close the person's
- * only self-service recovery path for as long as the billing dispute lasts. It
+ * Reserved for what belongs to the caller and not to the tenant: its own
+ * credential (blocking a password change would close the person's only
+ * self-service recovery path for as long as the billing dispute lasts) and its
+ * own reading state (which notices it has read). It
  * exempts nothing else — authentication (`JwtAuthGuard`), roles and the request
  * pipeline stay exactly as they are, and every other route keeps failing with
  * the status message. It is deliberately handler-only: a controller-wide

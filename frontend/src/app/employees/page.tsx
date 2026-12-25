@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { CalendarClock, UserCheck, UserPlus, UserX, Users } from "lucide-react";
 import { DashboardLayout } from "@/components/layout/DashboardLayout";
 import { Badge } from "@/components/ui/Badge";
@@ -13,6 +13,7 @@ import { EmptyState } from "@/components/ui/EmptyState";
 import { ErrorState } from "@/components/ui/ErrorState";
 import {
   FilterBar,
+  FilterClearButton,
   FilterGroup,
   FilterOptionButton,
 } from "@/components/ui/FilterBar";
@@ -22,10 +23,18 @@ import { RowActions, type RowActionItem } from "@/components/ui/RowActions";
 import { Table, TableCell, TableHeader, TableRow } from "@/components/ui/Table";
 import { ViewModeToggle } from "@/components/ui/ViewModeToggle";
 import { useEffectiveViewMode } from "@/hooks/useEffectiveViewMode";
+import { useResponsivePageSize } from "@/hooks/useResponsivePageSize";
+import {
+  COLLECTION_CARD_FALLBACK_ROW_HEIGHT,
+  COLLECTION_CARD_MIN_WIDTH,
+  COLLECTION_GRID_GAP,
+  MAX_COLLECTION_PAGE_SIZE,
+  remapPageForPageSize,
+} from "@/lib/collection-grid";
 import { useAuth } from "@/contexts/AuthContext";
 import { useToast } from "@/contexts/ToastContext";
 import { getApiErrorMessage } from "@/lib/api";
-import { cn, formatCurrency, formatDate, toFiniteNumber } from "@/lib/utils";
+import { cn, formatCalendarDayShort, formatCurrency, toFiniteNumber } from "@/lib/utils";
 import {
   useEmployees,
   useSetEmployeeActive,
@@ -58,28 +67,27 @@ function initials(name: string) {
     .join("");
 }
 
-const EMPTY_LABELS = new Set(["Sin registrar", "Sin definir"]);
-
 function Meta({
   label,
-  value,
+  children,
+  className,
   mono = false,
 }: {
   label: string;
-  value: string;
+  children: React.ReactNode;
+  className?: string;
   mono?: boolean;
 }) {
   return (
-    <div className="min-w-0">
+    <div className={cn("min-w-0", className)}>
       <dt className="text-[13px] font-medium text-muted-foreground">{label}</dt>
       <dd
         className={cn(
-          "truncate text-[13px]",
-          EMPTY_LABELS.has(value) ? "text-muted-foreground" : "text-foreground",
+          "wrap-break-word text-[13px] text-foreground",
           mono && "tabular-nums",
         )}
       >
-        {value}
+        {children}
       </dd>
     </div>
   );
@@ -117,8 +125,6 @@ function EmployeeCard({
   onShifts: () => void;
   onToggle: () => void;
 }) {
-  const contact = [employee.phone, employee.email].filter(Boolean).join(" · ");
-
   return (
     <Card className="relative flex cursor-pointer flex-col hover:border-border hover:bg-muted/20 active:bg-muted/40">
       {/* The card's edit target: a real button stretched over the card; controls below sit above it. */}
@@ -129,54 +135,57 @@ function EmployeeCard({
         className="absolute inset-0 z-0 cursor-pointer rounded-[inherit] transition-colors duration-150 active:bg-muted/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 focus-visible:ring-offset-1 focus-visible:ring-offset-background"
       />
       <div className="flex items-start gap-3 p-4 pb-3">
-        <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-primary/15 bg-primary/10 text-xs font-semibold text-primary-text">
+        <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-border/70 bg-muted/60 text-xs font-semibold text-foreground">
           {initials(employee.name)}
         </div>
         <div className="min-w-0 flex-1">
-          <div className="flex items-center gap-2">
-            <h2 className="truncate text-sm font-semibold text-foreground">
+          <div className="flex items-start justify-between gap-2">
+            <h2 className="min-w-0 wrap-break-word text-sm font-semibold text-foreground">
               {employee.name}
             </h2>
-            <Badge variant={employee.active ? "success" : "default"} dot>
-              {employee.active ? "Activo" : "Inactivo"}
-            </Badge>
+            {!employee.active && (
+              <Badge variant="default" dot>
+                Inactivo
+              </Badge>
+            )}
           </div>
-          <p className="truncate text-[13px] text-muted-foreground">
-            {employee.jobTitle ?? "Sin cargo asignado"}
-          </p>
+          {employee.jobTitle && (
+            <p className="wrap-break-word text-[13px] text-muted-foreground">
+              {employee.jobTitle}
+            </p>
+          )}
         </div>
       </div>
 
-      <dl className="grid flex-1 grid-cols-2 gap-x-3 gap-y-2 px-4 pb-4">
-        <Meta
-          label="Identificación"
-          value={employee.identification ?? "Sin registrar"}
-          mono
-        />
-        <Meta label="Contacto" value={contact || "Sin registrar"} />
-        <Meta
-          label="Modalidad"
-          value={
-            employee.remunerationModality
-              ? MODALITY_LABELS[employee.remunerationModality]
-              : "Sin definir"
-          }
-        />
-        <Meta
-          label="Valor de referencia"
-          value={
-            employee.referenceAmount !== null
-              ? formatCurrency(toFiniteNumber(employee.referenceAmount))
-              : "Sin definir"
-          }
-          mono
-        />
-        <div className="col-span-2">
-          <Meta
-            label="Ingreso"
-            value={employee.startDate ? formatDate(employee.startDate) : "Sin registrar"}
-          />
-        </div>
+      <dl className="grid flex-1 grid-cols-2 content-start gap-x-3 gap-y-2 px-4 pb-4">
+        {employee.identification && (
+          <Meta label="Identificación" mono>
+            {employee.identification}
+          </Meta>
+        )}
+        {employee.startDate && (
+          <Meta label="Ingreso">{formatCalendarDayShort(employee.startDate)}</Meta>
+        )}
+        {employee.remunerationModality && (
+          <Meta label="Modalidad">
+            {MODALITY_LABELS[employee.remunerationModality]}
+          </Meta>
+        )}
+        {employee.referenceAmount !== null && (
+          <Meta label="Valor base" mono>
+            {formatCurrency(toFiniteNumber(employee.referenceAmount))}
+          </Meta>
+        )}
+        {(employee.phone || employee.email) && (
+          <Meta label="Contacto" className="col-span-2">
+            {employee.phone && (
+              <span className="block whitespace-nowrap tabular-nums">{employee.phone}</span>
+            )}
+            {employee.email && (
+              <span className="block wrap-anywhere">{employee.email}</span>
+            )}
+          </Meta>
+        )}
       </dl>
 
       <div className="relative z-10 mt-auto flex items-center justify-between gap-2 border-t border-border/60 px-3 py-2.5">
@@ -218,7 +227,30 @@ export default function EmployeesPage() {
   const [changingId, setChangingId] = useState<string | null>(null);
   const [viewMode, setViewMode] = useEffectiveViewMode("employees");
   const [page, setPage] = useState(1);
-  const pageSize = viewMode === "table" ? 10 : 9;
+  // Card view asks for whole rows; the table keeps its fixed page.
+  const {
+    pageSize: gridPageSize,
+    containerRef: gridRef,
+    footerRef,
+  } = useResponsivePageSize({
+    minCardWidth: COLLECTION_CARD_MIN_WIDTH,
+    gap: COLLECTION_GRID_GAP,
+    rowHeight: COLLECTION_CARD_FALLBACK_ROW_HEIGHT,
+    min: 9,
+    max: MAX_COLLECTION_PAGE_SIZE,
+    enabled: viewMode === "grid",
+  });
+  const pageSize = viewMode === "table" ? 10 : gridPageSize;
+
+  // A resize changes the page size: stay on the employee already on screen.
+  const previousPageSize = useRef(pageSize);
+  useEffect(() => {
+    const previous = previousPageSize.current;
+    if (previous === pageSize) return;
+    previousPageSize.current = pageSize;
+    const nextPage = remapPageForPageSize({ page, previousSize: previous, nextSize: pageSize });
+    if (nextPage !== page) setPage(nextPage);
+  }, [pageSize, page]);
 
   const filtered = useMemo(() => {
     const list = employees.data ?? [];
@@ -352,11 +384,21 @@ export default function EmployeesPage() {
             subtitle="Agrega tu primer empleado para registrar jornadas y pagos"
           />
         ) : filtered.length === 0 ? (
-          <EmptyState
-            icon={<Users className="h-5 w-5 text-muted-foreground" />}
-            title="Sin coincidencias"
-            subtitle="Ajusta la búsqueda o el filtro de estado"
-          />
+          <div className="flex flex-col items-center gap-2">
+            <EmptyState
+              icon={<Users className="h-5 w-5 text-muted-foreground" />}
+              title="Sin coincidencias"
+              subtitle="Ajusta la búsqueda o el filtro de estado"
+            />
+            <FilterClearButton
+              label="Limpiar filtros"
+              onClick={() => {
+                setQuery("");
+                setStatus("all");
+                setPage(1);
+              }}
+            />
+          </div>
         ) : (
           <>
             {viewMode === "table" ? (
@@ -368,8 +410,10 @@ export default function EmployeesPage() {
                         <TableRow>
                           <TableCell as="th">Empleado</TableCell>
                           <TableCell as="th">Contacto</TableCell>
-                          <TableCell as="th">Modalidad</TableCell>
-                          <TableCell as="th" className="text-right">
+                          <TableCell as="th" className="hidden xl:table-cell">
+                            Modalidad
+                          </TableCell>
+                          <TableCell as="th" numeric>
                             Valor base
                           </TableCell>
                           <TableCell as="th">Estado</TableCell>
@@ -387,11 +431,11 @@ export default function EmployeesPage() {
                           >
                             <TableCell>
                               <div className="flex items-center gap-2.5">
-                                <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-primary/15 bg-primary/10 text-xs font-semibold text-primary-text">
+                                <span className="hidden h-7 w-7 shrink-0 items-center justify-center rounded-md border border-border/70 bg-muted/60 text-xs font-semibold text-foreground xl:flex">
                                   {initials(employee.name)}
                                 </span>
                                 <div className="min-w-0">
-                                  <p className="truncate text-sm font-semibold text-foreground">
+                                  <p className="text-sm font-semibold text-foreground">
                                     <button
                                       type="button"
                                       aria-label={`Editar ${employee.name}`}
@@ -399,33 +443,50 @@ export default function EmployeesPage() {
                                         event.stopPropagation();
                                         setDialog({ mode: "edit", employee });
                                       }}
-                                      className="max-w-full truncate text-left font-semibold hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 focus-visible:ring-offset-1 focus-visible:ring-offset-background rounded-sm"
+                                      className="text-left font-semibold hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 focus-visible:ring-offset-1 focus-visible:ring-offset-background rounded-sm"
                                     >
                                       {employee.name}
                                     </button>
                                   </p>
-                                  <p className="truncate text-[13px] text-muted-foreground">
-                                    {employee.jobTitle ?? "Sin cargo"}
-                                  </p>
+                                  {employee.jobTitle && (
+                                    <p className="text-[13px] text-muted-foreground">
+                                      {employee.jobTitle}
+                                    </p>
+                                  )}
                                 </div>
                               </div>
                             </TableCell>
-                            <TableCell className="max-w-[220px]">
-                              <p className="truncate text-[13px] text-muted-foreground">
-                                {[employee.phone, employee.email].filter(Boolean).join(" · ") || "Sin registrar"}
-                              </p>
-                            </TableCell>
                             <TableCell>
+                              <div className="space-y-0.5 text-[13px] text-muted-foreground">
+                                {employee.phone && (
+                                  <p className="whitespace-nowrap tabular-nums">{employee.phone}</p>
+                                )}
+                                {employee.email && (
+                                  <p className="max-w-[9rem] truncate xl:max-w-[16rem]" title={employee.email}>
+                                    {employee.email}
+                                  </p>
+                                )}
+                                {!employee.phone && !employee.email && <p>—</p>}
+                              </div>
+                            </TableCell>
+                            <TableCell className="hidden xl:table-cell">
                               <span className="text-[13px] text-muted-foreground">
                                 {employee.remunerationModality
                                   ? MODALITY_LABELS[employee.remunerationModality]
-                                  : "Sin definir"}
+                                  : "—"}
                               </span>
                             </TableCell>
-                            <TableCell className="text-right text-sm tabular-nums">
-                              {employee.referenceAmount !== null
-                                ? formatCurrency(toFiniteNumber(employee.referenceAmount))
-                                : "—"}
+                            <TableCell numeric>
+                              <p className="whitespace-nowrap">
+                                {employee.referenceAmount !== null
+                                  ? formatCurrency(toFiniteNumber(employee.referenceAmount))
+                                  : "—"}
+                              </p>
+                              {employee.remunerationModality && (
+                                <p className="whitespace-nowrap text-[13px] text-muted-foreground xl:hidden">
+                                  {MODALITY_LABELS[employee.remunerationModality]}
+                                </p>
+                              )}
                             </TableCell>
                             <TableCell>
                               <Badge variant={employee.active ? "success" : "default"} dot>
@@ -467,7 +528,7 @@ export default function EmployeesPage() {
                 </div>
               </>
             ) : (
-              <div className={COLLECTION_GRID_CLASSES}>
+              <div ref={gridRef} className={COLLECTION_GRID_CLASSES}>
                 {paged.map((employee) => (
                   <EmployeeCard
                     key={employee.id}
@@ -480,15 +541,18 @@ export default function EmployeesPage() {
                 ))}
               </div>
             )}
-            <Pagination
-              className="mt-auto"
-              currentPage={page}
-              totalPages={totalPages}
-              onPageChange={setPage}
-              totalItems={filtered.length}
-              pageSize={pageSize}
-              itemLabel="empleado"
-            />
+            {/* `contents` keeps the pager a direct flex child while the sizing hook measures it. */}
+            <div ref={footerRef} className="contents">
+              <Pagination
+                className="mt-auto"
+                currentPage={page}
+                totalPages={totalPages}
+                onPageChange={setPage}
+                totalItems={filtered.length}
+                pageSize={pageSize}
+                itemLabel="empleado"
+              />
+            </div>
           </>
         )}
       </div>

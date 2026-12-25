@@ -18,7 +18,8 @@ import {
   computeTodayMetrics,
   sumExpensesOnDate,
 } from "@/lib/dashboard";
-import { MetricCard } from "@/components/ui/MetricCard";
+import { Card } from "@/components/ui/Card";
+import { MetricCard, type MetricCardTone } from "@/components/ui/MetricCard";
 import { AnimatedNumber } from "@/components/ui/AnimatedNumber";
 
 /**
@@ -30,6 +31,48 @@ const WINDOW_DAYS = 7;
 const SPARKLINE_DAYS = 7;
 
 const LOW_STOCK_HREF = "/inventory?filter=lowStock";
+
+/** Stands for a figure that has not arrived: a zero would read as real data. */
+const UNAVAILABLE = "—";
+
+function unavailableReason(failed: boolean) {
+  return failed ? "No se pudo cargar" : "Cargando…";
+}
+
+function TodayCard({
+  label,
+  tone,
+  loaded,
+  failed,
+  value,
+  series,
+  delta,
+  neutralDelta,
+}: {
+  label: string;
+  tone: MetricCardTone;
+  loaded: boolean;
+  failed: boolean;
+  value: string;
+  series: number[];
+  delta: { percentage: number | null };
+  neutralDelta?: boolean;
+}) {
+  // Without a baseline there is nothing the figure is compared with.
+  const comparison = delta.percentage === null ? "" : "vs. ayer";
+
+  return (
+    <MetricCard
+      label={label}
+      value={loaded ? value : UNAVAILABLE}
+      helper={loaded ? comparison : unavailableReason(failed)}
+      tone={tone}
+      sparkline={loaded ? series : []}
+      delta={loaded ? { ...delta, neutral: neutralDelta } : undefined}
+      animateValue={loaded}
+    />
+  );
+}
 
 export function TodayStats({ siteId }: { siteId?: string }) {
   return <TodayStatsInner today={getBogotaDateInputValue()} siteId={siteId} />;
@@ -47,10 +90,13 @@ export function TodayStatsInner({
   const windowDays = useMemo(() => buildDateWindow(today, WINDOW_DAYS), [today]);
   const windowStart = windowDays[0] ?? today;
 
-  const { data: dailySales } = useDailySales(windowStart, today, siteId);
+  const { data: dailySales, isError: salesFailed } = useDailySales(windowStart, today, siteId);
   const { data: dashboard } = useDashboard(undefined, undefined, siteId);
   const todayMonth = useMemo(() => today.slice(0, 7), [today]);
-  const { data: expensesResponse } = useExpenses({ month: todayMonth, limit: 100 });
+  const { data: expensesResponse, isError: expensesFailed } = useExpenses({
+    month: todayMonth,
+    limit: 100,
+  });
 
   const salesRecords = dailySales?.data;
   const expenses = expensesResponse?.data;
@@ -89,62 +135,56 @@ export function TodayStatsInner({
     ? "1 producto"
     : `${lowStockCount.toLocaleString("es-CO")} productos`;
   const totals = [
-    {
-      label: "Ventas completadas",
-      value: (dashboard?.totalSales ?? 0).toLocaleString("es-CO"),
-    },
-    {
-      label: "Productos totales",
-      value: (dashboard?.totalProducts ?? 0).toLocaleString("es-CO"),
-    },
-    {
-      label: "Clientes totales",
-      value: (dashboard?.totalCustomers ?? 0).toLocaleString("es-CO"),
-    },
-  ];
+    { label: "Ventas completadas", value: dashboard?.totalSales },
+    { label: "Productos totales", value: dashboard?.totalProducts },
+    { label: "Clientes totales", value: dashboard?.totalCustomers },
+  ].map(({ label, value }) => ({ label, value: value?.toLocaleString("es-CO") }));
+  const salesLoaded = dailySales !== undefined;
 
   return (
     <div className="space-y-3">
       {/* Today's KPIs — sparkline + real delta vs yesterday */}
       <div
         data-testid="kpi-row-1"
-        className="grid grid-cols-2 gap-3 md:grid-cols-4"
+        className="grid grid-cols-2 gap-3 xl:grid-cols-4"
       >
-        <MetricCard
+        <TodayCard
           label="Ventas hoy"
-          value={formatCurrency(todayMetrics.sales)}
-          helper="del día"
           tone="green"
-          sparkline={salesSeries}
+          loaded={salesLoaded}
+          failed={salesFailed}
+          value={formatCurrency(todayMetrics.sales)}
+          series={salesSeries}
           delta={computeDelta(todayMetrics.sales, yesterdayMetrics.sales)}
-          animateValue
         />
-        <MetricCard
+        {/* Spending is not an alarm: neutral ink, and a delta with no verdict. */}
+        <TodayCard
           label="Salidas hoy"
-          value={formatCurrency(expensesToday)}
-          helper="gastos"
-          tone="rose"
-          sparkline={expensesSeries}
-          delta={computeDelta(expensesToday, expensesYesterday)}
-          animateValue
-        />
-        <MetricCard
-          label="Transacciones"
-          value={String(todayMetrics.transactions)}
-          helper="hoy"
           tone="accent"
-          sparkline={transactionsSeries}
-          delta={computeDelta(todayMetrics.transactions, yesterdayMetrics.transactions)}
-          animateValue
+          loaded={expenses !== undefined}
+          failed={expensesFailed}
+          value={formatCurrency(expensesToday)}
+          series={expensesSeries}
+          delta={computeDelta(expensesToday, expensesYesterday)}
+          neutralDelta
         />
-        <MetricCard
+        <TodayCard
+          label="Transacciones"
+          tone="accent"
+          loaded={salesLoaded}
+          failed={salesFailed}
+          value={String(todayMetrics.transactions)}
+          series={transactionsSeries}
+          delta={computeDelta(todayMetrics.transactions, yesterdayMetrics.transactions)}
+        />
+        <TodayCard
           label="Ticket promedio"
-          value={formatCurrency(todayMetrics.ticket)}
-          helper="por venta"
           tone="blue"
-          sparkline={ticketSeries}
+          loaded={salesLoaded}
+          failed={salesFailed}
+          value={formatCurrency(todayMetrics.ticket)}
+          series={ticketSeries}
           delta={computeDelta(todayMetrics.ticket, yesterdayMetrics.ticket)}
-          animateValue
         />
       </div>
 
@@ -152,10 +192,11 @@ export function TodayStatsInner({
           and no footer. Three columns hold at every width, mobile included.
           Low stock is a condition to act on, so it joins as a fourth cell that
           is a link (a full row below md), and disappears when nothing needs reordering. */}
-      <section
+      <Card
+        role="region"
         data-testid="kpi-totals"
         aria-label="Totales"
-        className="overflow-hidden rounded-xl border border-border/70 bg-card shadow-2xs"
+        className="overflow-hidden"
       >
         <div className={cn("grid grid-cols-3", lowStockCount > 0 && "md:grid-cols-4")}>
           {totals.map((total, index) => (
@@ -169,7 +210,7 @@ export function TodayStatsInner({
                 className="mt-auto pt-1 truncate text-lg font-semibold text-foreground tabular-nums"
                 title={total.value}
               >
-                <AnimatedNumber value={total.value} />
+                {total.value === undefined ? UNAVAILABLE : <AnimatedNumber value={total.value} />}
               </p>
             </div>
           ))}
@@ -193,7 +234,7 @@ export function TodayStatsInner({
             </Link>
           )}
         </div>
-      </section>
+      </Card>
 
       {siteId && (
         <p className="text-[13px] text-muted-foreground">

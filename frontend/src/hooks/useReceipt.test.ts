@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, screen } from "@testing-library/react";
+import { cleanup, fireEvent, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { api } from "@/lib/api";
+import { lockScroll } from "@/lib/scroll-lock";
 import { downloadReceiptPdf, openReceiptPdf } from "./useReceipt";
 
 vi.mock("@/lib/api", () => ({
@@ -200,6 +201,59 @@ describe("receipt PDF helpers", () => {
     // Nothing to report: the user closed the share sheet on purpose.
     expect(saveBlob).not.toHaveBeenCalled();
     expect(screen.getByRole("dialog", { name: "Comprobante de venta" })).toBeInTheDocument();
+  });
+
+  describe("page lock", () => {
+    const closeWays: Array<[string, () => void]> = [
+      ["the close button", () => fireEvent.click(screen.getByRole("button", { name: "Cerrar comprobante" }))],
+      ["the backdrop", () => fireEvent.click(screen.getByRole("dialog"))],
+      ["Escape", () => fireEvent.keyDown(window, { key: "Escape" })],
+    ];
+
+    beforeEach(() => {
+      fetchBlob.mockResolvedValue({ blob: pdfBlob(), filename: "comprobante_42.pdf" });
+    });
+
+    it.each(closeWays)("leaves another holder's lock when closed with %s", async (_, closeSheet) => {
+      await openReceiptPdf("sale-42");
+      const release = lockScroll();
+
+      closeSheet();
+      expect(screen.queryByRole("dialog")).toBeNull();
+      expect(document.body.style.overflow).toBe("hidden");
+
+      release();
+      expect(document.body.style.overflow).toBe("unset");
+    });
+
+    it.each(closeWays)("gives the page back when it outlives an earlier holder and closes with %s", async (_, closeSheet) => {
+      const release = lockScroll();
+      await openReceiptPdf("sale-42");
+      release();
+      expect(document.body.style.overflow).toBe("hidden");
+
+      closeSheet();
+      expect(document.body.style.overflow).toBe("unset");
+    });
+
+    it("releases the sheet it replaces", async () => {
+      await openReceiptPdf("sale-42");
+      await openReceiptPdf("sale-43");
+
+      fireEvent.keyDown(window, { key: "Escape" });
+
+      expect(document.body.style.overflow).toBe("unset");
+    });
+
+    it("holds the scrollbar's space while open", async () => {
+      vi.spyOn(document.documentElement, "clientWidth", "get").mockReturnValue(window.innerWidth - 15);
+
+      await openReceiptPdf("sale-42");
+      expect(document.body.style.paddingRight).toBe("15px");
+
+      fireEvent.keyDown(window, { key: "Escape" });
+      expect(document.body.style.paddingRight).toBe("");
+    });
   });
 
   it("wraps backend failures in a user-facing message", async () => {

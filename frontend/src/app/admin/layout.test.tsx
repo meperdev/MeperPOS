@@ -123,4 +123,13 @@ describe("AdminLayout", () => {
     expect(pushMock).toHaveBeenCalledWith("/dashboard");
     expect(container).toBeEmptyDOMElement();
   });
+
+  it("wraps the section links instead of scrolling them sideways", () => {
+    renderLayout();
+
+    const nav = screen.getByRole("navigation", { name: "Secciones de administración" });
+    expect(nav).toHaveClass("flex-wrap");
+    expect(nav).not.toHaveClass("overflow-x-auto");
+    expect(nav.parentElement).toHaveClass("flex-wrap");
+  });
 });

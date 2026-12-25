@@ -28,6 +28,7 @@ import {
   commandSaleHref,
   currentOrganizationScope,
   filterCommandTargets,
+  matchesCommandQuery,
   productSearchSource,
   readCommandRecents,
   recordCommandRecent,
@@ -205,7 +206,11 @@ function PaletteDialog() {
       options: screenOptions(visibleNav),
     });
   } else {
-    const matchingScreens = filterCommandTargets(visibleNav, trimmed);
+    const matchingScreens = visibleNav.filter((item) =>
+      [item.label, ...(item.keywords ?? [])].some((text) =>
+        matchesCommandQuery(text, trimmed),
+      ),
+    );
 
     sections.push({
       key: "screens",

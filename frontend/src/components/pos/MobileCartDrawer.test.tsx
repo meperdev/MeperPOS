@@ -113,6 +113,49 @@ describe("MobileCartDrawer", () => {
     expect(handleClose).toHaveBeenCalledTimes(1);
   });
 
+  it("puts customer and methods in one column and the Total in the other (S40)", () => {
+    render(
+      <MobileCartDrawer
+        isOpen={true}
+        onClose={vi.fn()}
+        cart={[mockCartItem]}
+        subtotal={50000}
+        taxAmount={0}
+        discountAmount={0}
+        total={50000}
+        onOpenCustomerModal={vi.fn()}
+        pausedSalesCount={0}
+        onOpenPausedSales={vi.fn()}
+        onPauseSale={vi.fn()}
+        selectedPaymentMethod="CASH"
+        onPaymentMethodChange={vi.fn()}
+        onUpdateQuantity={vi.fn()}
+        onOpenDiscountModal={vi.fn()}
+        onRemoveFromCart={vi.fn()}
+        onCheckout={vi.fn()}
+        onFinance={vi.fn()}
+        canFinance={false}
+      />,
+    );
+
+    const customer = screen.getByRole("button", { name: "Sin cliente" });
+    const finance = screen.getByRole("button", { name: "Financiar" });
+    const block = screen.getByTestId("pos-checkout-block");
+    const payer = screen.getByTestId("pos-payer");
+    const summary = screen.getByTestId("pos-summary");
+
+    expect(block.className).toContain("grid-cols-2");
+    expect(Array.from(block.children)).toEqual([payer, summary]);
+    for (const control of [customer, finance, screen.getByRole("button", { name: "Transferencia" })]) {
+      expect(payer).toContainElement(control);
+    }
+    expect(summary).toContainElement(screen.getByText("Total"));
+    expect(finance).not.toHaveAttribute("aria-pressed");
+    expect(finance).toBeDisabled();
+    expect(finance).toHaveAttribute("title", "Selecciona un cliente para financiar");
+    expect(finance.className).not.toContain("pointer-events-none");
+  });
+
   it("presents the cart as a drag-to-dismiss bottom sheet", () => {
     const handleClose = vi.fn();
     const rectSpy = vi

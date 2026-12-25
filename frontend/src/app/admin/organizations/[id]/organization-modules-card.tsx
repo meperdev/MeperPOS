@@ -16,8 +16,11 @@ import { useOrganizationModules } from "@/hooks/useAdmin";
  */
 export function OrganizationModulesCard({
   organizationId,
+  plan,
 }: {
   organizationId: string;
+  /** Spec S10: electronic invoicing is PRO-only; BASIC reads as such here. */
+  plan?: string;
 }) {
   const modules = useOrganizationModules(organizationId);
   const catalog = modules.data ?? [];
@@ -95,6 +98,15 @@ export function OrganizationModulesCard({
               </li>
             ))}
           </ul>
+        )}
+
+        {plan === "BASIC" && (
+          <p className="text-[13px] text-muted-foreground">
+            Facturación electrónica ·{" "}
+            <span className="font-medium text-foreground">
+              Disponible en el plan Profesional
+            </span>
+          </p>
         )}
       </CardContent>
     </Card>
