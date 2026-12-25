@@ -389,7 +389,7 @@ it("offers no installment on a payment the server reports as completed", async (
   ];
   render(<PayrollPage />);
 
-  expect(screen.getByTestId("summary-balance-ob-period")).toHaveTextContent("$ 0,00");
+  expect(screen.getByTestId("summary-paid-ob-period")).toHaveTextContent("$ 2.000.000,00");
   await openActions(user, "Ana Gómez");
   expect(screen.queryByRole("menuitem", { name: "Registrar abono" })).not.toBeInTheDocument();
 });

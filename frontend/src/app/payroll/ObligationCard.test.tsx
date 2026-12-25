@@ -110,7 +110,7 @@ describe("ObligationCard progress", () => {
     expect(balance.className).not.toContain("text-muted-foreground");
   });
 
-  it("replaces the bar with the settled strip once the payment is complete", () => {
+  it("replaces the bar, the badge and the repeated amounts with the stamp once the payment is complete", () => {
     renderCard(
       makeObligation({
         status: "COMPLETED",
@@ -127,13 +127,33 @@ describe("ObligationCard progress", () => {
       screen.queryByRole("progressbar", { name: "Pagado de Ana Gómez" }),
     ).toBeNull();
 
-    const strip = screen.getByTestId("payroll-settled-line");
-    expect(strip).toHaveClass("h-7", "w-full", "bg-muted/40");
-    // Completed, but the payload carries no installment to date the strip from.
-    expect(strip.textContent).toBe("Pagado completo");
+    const stamp = within(screen.getByTestId("payroll-settled-line"));
+    expect(stamp.getByText("Pagado")).toBeInTheDocument();
+    expect(screen.queryByText("Completado")).toBeNull();
+    // Total, paid and a zero balance would say one amount twice.
+    expect(screen.getAllByText("$ 2.000.000,00")).toHaveLength(1);
+    expect(screen.queryByText("Saldo")).toBeNull();
   });
 
-  it("dates the settled strip with the latest installment day", () => {
+  it("keeps the three amounts when a completed payment does not match its total", () => {
+    renderCard(
+      makeObligation({
+        status: "COMPLETED",
+        summary: {
+          total: "2000000.00",
+          paid: "2100000.00",
+          balance: "0.00",
+          status: "completed",
+        },
+      }),
+    );
+
+    expect(screen.getByTestId("payroll-settled-line")).toBeInTheDocument();
+    expect(screen.getByText("$ 2.000.000,00")).toBeInTheDocument();
+    expect(screen.getByText("Saldo")).toBeInTheDocument();
+  });
+
+  it("dates the completed payment with its latest installment day", () => {
     renderCard(
       makeObligation({
         status: "COMPLETED",
@@ -150,14 +170,10 @@ describe("ObligationCard progress", () => {
       }),
     );
 
-    const strip = screen.getByTestId("payroll-settled-line");
-    expect(within(strip).getByText("Pagado completo")).toBeInTheDocument();
+    expect(screen.getByTestId("payroll-settled-line")).toBeInTheDocument();
     // A `@db.Date` day reads through the payroll calendar-day formatter, like
     // the period above it and every installment row below it.
-    expect(within(strip).getByText("20/01/2025")).toHaveClass(
-      "ml-auto",
-      "text-muted-foreground",
-    );
+    expect(screen.getByText("El 20/01/2025")).toBeInTheDocument();
   });
 });
 

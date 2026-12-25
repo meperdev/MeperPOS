@@ -170,7 +170,7 @@ describe("Purchase order card — reception progress", () => {
     expect(fill.style.width).toBe("30%");
   });
 
-  it("replaces the bar with the settled strip once every unit was received", () => {
+  it("replaces the bar with the stamp once every unit was received", () => {
     const { card } = renderCard(
       makeOrder({
         status: "RECEIVED",
@@ -184,13 +184,12 @@ describe("Purchase order card — reception progress", () => {
 
     expect(card.queryByRole("progressbar")).toBeNull();
 
-    const strip = card.getByTestId("po-settled-line");
-    expect(strip).toHaveClass("h-7", "w-full", "bg-muted/40");
-    expect(within(strip).getByText("Recibida completa")).toBeInTheDocument();
-    // `receivedAt` is an instant, so the strip reads the compact day.
+    const stamp = within(card.getByTestId("po-settled-line"));
+    expect(stamp.getByText("Recibida")).toBeInTheDocument();
+    // `receivedAt` is an instant, so the card reads the compact day.
     expect(
-      within(strip).getByText(formatDateShort("2026-04-22T15:30:00.000Z")),
-    ).toHaveClass("ml-auto", "text-muted-foreground");
+      card.getByText(`El ${formatDateShort("2026-04-22T15:30:00.000Z")}`),
+    ).toBeInTheDocument();
   });
 
   it("settles on the quantities when the status has not caught up", () => {
@@ -205,10 +204,11 @@ describe("Purchase order card — reception progress", () => {
     );
 
     expect(card.queryByRole("progressbar")).toBeNull();
-    // No received day in the payload: the strip states the verdict alone.
-    expect(card.getByTestId("po-settled-line").textContent).toBe(
-      "Recibida completa",
-    );
+    // No received day in the payload: the stamp states the verdict alone.
+    expect(
+      within(card.getByTestId("po-settled-line")).getByText("Recibida"),
+    ).toBeInTheDocument();
+    expect(card.queryByText(/^El /)).toBeNull();
   });
 
   it("keeps a draft at zero in the muted tone", () => {
@@ -301,9 +301,8 @@ describe("Purchase order card — received order", () => {
     );
 
     expect(card.getAllByText(/Recibida/)).toHaveLength(1);
-    expect(card.getByText("Recibida completa")).toBeTruthy();
     expect(
-      card.getAllByText(formatDateShort("2026-04-22T15:30:00.000Z")),
+      card.getAllByText(`El ${formatDateShort("2026-04-22T15:30:00.000Z")}`),
     ).toHaveLength(1);
     expect(card.getByText("2 productos · 10 und.")).toBeTruthy();
   });

@@ -11,8 +11,9 @@ interface SettledStripProps {
 }
 
 /**
- * The settled state of a paid-so-far block, shared by the expense, loan,
- * payroll and purchase-order cards.
+ * The settled state of the expense card's paid-so-far block. Most expenses end
+ * up paid, so they keep this quiet line; loans, payroll, purchase orders and
+ * transfers, where closing is the exception, carry `SettledStamp`.
  *
  * A page of completed records used to read as a column of full green bars; this
  * strip replaces the bar with one quiet line whose verdict sits at the leading

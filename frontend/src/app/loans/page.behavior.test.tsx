@@ -217,7 +217,7 @@ describe("Loans page", () => {
     expect(card.getByTestId("loan-progress-fill").className).toContain("bg-primary");
   });
 
-  it("replaces the bar with the settled strip once the loan is settled", () => {
+  it("replaces the bar with the stamp once the loan is settled", () => {
     loansMock.mockReturnValue({
       data: page([
         makeLoan({
@@ -235,11 +235,10 @@ describe("Loans page", () => {
 
     const card = within(screen.getAllByTestId("loan-card")[0]);
     expect(card.queryByRole("progressbar")).toBeNull();
-    // The list payload carries no closing or last-collection day, so the strip
+    // The list payload carries no closing or last-collection day, so the stamp
     // states the settled verdict alone.
-    const strip = card.getByTestId("loan-settled-line");
-    expect(strip.textContent).toBe("Saldado");
-    expect(strip).toHaveClass("h-7", "w-full", "bg-muted/40");
+    const stamp = within(card.getByTestId("loan-settled-line"));
+    expect(stamp.getByText("Saldado")).toBeInTheDocument();
     // The card still states the zero balance.
     expect(card.getByText("COP 0")).toBeTruthy();
   });
