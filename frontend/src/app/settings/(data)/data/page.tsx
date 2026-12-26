@@ -5,7 +5,7 @@ import { ImportUpload } from "@/components/imports/ImportUpload";
 import { TemplateDownloadButton } from "@/components/imports/TemplateDownloadButton";
 import { ImportSheetProgress } from "@/components/imports/ImportSheetProgress";
 import { ImportSheetErrors } from "@/components/imports/ImportSheetErrors";
-import { useImport } from "@/hooks/useImport";
+import { useFullImport } from "@/contexts/ImportContext";
 import { useToast } from "@/contexts/ToastContext";
 import { api, getApiErrorMessage } from "@/lib/api";
 import { Button } from "@/components/ui/Button";
@@ -156,17 +156,18 @@ export default function ImportDataSettingsPage() {
   const toast = useToast();
   const {
     startImport,
+    jobMissing,
     statusQuery,
     startData,
     retryRow,
     downloadTemplate,
     reset,
-  } = useImport({ mode: "full" });
+  } = useFullImport();
 
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [showExportSection, setShowExportSection] = useState(false);
 
-  const status = statusQuery.data;
+  const status = jobMissing ? undefined : statusQuery.data;
   const hasStarted = !!startData;
   const isProcessing = status?.status === "PARSING" || status?.status === "PROCESSING";
   const isFinished = status?.status === "COMPLETED" || status?.status === "FAILED";
@@ -280,11 +281,13 @@ export default function ImportDataSettingsPage() {
 
                   <Badge
                     variant={
-                      isProcessing ? "warning" : isFinished ? "success" : "primary"
+                      jobMissing ? "danger" : isProcessing ? "warning" : isFinished ? "success" : "primary"
                     }
                     dot
                   >
-                    {STATUS_LABELS[status?.status ?? "PARSING"] ?? status?.status}
+                    {jobMissing
+                      ? "Importación no encontrada"
+                      : STATUS_LABELS[status?.status ?? "PARSING"] ?? status?.status}
                   </Badge>
                 </div>
 
@@ -315,7 +318,7 @@ export default function ImportDataSettingsPage() {
                 onRetry={handleRetryRow}
               />
 
-              {isFinished && (
+              {(isFinished || jobMissing) && (
                 <div className="flex items-center justify-end gap-2">
                   <div className="flex-1" />
                   {status?.status === "COMPLETED" && (
@@ -328,7 +331,7 @@ export default function ImportDataSettingsPage() {
                     onDownload={handleDownloadTemplate}
                     loading={downloadTemplate.isPending}
                   />
-                  <Button variant="primary" onClick={handleReset}>
+                  <Button variant="primary" onClick={handleReset} disabled={retryRow.isPending}>
                     <RefreshCcw className="w-4 h-4" /> Nueva importación
                   </Button>
                 </div>

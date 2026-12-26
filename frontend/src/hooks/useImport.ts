@@ -1,8 +1,10 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { isAxiosError } from "axios";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
+import { invalidateAfterWrite } from "./invalidateAfterWrite";
 import type { UseQueryResult } from "@tanstack/react-query";
 import type {
   ImportFullJobStatus,
@@ -12,6 +14,10 @@ import type {
 } from "@/types";
 
 export type ImportMode = "products" | "full";
+
+function isMissingJob(error: unknown) {
+  return isAxiosError(error) && error.response?.status === 404;
+}
 
 export type RetryRowPayload = {
   rowIndex: number;
@@ -34,14 +40,17 @@ export function useImport<TMode extends ImportMode = "products">(
   const mode: ImportMode = options.mode ?? "products";
   const isFull = mode === "full";
   const queryClient = useQueryClient();
-  const [jobId, setJobId] = useState<string | null>(null);
   const [startData, setStartData] = useState<ImportStartResponse | null>(null);
+  const jobId = startData?.jobId ?? null;
+  // Resetting a mutation does not stop a late onSuccess from running.
+  const generation = useRef(0);
 
   const startUrl = isFull ? "/imports/full" : "/imports/products";
   const templateUrl = isFull ? "/imports/full-template" : "/imports/products/template";
   const statusQueryKey = ["imports", isFull ? "full" : "products", jobId];
 
   const startImport = useMutation({
+    onMutate: () => generation.current,
     mutationFn: (file: File) => {
       const formData = new FormData();
       formData.append("file", file);
@@ -50,9 +59,8 @@ export function useImport<TMode extends ImportMode = "products">(
         .postWithFormData<ImportStartResponse>(startUrl, formData)
         .then((res) => res.data);
     },
-    onSuccess: (data) => {
-      setJobId(data.jobId);
-      setStartData(data);
+    onSuccess: (data, _file, started) => {
+      if (started === generation.current) setStartData(data);
     },
   });
 
@@ -64,6 +72,7 @@ export function useImport<TMode extends ImportMode = "products">(
         .then((res) => res.data),
     enabled: !!jobId,
     refetchInterval: (query) => {
+      if (isMissingJob(query.state.error)) return false;
       const status = query.state.data?.status;
       if (status === "PARSING" || status === "PROCESSING") {
         return 1000;
@@ -73,7 +82,23 @@ export function useImport<TMode extends ImportMode = "products">(
     },
   });
 
+  // Both the status poll and retry-row report cumulative creations. Only a
+  // terminal job counts: another sheet's success must not refresh products.
+  const status = statusQuery.data;
+  const importedProducts =
+    status?.status === "COMPLETED" || status?.status === "FAILED"
+      ? "sheets" in status
+        ? status.sheets.find((sheet) => sheet.sheetId === "productos")?.imported ?? 0
+        : status.importedCount
+      : 0;
+  useEffect(() => {
+    if (importedProducts > 0) {
+      invalidateAfterWrite(queryClient, { queryKey: ["products"] });
+    }
+  }, [queryClient, jobId, importedProducts]);
+
   const retryRow = useMutation({
+    onMutate: () => generation.current,
     mutationFn: (payload: RetryRowPayload) => {
       if (!jobId) {
         throw new Error("No hay un trabajo de importacion activo");
@@ -86,13 +111,10 @@ export function useImport<TMode extends ImportMode = "products">(
         )
         .then((res) => res.data);
     },
-    onSuccess: (data) => {
-      if (!jobId) {
-        return;
-      }
-
+    onSuccess: (data, _payload, started) => {
+      if (!jobId || started !== generation.current) return;
+      void queryClient.cancelQueries({ queryKey: statusQueryKey });
       queryClient.setQueryData(statusQueryKey, data);
-      queryClient.invalidateQueries({ queryKey: ["products"] });
     },
   });
 
@@ -105,7 +127,7 @@ export function useImport<TMode extends ImportMode = "products">(
       queryClient.removeQueries({ queryKey: statusQueryKey });
     }
 
-    setJobId(null);
+    generation.current += 1;
     setStartData(null);
     startImport.reset();
     retryRow.reset();
@@ -115,6 +137,7 @@ export function useImport<TMode extends ImportMode = "products">(
     jobId,
     startData,
     startImport,
+    jobMissing: isMissingJob(statusQuery.error),
     statusQuery: statusQuery as UseQueryResult<
       TMode extends "full" ? ImportFullJobStatus : ImportJobStatus
     >,

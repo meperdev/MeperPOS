@@ -105,7 +105,7 @@ Regla operativa: cuando abras un ticket/cambio, referencia siempre el ID primero
 | `FE-HOOK-USERS` | `useUsers`, `useCreateUser` | `frontend/src/hooks/useUsers.ts` | usuarios (admin) |
 | `FE-HOOK-PROFILE` | `useProfile`, `useUpdateProfile`, `useChangePassword` | `frontend/src/hooks/useProfile.ts` | perfil propio |
 | `FE-HOOK-PAUSED-SALES` | `usePausedSales` | `frontend/src/hooks/usePausedSales.ts` | ventas pausadas en localStorage |
-| `FE-HOOK-IMPORT` | `useImport` | `frontend/src/hooks/useImport.ts` | importacion productos |
+| `FE-HOOK-IMPORT` | `useImport` / `ImportProvider` | `frontend/src/hooks/useImport.ts`, `frontend/src/contexts/ImportContext.tsx` | Sigue la importación al navegar dentro de la sesión y actualiza el listado al crear productos. Ante «Importación no encontrada», permite iniciar una nueva. |
 | `FE-HOOK-INVOICE` | `printInvoice` | `frontend/src/hooks/useInvoice.ts` | impresion/descarga factura |
 
 ### 4.7 Core compartido

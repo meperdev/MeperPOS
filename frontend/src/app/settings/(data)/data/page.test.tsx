@@ -16,8 +16,8 @@ vi.mock("@/contexts/ToastContext", () => ({
   useToast: () => ({ success: toastSuccess, error: toastError }),
 }));
 
-vi.mock("@/hooks/useImport", () => ({
-  useImport: () => useImportMock(),
+vi.mock("@/contexts/ImportContext", () => ({
+  useFullImport: () => useImportMock(),
 }));
 
 vi.mock("@/lib/api", async () => {
@@ -179,6 +179,26 @@ describe("ImportDataSettingsPage", () => {
     expect(screen.getAllByText("Completada").length).toBeGreaterThan(0);
     expect(screen.getByText(/Errores por hoja/)).toBeInTheDocument();
     expect(screen.getByText("Documento invalido")).toBeInTheDocument();
+  });
+
+  it("allows another import when the tracked job can no longer be found", () => {
+    const result = makeImportResult(makeFullStatus({ status: "PROCESSING" }));
+    useImportMock.mockReturnValue({
+      ...result,
+      jobMissing: true,
+    });
+    render(<ImportDataSettingsPage />);
+    expect(screen.getByText("Importación no encontrada")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /Nueva importación/i }));
+    expect(result.reset).toHaveBeenCalledOnce();
+  });
+
+  it("prevents resetting the job during a row retry", () => {
+    const result = makeImportResult(makeFullStatus());
+    result.retryRow.isPending = true;
+    useImportMock.mockReturnValue(result);
+    render(<ImportDataSettingsPage />);
+    expect(screen.getByRole("button", { name: /Nueva importación/i })).toBeDisabled();
   });
 
   it("fires the multi-sheet template download", async () => {
