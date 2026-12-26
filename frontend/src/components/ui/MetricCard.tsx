@@ -1,5 +1,5 @@
+import dynamic from "next/dynamic";
 import { ArrowDownRight, ArrowUpRight } from "lucide-react";
-import { Area, AreaChart } from "recharts";
 import { cn } from "@/lib/utils";
 import { AnimatedNumber } from "@/components/ui/AnimatedNumber";
 
@@ -8,6 +8,8 @@ export type MetricCardTone = "primary" | "accent" | "rose" | "green" | "blue";
 export interface MetricCardDelta {
   percentage: number | null;
   label?: string;
+  /** For figures where a rise is neither good nor bad: no success/danger colour. */
+  neutral?: boolean;
 }
 
 export interface MetricCardAction {
@@ -21,7 +23,10 @@ interface MetricCardProps {
   helper: string;
   delta?: MetricCardDelta;
   tone?: MetricCardTone;
-  /** Last 7 daily values (oldest → newest) rendered as an inline sparkline. */
+  /**
+   * Last 7 daily values (oldest → newest) rendered as an inline sparkline. An
+   * empty series reserves its height without drawing anything.
+   */
   sparkline?: number[];
   /** Optional CTA rendered at the card footer (e.g. "Reordenar"). */
   action?: MetricCardAction;
@@ -33,11 +38,11 @@ interface MetricCardProps {
 }
 
 const toneCardClasses: Record<MetricCardTone, string> = {
-  primary: "border-border/70 bg-card hover:border-border transition-colors",
-  accent: "border-border/70 bg-card hover:border-border transition-colors",
-  rose: "border-danger/30 bg-card hover:border-danger/40 transition-colors",
-  green: "border-border/70 bg-card hover:border-border transition-colors",
-  blue: "border-border/70 bg-card hover:border-border transition-colors",
+  primary: "border-border/70 bg-card",
+  accent: "border-border/70 bg-card",
+  rose: "border-danger/30 bg-card",
+  green: "border-border/70 bg-card",
+  blue: "border-border/70 bg-card",
 };
 
 const toneValueClasses: Record<MetricCardTone, string> = {
@@ -69,42 +74,20 @@ const toneActionClasses: Record<MetricCardTone, string> = {
 
 const NEUTRAL_SPARK_COLOR = "var(--muted-foreground)";
 
-/**
- * Tiny axis-less area chart used as a KPI sparkline. It sets a percentage width
- * directly on the chart (instead of wrapping it in a ResponsiveContainer) so it
- * stays fluid without needing a ResizeObserver — which jsdom does not provide.
- */
-function MetricSparkline({ values, color }: { values: number[]; color: string }) {
-  const data = values.map((value, index) => ({ index, value }));
-
+function SparklinePlaceholder() {
   return (
     <div
-      data-testid="metric-sparkline"
+      data-testid="metric-sparkline-placeholder"
       aria-hidden="true"
       className="mt-2 h-8 w-full"
-    >
-      <AreaChart
-        width="100%"
-        height={32}
-        data={data}
-        margin={{ top: 2, right: 0, bottom: 0, left: 0 }}
-        style={{ pointerEvents: "none" }}
-      >
-        <Area
-          type="monotone"
-          dataKey="value"
-          stroke={color}
-          strokeWidth={2}
-          fill={color}
-          fillOpacity={0.12}
-          dot={false}
-          activeDot={false}
-          isAnimationActive={false}
-        />
-      </AreaChart>
-    </div>
+    />
   );
 }
+
+const MetricSparkline = dynamic(
+  () => import("./MetricSparkline").then((module) => module.MetricSparkline),
+  { loading: SparklinePlaceholder },
+);
 
 /**
  * Shared MetricCard for reports and dashboard: muted label, semibold tabular
@@ -140,7 +123,10 @@ export function MetricCard({
     delta?.label ??
     (percentage === null
       ? "Sin base"
-      : `${positive ? "+" : ""}${percentage.toFixed(1)}%`);
+      : `${positive ? "+" : ""}${percentage.toLocaleString("es-CO", {
+          minimumFractionDigits: 1,
+          maximumFractionDigits: 1,
+        })}%`);
 
   return (
     <div
@@ -166,18 +152,21 @@ export function MetricCard({
       >
         {animateValue ? <AnimatedNumber value={value} /> : value}
       </p>
-      {sparkline && sparkline.length > 0 && (
-        <MetricSparkline
-          values={sparkline}
-          color={tone ? toneSparkColor[tone] : NEUTRAL_SPARK_COLOR}
-        />
-      )}
+      {sparkline &&
+        (sparkline.length > 0 ? (
+          <MetricSparkline
+            values={sparkline}
+            color={tone ? toneSparkColor[tone] : NEUTRAL_SPARK_COLOR}
+          />
+        ) : (
+          <SparklinePlaceholder />
+        ))}
       <div className="mt-auto flex items-center justify-between gap-2 pt-3 text-[13px]">
         {delta ? (
           <span
             className={cn(
               "inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-xs font-semibold tabular-nums",
-              !hasBaseline
+              !hasBaseline || delta.neutral
                 ? "bg-muted/70 text-muted-foreground border border-border/70"
                 : positive
                   ? "bg-success/10 text-success-text border border-success/30"

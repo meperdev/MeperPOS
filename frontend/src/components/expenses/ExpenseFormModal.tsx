@@ -452,7 +452,7 @@ export function ExpenseFormModal({ isOpen, onClose, expense }: Props) {
         </div>
 
         {/* Right column: payments + receipt */}
-        <div className="space-y-4">
+        <div className="flex flex-col gap-4">
           {/* Edit mode: registered payments overview */}
           {expense && (
             <div className="rounded-xl border border-border/70 bg-card overflow-hidden shadow-2xs">
@@ -535,7 +535,8 @@ export function ExpenseFormModal({ isOpen, onClose, expense }: Props) {
                           })
                         }
                       />
-                      <div className="flex items-end gap-2">
+                      {/* On a phone the method takes its own line, so the date is whole. */}
+                      <div className="flex flex-wrap items-end gap-2 sm:flex-nowrap">
                         <Select
                           label="Método"
                           value={row.method}
@@ -545,7 +546,7 @@ export function ExpenseFormModal({ isOpen, onClose, expense }: Props) {
                               method: value as ExpensePayment["method"],
                             })
                           }
-                          className="flex-1 min-w-0"
+                          className="min-w-0 basis-full sm:flex-1 sm:basis-0"
                           options={PAYMENT_METHOD_OPTIONS}
                         />
                         <div className="flex-1 min-w-0">
@@ -597,13 +598,14 @@ export function ExpenseFormModal({ isOpen, onClose, expense }: Props) {
             </div>
           )}
 
-          <div>
+          <div className="flex flex-1 flex-col">
             <p className="mb-1.5 text-[13px] font-medium text-muted-foreground">
               Comprobante
             </p>
-            <div className="max-w-[220px]">
+            <div className="flex flex-1 flex-col">
               {expense ? (
                 <ImageUpload
+                  variant="fill"
                   value={expense.receiptUrl ?? undefined}
                   onChange={() => {}}
                   onUpload={async (file) => {
@@ -618,6 +620,7 @@ export function ExpenseFormModal({ isOpen, onClose, expense }: Props) {
                 />
               ) : (
                 <ImageUpload
+                  variant="fill"
                   file={pendingReceiptFile}
                   onFileChange={setPendingReceiptFile}
                   disabled={isBusy}
@@ -634,7 +637,7 @@ export function ExpenseFormModal({ isOpen, onClose, expense }: Props) {
       )}
 
       {/* Sticky footer ensuring buttons never get buried */}
-      <div className="sticky bottom-0 bg-card flex justify-end gap-2 pt-3 pb-[max(0.25rem,var(--safe-bottom))] border-t border-border/60 mt-4 z-10">
+      <div className="sticky -bottom-4 -mb-4 bg-card flex justify-end gap-2 pt-3 pb-[max(1rem,var(--safe-bottom))] border-t border-border/60 mt-4 z-10">
         <Button
           type="button"
           variant="secondary"

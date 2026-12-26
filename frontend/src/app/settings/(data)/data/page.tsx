@@ -11,7 +11,9 @@ import { api, getApiErrorMessage } from "@/lib/api";
 import { Button } from "@/components/ui/Button";
 import { Badge } from "@/components/ui/Badge";
 import { Select } from "@/components/ui/Select";
+import { ErrorState } from "@/components/ui/ErrorState";
 import { Input } from "@/components/ui/Input";
+import { PageHeader } from "@/components/ui/PageHeader";
 import { SettingsCard } from "../../_components/SettingsCard";
 import {
   CheckCircle2,
@@ -107,47 +109,50 @@ function ExportTile({ type, title, description, hasDates }: ExportTileDefinition
   return (
     <div
       data-testid={`export-tile-${type}`}
-      className="flex flex-col justify-between gap-3 rounded-lg bg-muted/40 p-3.5"
+      className="flex flex-col gap-3 py-4 last:pb-0 @3xl:flex-row @3xl:items-end @3xl:justify-between"
     >
-      <div>
-        <h3 className="text-sm sm:text-sm font-semibold text-foreground">{title}</h3>
+      <div className="min-w-0">
+        <h3 className="text-sm font-semibold text-foreground">{title}</h3>
         <p className="mt-0.5 text-[13px] text-muted-foreground">{description}</p>
       </div>
 
-      <Select
-        value={format}
-        onChange={(value) => setFormat(value as "excel" | "csv")}
-        placeholder="Formato de exportación"
-        options={EXPORT_FORMATS}
-      />
+      <div className="flex flex-col gap-2 sm:flex-row sm:items-end @3xl:shrink-0">
+        {hasDates && (
+          <div className="grid grid-cols-2 gap-2">
+            <Input
+              type="date"
+              label="Desde"
+              value={startDate}
+              onChange={(e) => setStartDate(e.target.value)}
+            />
+            <Input
+              type="date"
+              label="Hasta"
+              value={endDate}
+              onChange={(e) => setEndDate(e.target.value)}
+            />
+          </div>
+        )}
 
-      {hasDates && (
-        <div className="grid grid-cols-2 gap-2">
-          <Input
-            type="date"
-            label="Desde"
-            value={startDate}
-            onChange={(e) => setStartDate(e.target.value)}
-          />
-          <Input
-            type="date"
-            label="Hasta"
-            value={endDate}
-            onChange={(e) => setEndDate(e.target.value)}
+        <div className="sm:w-28">
+          <Select
+            value={format}
+            onChange={(value) => setFormat(value as "excel" | "csv")}
+            placeholder="Formato de exportación"
+            options={EXPORT_FORMATS}
           />
         </div>
-      )}
 
-      <Button
-        variant="secondary"
-        size="sm"
-        type="button"
-        onClick={handleExport}
-        loading={exporting}
-        className="w-full shrink-0"
-      >
-        <Download className="w-3.5 h-3.5" aria-hidden="true" /> Exportar
-      </Button>
+        <Button
+          variant="secondary"
+          type="button"
+          onClick={handleExport}
+          loading={exporting}
+          className="shrink-0"
+        >
+          <Download className="w-3.5 h-3.5" aria-hidden="true" /> Exportar
+        </Button>
+      </div>
     </div>
   );
 }
@@ -171,6 +176,8 @@ export default function ImportDataSettingsPage() {
   const hasStarted = !!startData;
   const isProcessing = status?.status === "PARSING" || status?.status === "PROCESSING";
   const isFinished = status?.status === "COMPLETED" || status?.status === "FAILED";
+  // Nothing is known about the job: no counters, status or sheets to claim.
+  const statusUnavailable = statusQuery.isError && !status;
 
   const onFileSelected = (file: File) => {
     if (!file.name.toLowerCase().endsWith(".xlsx")) {
@@ -226,15 +233,13 @@ export default function ImportDataSettingsPage() {
   };
 
   return (
-    <div className="space-y-4">
-      <div>
-        <h2 className="text-base sm:text-lg font-semibold tracking-tight text-foreground">
-          Importar y exportar datos
-        </h2>
-        <p className="mt-0.5 text-[13px] text-muted-foreground">
-          Carga masiva en Excel y descarga de respaldos operativos
-        </p>
-      </div>
+    // One readable column: the progress and error rows of an import do not gain
+    // from the full width of the shell.
+    <div className="max-w-4xl space-y-4">
+      <PageHeader
+        title="Importar y exportar"
+        subtitle="Carga masiva en Excel y descarga de respaldos operativos"
+      />
 
       <SettingsCard
         title="Importación multi-hoja"
@@ -266,7 +271,15 @@ export default function ImportDataSettingsPage() {
             </>
           )}
 
-          {hasStarted && (
+          {statusUnavailable && (
+            <ErrorState
+              message="No se pudo consultar el estado de la importación."
+              retryLabel="Reintentar"
+              onRetry={() => void statusQuery.refetch()}
+            />
+          )}
+
+          {hasStarted && !statusUnavailable && (
             <>
               <div className="rounded-lg bg-muted/40 p-3.5 space-y-3">
                 <div className="flex items-center justify-between gap-3">
@@ -281,7 +294,13 @@ export default function ImportDataSettingsPage() {
 
                   <Badge
                     variant={
-                      jobMissing ? "danger" : isProcessing ? "warning" : isFinished ? "success" : "primary"
+                      jobMissing || status?.status === "FAILED"
+                        ? "danger"
+                        : isProcessing
+                          ? "warning"
+                          : isFinished
+                            ? "success"
+                            : "primary"
                     }
                     dot
                   >
@@ -295,13 +314,22 @@ export default function ImportDataSettingsPage() {
                   <Badge variant="secondary" className="justify-center">
                     Procesados: {status?.processedRows ?? 0}
                   </Badge>
-                  <Badge variant="success" className="justify-center">
+                  <Badge
+                    variant={status?.importedCount ? "success" : "secondary"}
+                    className="justify-center"
+                  >
                     Importados: {status?.importedCount ?? 0}
                   </Badge>
-                  <Badge variant="warning" className="justify-center">
+                  <Badge
+                    variant={status?.skippedCount ? "warning" : "secondary"}
+                    className="justify-center"
+                  >
                     Omitidos: {status?.skippedCount ?? 0}
                   </Badge>
-                  <Badge variant="danger" className="justify-center">
+                  <Badge
+                    variant={status?.errorCount ? "danger" : "secondary"}
+                    className="justify-center"
+                  >
                     Errores: {status?.errorCount ?? 0}
                   </Badge>
                 </div>
@@ -373,10 +401,12 @@ export default function ImportDataSettingsPage() {
           </div>
 
           {showExportSection && (
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-              {EXPORT_TILES.map((tile) => (
-                <ExportTile key={tile.type} {...tile} />
-              ))}
+            <div className="@container">
+              <div className="divide-y divide-border/60 border-t border-border/60">
+                {EXPORT_TILES.map((tile) => (
+                  <ExportTile key={tile.type} {...tile} />
+                ))}
+              </div>
             </div>
           )}
         </div>

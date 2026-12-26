@@ -63,6 +63,7 @@ describe('emitFiscalDocumentForSale', () => {
   const activated = (tx: Tx) =>
     tx.organization.findFirst.mockResolvedValue({
       taxId: '900123456',
+      plan: 'PRO',
       settings: { electronicInvoicing: { enabled: true } },
     });
 
@@ -121,6 +122,23 @@ describe('emitFiscalDocumentForSale', () => {
     expect(tx.fiscalDocument.create).not.toHaveBeenCalled();
   });
 
+  // Spec S10: electronic invoicing is PRO-only. A BASIC organization whose
+  // stored flag says on (legacy or downgraded) behaves as off at runtime:
+  // no document, and the sale that carries this call is not an error.
+  it('writes nothing for a BASIC organization even when the stored flag is on (S10)', async () => {
+    const tx = buildTx();
+    tx.organization.findFirst.mockResolvedValue({
+      taxId: '900123456',
+      plan: 'BASIC',
+      settings: { electronicInvoicing: { enabled: true } },
+    });
+
+    await expect(emitFiscalDocumentForSale(tx as never, facts())).resolves.toBe(
+      false,
+    );
+    expect(tx.fiscalDocument.create).not.toHaveBeenCalled();
+  });
+
   it('writes nothing when the organization cannot be read', async () => {
     const tx = buildTx();
     tx.organization.findFirst.mockResolvedValue(null);
@@ -139,7 +157,7 @@ describe('emitFiscalDocumentForSale', () => {
     expect(tx.organization.findFirst).toHaveBeenCalledTimes(1);
     expect(tx.organization.findFirst).toHaveBeenCalledWith({
       where: { id: 'org-1' },
-      select: { settings: true, taxId: true },
+      select: { settings: true, plan: true, taxId: true },
     });
   });
 

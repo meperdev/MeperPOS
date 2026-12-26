@@ -13,6 +13,7 @@ import {
   Prisma,
 } from '@prisma/client';
 import { DEFAULT_EXPENSE_TAXONOMY } from '../expenses/default-expense-categories';
+import { PLAN_LIMIT_TRANSACTION_OPTIONS } from '../plan-limits/plan-limits.constants';
 import { isElectronicInvoicingActive } from '../settings/schema';
 import { mergeSettingsJson } from '../settings/settings.service';
 
@@ -26,6 +27,7 @@ describe('AdminService', () => {
       }
       return Promise.resolve(arg);
     }),
+    $executeRaw: jest.fn().mockResolvedValue(1),
     organization: {
       findFirst: jest.fn(),
       findMany: jest.fn(),
@@ -49,6 +51,7 @@ describe('AdminService', () => {
       findFirst: jest.fn(),
       update: jest.fn(),
       delete: jest.fn(),
+      count: jest.fn(),
     },
     organizationSequence: {
       createMany: jest.fn(),
@@ -56,6 +59,13 @@ describe('AdminService', () => {
     cashRegister: {
       create: jest.fn(),
       findMany: jest.fn(),
+      updateMany: jest.fn(),
+    },
+    location: {
+      count: jest.fn().mockResolvedValue(1),
+      findMany: jest.fn().mockResolvedValue([]),
+      findFirst: jest.fn().mockResolvedValue({ id: 'site-default' }),
+      updateMany: jest.fn(),
     },
     expenseGroup: {
       create: jest.fn().mockResolvedValue({ id: 'group-1' }),
@@ -80,7 +90,15 @@ describe('AdminService', () => {
   };
 
   const planLimitServiceMock = {
-    count: jest.fn(),
+    countWithinTx: jest.fn(),
+    checkLimit: jest.fn().mockResolvedValue({
+      allowed: true,
+      current: 0,
+      limit: 3,
+    }),
+    invalidateCache: jest.fn(),
+    assertCanCreateWithinTx: jest.fn().mockResolvedValue(undefined),
+    lockWithinTx: jest.fn().mockResolvedValue(undefined),
   };
 
   const businessModulesMock = {
@@ -169,6 +187,7 @@ describe('AdminService', () => {
         expect.objectContaining({
           data: expect.objectContaining({
             organizationId: 'org-1',
+            locationId: 'site-default',
             name: 'Caja Principal',
             isDefault: true,
           }),
@@ -428,7 +447,7 @@ describe('AdminService', () => {
     }
 
     function withinBasicLimits(): void {
-      planLimitServiceMock.count.mockResolvedValue(1);
+      planLimitServiceMock.countWithinTx.mockResolvedValue(1);
       prismaMock.cashRegister.findMany.mockResolvedValue([]);
     }
 
@@ -513,18 +532,33 @@ describe('AdminService', () => {
           downgradeFlags: { usersOverLimit: true },
         },
       });
-      planLimitServiceMock.count.mockImplementation((type: string) => {
-        const counts: Record<string, number> = {
-          users: 5,
-          products: 200,
-          customers: 60,
-          cashRegisters: 3,
-        };
-        return Promise.resolve(counts[type] ?? 0);
-      });
+      planLimitServiceMock.countWithinTx.mockImplementation(
+        (_tx: unknown, type: string) => {
+          const counts: Record<string, number> = {
+            users: 6,
+            products: 1200,
+            customers: 60,
+            cashRegisters: 3,
+          };
+          return Promise.resolve(counts[type] ?? 0);
+        },
+      );
       prismaMock.cashRegister.findMany.mockResolvedValue([
-        { id: 'cr-2' },
-        { id: 'cr-3' },
+        {
+          id: 'cr-1',
+          isDefault: true,
+          createdAt: new Date('2026-01-01T00:00:00Z'),
+        },
+        {
+          id: 'cr-2',
+          isDefault: false,
+          createdAt: new Date('2026-01-02T00:00:00Z'),
+        },
+        {
+          id: 'cr-3',
+          isDefault: false,
+          createdAt: new Date('2026-01-03T00:00:00Z'),
+        },
       ]);
 
       const result = await service.updatePlan('org-1', {
@@ -540,8 +574,9 @@ describe('AdminService', () => {
             downgradeFlags: expect.objectContaining({
               usersOverLimit: true,
               productsOverLimit: true,
-              customersOverLimit: true,
-              cashRegistersDisabled: ['cr-2', 'cr-3'],
+              // BASIC customers are unlimited (-1): never over the limit.
+              customersOverLimit: false,
+              cashRegistersDisabled: ['cr-3'],
             }),
           }),
           settingsVersion: { increment: 1 },
@@ -551,6 +586,32 @@ describe('AdminService', () => {
       expect(prismaMock.organization.updateMany).not.toHaveBeenCalled();
       expect(prismaMock.organization.findUnique).toHaveBeenCalledTimes(1);
       expect(result.plan).toBe(PlanType.BASIC);
+      // S5/S-07: the excess registers are really deactivated, in the same
+      // transaction as the plan write, and the cached count is refreshed.
+      expect(prismaMock.cashRegister.updateMany).toHaveBeenCalledWith({
+        where: {
+          id: { in: ['cr-3'] },
+          organizationId: 'org-1',
+          active: true,
+        },
+        data: { active: false },
+      });
+      expect(planLimitServiceMock.invalidateCache).toHaveBeenCalledWith(
+        'cashRegisters',
+        'org-1',
+      );
+      // B1: counts come fresh through the transaction (never the 60s cache),
+      // under the same plan-limit locks the creates take.
+      expect(planLimitServiceMock.countWithinTx).toHaveBeenCalledWith(
+        prismaMock,
+        'cashRegisters',
+        'org-1',
+      );
+      expect(planLimitServiceMock.lockWithinTx).toHaveBeenCalledWith(
+        prismaMock,
+        'cashRegisters',
+        'org-1',
+      );
     });
 
     it('does not set downgradeFlags when upgrading BASIC to PRO', async () => {
@@ -573,7 +634,7 @@ describe('AdminService', () => {
         where: { id: 'org-1', settingsVersion: 0 },
         data: { plan: PlanType.PRO, settingsVersion: { increment: 1 } },
       });
-      expect(planLimitServiceMock.count).not.toHaveBeenCalled();
+      expect(planLimitServiceMock.countWithinTx).not.toHaveBeenCalled();
     });
 
     it('does not recompute flags when the plan already matches the request', async () => {
@@ -595,7 +656,7 @@ describe('AdminService', () => {
         where: { id: 'org-1', settingsVersion: 9 },
         data: { plan: PlanType.PRO, settingsVersion: { increment: 1 } },
       });
-      expect(planLimitServiceMock.count).not.toHaveBeenCalled();
+      expect(planLimitServiceMock.countWithinTx).not.toHaveBeenCalled();
       expect(result).toEqual({
         id: 'org-1',
         plan: PlanType.PRO,
@@ -615,15 +676,17 @@ describe('AdminService', () => {
         plan: PlanType.BASIC,
         settingsVersion: 2,
       });
-      planLimitServiceMock.count.mockImplementation((type: string) => {
-        const counts: Record<string, number> = {
-          users: 2,
-          products: 50,
-          customers: 30,
-          cashRegisters: 1,
-        };
-        return Promise.resolve(counts[type] ?? 0);
-      });
+      planLimitServiceMock.countWithinTx.mockImplementation(
+        (_tx: unknown, type: string) => {
+          const counts: Record<string, number> = {
+            users: 2,
+            products: 50,
+            customers: 30,
+            cashRegisters: 1,
+          };
+          return Promise.resolve(counts[type] ?? 0);
+        },
+      );
       prismaMock.cashRegister.findMany.mockResolvedValue([]);
 
       await service.updatePlan('org-1', { plan: PlanType.BASIC });
@@ -636,6 +699,7 @@ describe('AdminService', () => {
               downgradeFlags: {
                 usersOverLimit: false,
                 productsOverLimit: false,
+                // BASIC customers are unlimited (-1): never over the limit.
                 customersOverLimit: false,
                 cashRegistersDisabled: [],
               },
@@ -644,6 +708,9 @@ describe('AdminService', () => {
           }),
         }),
       );
+      // S5: within limits nothing is deactivated and no flag is set.
+      expect(prismaMock.cashRegister.updateMany).not.toHaveBeenCalled();
+      expect(planLimitServiceMock.invalidateCache).not.toHaveBeenCalled();
     });
 
     it('keeps the activation flag and every other key when downgrading', async () => {
@@ -756,7 +823,7 @@ describe('AdminService', () => {
         id: 'org-1',
         settingsVersion: 6,
       });
-      expect(planLimitServiceMock.count).not.toHaveBeenCalled();
+      expect(planLimitServiceMock.countWithinTx).not.toHaveBeenCalled();
       expect(prismaMock.organization.updateMany).not.toHaveBeenCalled();
     });
 
@@ -874,6 +941,270 @@ describe('AdminService', () => {
       await expect(
         service.updateElectronicInvoicing('org-1', { enabled: true }),
       ).rejects.toBeInstanceOf(ConflictException);
+    });
+
+    it('keeps the default register and deactivates the newest excess', async () => {
+      prismaMock.organization.findUnique.mockResolvedValue({
+        id: 'org-1',
+        plan: PlanType.PRO,
+        settingsVersion: 3,
+        settings: {},
+      });
+      prismaMock.organization.update.mockResolvedValue({
+        id: 'org-1',
+        plan: PlanType.BASIC,
+        settingsVersion: 4,
+      });
+      prismaMock.cashRegister.updateMany.mockResolvedValue({ count: 3 });
+      planLimitServiceMock.countWithinTx.mockImplementation(
+        (_tx: unknown, type: string) =>
+          Promise.resolve(type === 'cashRegisters' ? 4 : 1),
+      );
+      prismaMock.cashRegister.findMany.mockResolvedValue([
+        {
+          id: 'r-old',
+          isDefault: false,
+          createdAt: new Date('2026-01-01T00:00:00Z'),
+        },
+        {
+          id: 'r-new',
+          isDefault: false,
+          createdAt: new Date('2026-01-02T00:00:00Z'),
+        },
+        {
+          id: 'r-default',
+          isDefault: true,
+          createdAt: new Date('2026-01-03T00:00:00Z'),
+        },
+        {
+          id: 'r-newest',
+          isDefault: false,
+          createdAt: new Date('2026-01-04T00:00:00Z'),
+        },
+      ]);
+
+      await service.updatePlan('org-1', { plan: PlanType.BASIC });
+
+      // BASIC keeps 2 registers: the default one, even though it is not among
+      // the two oldest, plus the oldest. The newest excess is deactivated.
+      expect(writtenSettings().downgradeFlags).toEqual(
+        expect.objectContaining({
+          cashRegistersDisabled: ['r-new', 'r-newest'],
+        }),
+      );
+      expect(prismaMock.cashRegister.updateMany).toHaveBeenCalledWith({
+        where: {
+          id: { in: ['r-new', 'r-newest'] },
+          organizationId: 'org-1',
+          active: true,
+        },
+        data: { active: false },
+      });
+    });
+
+    it('keeps registers of operational sites before older registers of paused sites (S13)', async () => {
+      prismaMock.organization.findUnique.mockResolvedValue({
+        id: 'org-1',
+        plan: PlanType.PRO,
+        settingsVersion: 3,
+        settings: {},
+      });
+      prismaMock.organization.update.mockResolvedValue({
+        id: 'org-1',
+        plan: PlanType.BASIC,
+        settingsVersion: 4,
+      });
+      prismaMock.cashRegister.updateMany.mockResolvedValue({ count: 1 });
+      planLimitServiceMock.countWithinTx.mockImplementation(
+        (_tx: unknown, type: string) =>
+          Promise.resolve(type === 'cashRegisters' ? 3 : 1),
+      );
+      prismaMock.location.findMany.mockResolvedValueOnce([
+        { id: 'site-a', active: true, isDefault: true },
+        { id: 'site-b', active: false, isDefault: false },
+      ]);
+      prismaMock.cashRegister.findMany.mockResolvedValue([
+        {
+          id: 'r-paused-oldest',
+          locationId: 'site-b',
+          isDefault: false,
+          createdAt: new Date('2026-01-01T00:00:00Z'),
+        },
+        {
+          id: 'r-a-mid',
+          locationId: 'site-a',
+          isDefault: false,
+          createdAt: new Date('2026-01-02T00:00:00Z'),
+        },
+        {
+          id: 'r-a-default',
+          locationId: 'site-a',
+          isDefault: true,
+          createdAt: new Date('2026-01-03T00:00:00Z'),
+        },
+      ]);
+
+      await service.updatePlan('org-1', { plan: PlanType.BASIC });
+
+      // Both registers of the operational default site are kept; the oldest
+      // register of the paused site is the excess, even though the newest-
+      // first fallback alone would have kept it.
+      expect(writtenSettings().downgradeFlags).toEqual(
+        expect.objectContaining({
+          cashRegistersDisabled: ['r-paused-oldest'],
+        }),
+      );
+      // L12: the downgrade takes the locations lock as well.
+      expect(planLimitServiceMock.lockWithinTx).toHaveBeenCalledWith(
+        expect.anything(),
+        'locations',
+        'org-1',
+      );
+    });
+
+    it('disables the newest first behind the default register', async () => {
+      prismaMock.organization.findUnique.mockResolvedValue({
+        id: 'org-1',
+        plan: PlanType.PRO,
+        settingsVersion: 3,
+        settings: {},
+      });
+      prismaMock.organization.update.mockResolvedValue({
+        id: 'org-1',
+        plan: PlanType.BASIC,
+        settingsVersion: 4,
+      });
+      prismaMock.cashRegister.updateMany.mockResolvedValue({ count: 2 });
+      planLimitServiceMock.countWithinTx.mockImplementation(
+        (_tx: unknown, type: string) =>
+          Promise.resolve(type === 'cashRegisters' ? 3 : 1),
+      );
+      prismaMock.cashRegister.findMany.mockResolvedValue([
+        {
+          id: 'r-1',
+          isDefault: true,
+          createdAt: new Date('2026-01-01T00:00:00Z'),
+        },
+        {
+          id: 'r-2',
+          isDefault: false,
+          createdAt: new Date('2026-01-02T00:00:00Z'),
+        },
+        {
+          id: 'r-3',
+          isDefault: false,
+          createdAt: new Date('2026-01-03T00:00:00Z'),
+        },
+      ]);
+
+      await service.updatePlan('org-1', { plan: PlanType.BASIC });
+
+      // BASIC keeps 2 registers (the default and the oldest), so only the
+      // newest is disabled.
+      expect(writtenSettings().downgradeFlags).toEqual(
+        expect.objectContaining({ cashRegistersDisabled: ['r-3'] }),
+      );
+      expect(prismaMock.cashRegister.updateMany).toHaveBeenCalledWith({
+        where: {
+          id: { in: ['r-3'] },
+          organizationId: 'org-1',
+          active: true,
+        },
+        data: { active: false },
+      });
+    });
+
+    it('reactivates exactly the flagged registers and clears the flags on upgrade to PRO', async () => {
+      prismaMock.organization.findUnique.mockResolvedValue({
+        id: 'org-1',
+        plan: PlanType.BASIC,
+        settingsVersion: 2,
+        settings: {
+          printHeader: 'Mi Negocio',
+          downgradeFlags: {
+            usersOverLimit: true,
+            productsOverLimit: false,
+            customersOverLimit: false,
+            cashRegistersDisabled: ['cr-2', 'cr-3'],
+          },
+        },
+      });
+      prismaMock.organization.update.mockResolvedValue({
+        id: 'org-1',
+        plan: PlanType.PRO,
+        settingsVersion: 3,
+      });
+      prismaMock.cashRegister.updateMany.mockResolvedValue({ count: 2 });
+
+      await service.updatePlan('org-1', { plan: PlanType.PRO });
+
+      expect(prismaMock.organization.update).toHaveBeenCalledWith({
+        where: { id: 'org-1', settingsVersion: 2 },
+        data: {
+          plan: PlanType.PRO,
+          settings: {
+            printHeader: 'Mi Negocio',
+            downgradeFlags: {
+              usersOverLimit: false,
+              productsOverLimit: false,
+              customersOverLimit: false,
+              cashRegistersDisabled: [],
+            },
+          },
+          settingsVersion: { increment: 1 },
+        },
+      });
+      expect(prismaMock.cashRegister.updateMany).toHaveBeenCalledWith({
+        where: {
+          id: { in: ['cr-2', 'cr-3'] },
+          organizationId: 'org-1',
+          active: false,
+        },
+        data: { active: true },
+      });
+      expect(planLimitServiceMock.invalidateCache).toHaveBeenCalledWith(
+        'cashRegisters',
+        'org-1',
+      );
+      expect(planLimitServiceMock.countWithinTx).not.toHaveBeenCalled();
+    });
+
+    it('does not deactivate registers when the guarded downgrade loses the race', async () => {
+      prismaMock.organization.findUnique.mockResolvedValue({
+        id: 'org-1',
+        plan: PlanType.PRO,
+        settingsVersion: 5,
+        settings: {},
+      });
+      prismaMock.organization.update.mockRejectedValue(versionConflict());
+      planLimitServiceMock.countWithinTx.mockImplementation(
+        (_tx: unknown, type: string) =>
+          Promise.resolve(type === 'cashRegisters' ? 3 : 1),
+      );
+      prismaMock.cashRegister.findMany.mockResolvedValue([
+        {
+          id: 'cr-1',
+          isDefault: true,
+          createdAt: new Date('2026-01-01T00:00:00Z'),
+        },
+        {
+          id: 'cr-2',
+          isDefault: false,
+          createdAt: new Date('2026-01-02T00:00:00Z'),
+        },
+        {
+          id: 'cr-3',
+          isDefault: false,
+          createdAt: new Date('2026-01-03T00:00:00Z'),
+        },
+      ]);
+
+      await expect(
+        service.updatePlan('org-1', { plan: PlanType.BASIC }),
+      ).rejects.toBeInstanceOf(ConflictException);
+
+      expect(prismaMock.cashRegister.updateMany).not.toHaveBeenCalled();
+      expect(planLimitServiceMock.invalidateCache).not.toHaveBeenCalled();
     });
   });
 
@@ -1149,6 +1480,63 @@ describe('AdminService', () => {
       expect(result.tempPassword).toBeDefined();
     });
 
+    it('runs with the shared plan-limit transaction options and takes the email lock after the organization users lock (S16 B8/B10)', async () => {
+      prismaMock.organization.findUnique.mockResolvedValue({
+        id: 'org-1',
+        name: 'Org One',
+      });
+      prismaMock.user.findUnique.mockResolvedValue(null);
+      prismaMock.user.create.mockResolvedValue({
+        id: 'user-new',
+        email: 'newuser@example.com',
+        name: 'New User',
+      });
+      prismaMock.organizationUser.findFirst.mockResolvedValue(null);
+      prismaMock.organizationUser.create.mockResolvedValue({
+        id: 'ou-new',
+        userId: 'user-new',
+        organizationId: 'org-1',
+        role: OrgRole.CASHIER,
+        isPrimaryOwner: false,
+        joinedAt: new Date(),
+      });
+
+      await service.addOrganizationMember('org-1', {
+        email: 'newuser@example.com',
+        name: 'New User',
+        role: OrgRole.CASHIER,
+      });
+
+      // B10: a waiter queued behind a long holder must not abort on
+      // Prisma's 5s default ahead of the plan-limit lock holder.
+      expect(prismaMock.$transaction).toHaveBeenCalledWith(
+        expect.any(Function),
+        PLAN_LIMIT_TRANSACTION_OPTIONS,
+      );
+      // B8: the per-email advisory lock serializes account creation
+      // across organizations; lock order is always the organization
+      // 'users' lock first, then the email lock, and the user is
+      // re-read by email only after the email lock is held.
+      expect(planLimitServiceMock.lockWithinTx).toHaveBeenCalledWith(
+        prismaMock,
+        'users',
+        'org-1',
+      );
+      expect(prismaMock.$executeRaw).toHaveBeenCalledTimes(1);
+      const [strings, key] = prismaMock.$executeRaw.mock
+        .calls[0] as unknown as [string[], string];
+      expect(strings.join('')).toContain('pg_advisory_xact_lock(hashtext(');
+      expect(key).toBe('user-email:newuser@example.com');
+      expect(
+        planLimitServiceMock.lockWithinTx.mock.invocationCallOrder[0],
+      ).toBeLessThan(prismaMock.$executeRaw.mock.invocationCallOrder[0]);
+      const userLookupOrders =
+        prismaMock.user.findUnique.mock.invocationCallOrder;
+      expect(userLookupOrders[userLookupOrders.length - 1]).toBeGreaterThan(
+        prismaMock.$executeRaw.mock.invocationCallOrder[0],
+      );
+    });
+
     it('links existing user to organization', async () => {
       prismaMock.organization.findUnique.mockResolvedValue({
         id: 'org-1',
@@ -1190,6 +1578,42 @@ describe('AdminService', () => {
       ).rejects.toBeInstanceOf(NotFoundException);
     });
 
+    it('rejects adding a member over the plan user quota and writes nothing', async () => {
+      prismaMock.organization.findUnique.mockResolvedValue({
+        id: 'org-1',
+        name: 'Org One',
+        plan: PlanType.BASIC,
+      });
+      planLimitServiceMock.assertCanCreateWithinTx.mockRejectedValueOnce(
+        new ForbiddenException({
+          message: 'Plan limit exceeded for users',
+          limit: 3,
+          current: 3,
+          exceeded: true,
+          type: 'users',
+        }),
+      );
+      prismaMock.user.findUnique.mockResolvedValue(null);
+
+      await expect(
+        service.addOrganizationMember('org-1', {
+          email: 'newuser@example.com',
+          name: 'New User',
+          role: OrgRole.CASHIER,
+        }),
+      ).rejects.toBeInstanceOf(ForbiddenException);
+
+      // The quota is re-checked under the lock inside the transaction, before
+      // any write: no orphan user, no membership.
+      expect(planLimitServiceMock.assertCanCreateWithinTx).toHaveBeenCalledWith(
+        prismaMock,
+        'users',
+        'org-1',
+      );
+      expect(prismaMock.user.create).not.toHaveBeenCalled();
+      expect(prismaMock.organizationUser.create).not.toHaveBeenCalled();
+    });
+
     it('throws ConflictException if user is already a member', async () => {
       prismaMock.organization.findUnique.mockResolvedValue({
         id: 'org-1',
@@ -1213,6 +1637,11 @@ describe('AdminService', () => {
           role: OrgRole.CASHIER,
         }),
       ).rejects.toBeInstanceOf(ConflictException);
+      // B3: the membership conflict precedes the quota assert, so a
+      // duplicate at full quota answers 409, never the quota 403.
+      expect(
+        planLimitServiceMock.assertCanCreateWithinTx,
+      ).not.toHaveBeenCalled();
     });
 
     it('still assigns ADMIN from the platform panel', async () => {
@@ -1272,6 +1701,13 @@ describe('AdminService', () => {
       );
 
       expect(result.role).toBe(OrgRole.ADMIN);
+      // S14: a promotion is serialized with removals and demotions under
+      // the organization users lock.
+      expect(planLimitServiceMock.lockWithinTx).toHaveBeenCalledWith(
+        expect.anything(),
+        'users',
+        'org-1',
+      );
       expect(prismaMock.organizationUser.update).toHaveBeenCalledWith(
         expect.objectContaining({
           where: { id: 'ou-1' },
@@ -1286,6 +1722,102 @@ describe('AdminService', () => {
       await expect(
         service.updateMemberRole('org-1', 'user-99', OrgRole.ADMIN),
       ).rejects.toBeInstanceOf(NotFoundException);
+    });
+
+    it('rejects demoting the primary owner and leaves the role unchanged', async () => {
+      prismaMock.organizationUser.findFirst.mockResolvedValue({
+        id: 'ou-1',
+        userId: 'user-1',
+        organizationId: 'org-1',
+        role: OrgRole.ADMIN,
+        isPrimaryOwner: true,
+      });
+
+      await expect(
+        service.updateMemberRole('org-1', 'user-1', OrgRole.CASHIER),
+      ).rejects.toBeInstanceOf(BadRequestException);
+
+      expect(prismaMock.organizationUser.update).not.toHaveBeenCalled();
+    });
+
+    it('rejects demoting the last ADMIN and leaves the role unchanged', async () => {
+      prismaMock.organizationUser.findFirst.mockResolvedValue({
+        id: 'ou-2',
+        userId: 'user-2',
+        organizationId: 'org-1',
+        role: OrgRole.ADMIN,
+        isPrimaryOwner: false,
+      });
+      prismaMock.organizationUser.count.mockResolvedValue(1);
+
+      await expect(
+        service.updateMemberRole('org-1', 'user-2', OrgRole.CASHIER),
+      ).rejects.toBeInstanceOf(BadRequestException);
+
+      expect(prismaMock.organizationUser.update).not.toHaveBeenCalled();
+    });
+
+    it('rejects a demotion whose member became the last ADMIN after the unlocked read (S14)', async () => {
+      prismaMock.organizationUser.findFirst
+        .mockResolvedValueOnce({
+          id: 'ou-2',
+          userId: 'user-2',
+          organizationId: 'org-1',
+          role: OrgRole.CASHIER,
+          isPrimaryOwner: false,
+        })
+        .mockResolvedValueOnce({
+          id: 'ou-2',
+          userId: 'user-2',
+          organizationId: 'org-1',
+          role: OrgRole.ADMIN,
+          isPrimaryOwner: false,
+        });
+      prismaMock.organizationUser.count.mockResolvedValue(1);
+
+      await expect(
+        service.updateMemberRole('org-1', 'user-2', OrgRole.CASHIER),
+      ).rejects.toThrow('Cannot demote the last admin of an organization');
+
+      expect(prismaMock.organizationUser.update).not.toHaveBeenCalled();
+    });
+
+    it('allows demoting an ADMIN when another ADMIN remains', async () => {
+      prismaMock.organizationUser.findFirst.mockResolvedValue({
+        id: 'ou-2',
+        userId: 'user-2',
+        organizationId: 'org-1',
+        role: OrgRole.ADMIN,
+        isPrimaryOwner: false,
+      });
+      prismaMock.organizationUser.count.mockResolvedValue(2);
+      prismaMock.organizationUser.update.mockResolvedValue({
+        id: 'ou-2',
+        userId: 'user-2',
+        organizationId: 'org-1',
+        role: OrgRole.CASHIER,
+        isPrimaryOwner: false,
+      });
+
+      const result = await service.updateMemberRole(
+        'org-1',
+        'user-2',
+        OrgRole.CASHIER,
+      );
+
+      expect(result.role).toBe(OrgRole.CASHIER);
+      // S14: the demotion re-checks under the organization users lock.
+      expect(planLimitServiceMock.lockWithinTx).toHaveBeenCalledWith(
+        expect.anything(),
+        'users',
+        'org-1',
+      );
+      expect(prismaMock.organizationUser.update).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: { id: 'ou-2' },
+          data: { role: OrgRole.CASHIER },
+        }),
+      );
     });
   });
 
@@ -1308,6 +1840,80 @@ describe('AdminService', () => {
         expect.objectContaining({ where: { id: 'ou-2' } }),
       );
       expect(result.success).toBe(true);
+      // S15: the removal runs under the organization users lock.
+      expect(planLimitServiceMock.lockWithinTx).toHaveBeenCalledWith(
+        expect.anything(),
+        'users',
+        'org-1',
+      );
+    });
+
+    it('rejects removing the last ADMIN and leaves the membership unchanged (S15)', async () => {
+      prismaMock.organizationUser.findFirst.mockResolvedValue({
+        id: 'ou-2',
+        userId: 'user-2',
+        organizationId: 'org-1',
+        role: OrgRole.ADMIN,
+        isPrimaryOwner: false,
+      });
+      prismaMock.organizationUser.count.mockResolvedValue(1);
+
+      await expect(
+        service.removeOrganizationMember('org-1', 'user-2'),
+      ).rejects.toThrow('Cannot remove the last admin of an organization');
+
+      expect(planLimitServiceMock.lockWithinTx).toHaveBeenCalledWith(
+        expect.anything(),
+        'users',
+        'org-1',
+      );
+      expect(prismaMock.organizationUser.delete).not.toHaveBeenCalled();
+    });
+
+    it('allows removing an ADMIN when another ADMIN remains (S15)', async () => {
+      prismaMock.organizationUser.findFirst.mockResolvedValue({
+        id: 'ou-2',
+        userId: 'user-2',
+        organizationId: 'org-1',
+        role: OrgRole.ADMIN,
+        isPrimaryOwner: false,
+      });
+      prismaMock.organizationUser.count.mockResolvedValue(2);
+      prismaMock.organizationUser.delete.mockResolvedValue({
+        id: 'ou-2',
+      });
+
+      const result = await service.removeOrganizationMember('org-1', 'user-2');
+
+      expect(prismaMock.organizationUser.delete).toHaveBeenCalledWith(
+        expect.objectContaining({ where: { id: 'ou-2' } }),
+      );
+      expect(result.success).toBe(true);
+    });
+
+    it('rejects removing a member who became the last ADMIN after the unlocked read (S15)', async () => {
+      prismaMock.organizationUser.findFirst
+        .mockResolvedValueOnce({
+          id: 'ou-2',
+          userId: 'user-2',
+          organizationId: 'org-1',
+          role: OrgRole.CASHIER,
+          isPrimaryOwner: false,
+        })
+        .mockResolvedValueOnce({
+          id: 'ou-2',
+          userId: 'user-2',
+          organizationId: 'org-1',
+          role: OrgRole.ADMIN,
+          isPrimaryOwner: false,
+        });
+      prismaMock.organizationUser.count.mockResolvedValue(1);
+
+      await expect(
+        service.removeOrganizationMember('org-1', 'user-2'),
+      ).rejects.toThrow('Cannot remove the last admin of an organization');
+
+      expect(prismaMock.organizationUser.delete).not.toHaveBeenCalled();
     });
 
     it('throws BadRequestException when removing primary owner', async () => {
@@ -1502,6 +2108,7 @@ describe('AdminService', () => {
     it('records activation without disturbing any other settings key', async () => {
       prismaMock.organization.findUnique.mockResolvedValue({
         id: 'org-1',
+        plan: PlanType.PRO,
         settingsVersion: 4,
         settings: {
           printHeader: 'Mi Negocio',
@@ -1540,6 +2147,7 @@ describe('AdminService', () => {
     it('never creates or updates a fiscal document and records no issuance facts', async () => {
       prismaMock.organization.findUnique.mockResolvedValue({
         id: 'org-1',
+        plan: PlanType.PRO,
         settingsVersion: 0,
         settings: {},
       });
@@ -1588,6 +2196,7 @@ describe('AdminService', () => {
     it('answers 409 when the settings changed concurrently', async () => {
       prismaMock.organization.findUnique.mockResolvedValue({
         id: 'org-1',
+        plan: PlanType.PRO,
         settingsVersion: 7,
         settings: {},
       });
@@ -1601,6 +2210,7 @@ describe('AdminService', () => {
     it('starts from an empty blob when the persisted settings are unusable', async () => {
       prismaMock.organization.findUnique.mockResolvedValue({
         id: 'org-1',
+        plan: PlanType.PRO,
         settingsVersion: 0,
         settings: 'not-an-object',
       });
@@ -1611,6 +2221,48 @@ describe('AdminService', () => {
       expect(writtenSettings()).toEqual({
         electronicInvoicing: { enabled: true },
       });
+    });
+
+    it('rejects activation on a BASIC organization with the plan-feature 403 and writes nothing (S10)', async () => {
+      prismaMock.organization.findUnique.mockResolvedValue({
+        id: 'org-1',
+        plan: PlanType.BASIC,
+        settingsVersion: 3,
+        settings: { printHeader: 'Mi Negocio' },
+      });
+
+      let error: unknown;
+      try {
+        await service.updateElectronicInvoicing('org-1', { enabled: true });
+      } catch (caught) {
+        error = caught;
+      }
+
+      expect(error).toBeInstanceOf(ForbiddenException);
+      expect((error as ForbiddenException).getResponse()).toMatchObject({
+        feature: 'electronicInvoicing',
+        plan: 'BASIC',
+        exceeded: true,
+      });
+      // Rejected input leaves the stored setting unchanged.
+      expect(prismaMock.organization.updateMany).not.toHaveBeenCalled();
+    });
+
+    it('still deactivates on a BASIC organization (S10)', async () => {
+      prismaMock.organization.findUnique.mockResolvedValue({
+        id: 'org-1',
+        plan: PlanType.BASIC,
+        settingsVersion: 1,
+        settings: { electronicInvoicing: { enabled: true } },
+      });
+      prismaMock.organization.updateMany.mockResolvedValue({ count: 1 });
+
+      const result = await service.updateElectronicInvoicing('org-1', {
+        enabled: false,
+      });
+
+      expect(result.electronicInvoicing.enabled).toBe(false);
+      expect(writtenSettings().electronicInvoicing).toEqual({ enabled: false });
     });
 
     it('refuses a non-boolean flag before touching the database', async () => {

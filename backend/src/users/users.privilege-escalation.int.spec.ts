@@ -42,7 +42,10 @@ describe('UsersService — privilege escalation guardrails (SEC-001, S8 b/c)', (
     }) as unknown as RequestUser;
 
   beforeAll(async () => {
-    const planLimitServiceStub = { invalidateCache: jest.fn() };
+    const planLimitServiceStub = {
+      assertCanCreateWithinTx: jest.fn().mockResolvedValue(undefined),
+      invalidateCache: jest.fn(),
+    };
     const authServiceStub = {
       revokeUserTokens: jest.fn().mockResolvedValue({ id: 'stub' }),
     };

@@ -400,6 +400,23 @@ function aggregateCashPayments(
   };
 }
 
+// S49.1: payment rows keep what was handed over, so the money that stayed in
+// cash is those rows minus the change of their sales.
+function withoutChange<
+  Group extends { method: string; _sum: { amount: Prisma.Decimal | null } },
+>(groups: Group[], change: Prisma.Decimal) {
+  return groups.map((group) =>
+    group.method === 'CASH'
+      ? {
+          ...group,
+          _sum: {
+            amount: new Prisma.Decimal(group._sum.amount ?? 0).sub(change),
+          },
+        }
+      : group,
+  );
+}
+
 // Maps payment.groupBy rows (D7 — S5 perf-refactor #98) to the aggregateCashPayments
 // shape; group order is the query's explicit `orderBy: { method: 'asc' }` (decision obs #411).
 function aggregatePaymentGroups(
@@ -658,19 +675,21 @@ export class ReportsService {
     // Payroll cash is stored as a DATE, so it needs the DATE-column window of the
     // same Bogotá days instead of the timestamp window used by the other reads.
     const payrollCashDayWindow = buildDateOnlyWindow(period.current);
+    const collected = {
+      organizationId: orgId,
+      createdAt: period.current,
+      sale: { status: 'COMPLETED' as const },
+    };
     const [
       paymentGroups,
       expensePayments,
       payrollCashOutflows,
       payrollCashReturns,
+      cashChange,
     ] = await Promise.all([
       this.prisma.payment.groupBy({
         by: ['method'],
-        where: {
-          organizationId: orgId,
-          createdAt: period.current,
-          sale: { status: 'COMPLETED' },
-        },
+        where: collected,
         _sum: { amount: true },
         _count: { method: true },
         orderBy: { method: 'asc' },
@@ -706,9 +725,12 @@ export class ReportsService {
         where: { organizationId: orgId, returnDate: payrollCashDayWindow },
         select: { amount: true, returnMethod: true },
       }),
+      this.getCashChange(collected),
     ]);
 
-    const collections = aggregatePaymentGroups(paymentGroups);
+    const collections = aggregatePaymentGroups(
+      withoutChange(paymentGroups, cashChange),
+    );
     const expensePaymentsByMethod = aggregateCashPayments(
       [...expensePayments, ...payrollCashOutflows],
       payrollCashReturns,
@@ -872,6 +894,48 @@ export class ReportsService {
     ]);
 
     return { financial, cash, inventory };
+  }
+
+  /**
+   * The change handed back out of the cash rows that `where` selects (S49.1):
+   * once per sale, and never more than that sale's own cash, which older sales
+   * accepted before the payment rule can exceed.
+   */
+  private async getCashChange(
+    where: Omit<Prisma.PaymentWhereInput, 'sale'> & {
+      sale: Prisma.SaleWhereInput;
+    },
+  ) {
+    const rows = await this.prisma.payment.findMany({
+      where: {
+        ...where,
+        method: 'CASH',
+        sale: { ...where.sale, change: { gt: 0 } },
+      },
+      select: {
+        saleId: true,
+        amount: true,
+        sale: { select: { change: true } },
+      },
+    });
+
+    const bySale = new Map<
+      string,
+      { cash: Prisma.Decimal; change: Prisma.Decimal }
+    >();
+    for (const row of rows) {
+      const sale = bySale.get(row.saleId) ?? {
+        cash: new Prisma.Decimal(0),
+        change: new Prisma.Decimal(row.sale.change ?? 0),
+      };
+      sale.cash = sale.cash.add(row.amount);
+      bySale.set(row.saleId, sale);
+    }
+
+    return Array.from(bySale.values()).reduce(
+      (sum, { cash, change }) => sum.add(Prisma.Decimal.min(cash, change)),
+      new Prisma.Decimal(0),
+    );
   }
 
   private requireOrganizationId(organizationId: string | undefined): string {
@@ -1223,26 +1287,30 @@ export class ReportsService {
 
     const dateFilter = buildDateFilter(startDate, endDate);
 
-    const paymentGroups = await this.prisma.payment.groupBy({
-      by: ['method'],
-      where: {
-        sale: {
-          // A partially returned sale really collected this money: the system
-          // records no refund row for it, so netting the return out of the
-          // payment method would invent a refund that never happened (S5.5).
-          status: { in: ['COMPLETED', 'RETURNED_PARTIAL'] },
-          ...(organizationId ? { organizationId } : ({} as any)),
-          ...(dateFilter && { createdAt: dateFilter }),
-          ...saleOriginFilter(locationId),
-        },
+    const collected = {
+      sale: {
+        // A partially returned sale really collected this money: the system
+        // records no refund row for it, so netting the return out of the
+        // payment method would invent a refund that never happened (S5.5).
+        status: { in: ['COMPLETED' as const, 'RETURNED_PARTIAL' as const] },
+        ...(organizationId ? { organizationId } : ({} as any)),
+        ...(dateFilter && { createdAt: dateFilter }),
+        ...saleOriginFilter(locationId),
       },
-      _sum: { amount: true },
-      _count: { method: true },
-      orderBy: { method: 'asc' },
-    });
+    };
+    const [paymentGroups, cashChange] = await Promise.all([
+      this.prisma.payment.groupBy({
+        by: ['method'],
+        where: collected,
+        _sum: { amount: true },
+        _count: { method: true },
+        orderBy: { method: 'asc' },
+      }),
+      this.getCashChange(collected),
+    ]);
 
     return {
-      data: paymentGroups.map((group) => ({
+      data: withoutChange(paymentGroups, cashChange).map((group) => ({
         paymentMethod: group.method,
         total: Number(group._sum.amount ?? 0),
         subtotal: Number(group._sum.amount ?? 0),

@@ -6,6 +6,7 @@ import { LocationsService } from '../locations/locations.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { ProductsController } from './products.controller';
 import { ProductsService } from './products.service';
+import { createAlwaysAllowPlanLimitStub } from '../testing/plan-limit-stub';
 
 /**
  * T3f — the POS reads one site (real PostgreSQL).
@@ -86,9 +87,12 @@ const USER_SHAPE = { tokenVersion: 0, isSuperAdmin: false } as const;
       products = new ProductsService(
         prismaService,
         { uploadImage: jest.fn() } as never,
-        { invalidateCache: jest.fn() } as never,
+        createAlwaysAllowPlanLimitStub(),
       );
-      locations = new LocationsService(prismaService);
+      locations = new LocationsService(
+        prismaService,
+        createAlwaysAllowPlanLimitStub(),
+      );
       controller = new ProductsController(products, locations);
 
       const unique = `${label}-${randomUUID()}`;

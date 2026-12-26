@@ -206,3 +206,13 @@ describe("per-user site assignment", () => {
     expect(onClose).not.toHaveBeenCalled();
   });
 });
+
+describe("site rows of the assignment dialog (S31, S35)", () => {
+  it("shows the site name whole and its type in a neutral badge", () => {
+    render(<SiteAssignmentModal isOpen onClose={vi.fn()} user={cashier} />);
+
+    expect(screen.getByText("Bodega norte")).not.toHaveClass("truncate");
+    expect(screen.getByText("Bodega norte")).toHaveClass("break-words");
+    expect(screen.getByText("Bodega")).not.toHaveClass("text-info-text");
+  });
+});

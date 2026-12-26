@@ -40,8 +40,11 @@ import { PLAN_LIMITS } from '../plan-limits/plan-limits.constants';
 import { ReceiptsService } from '../receipts/receipts.service';
 import { emitFiscalDocumentForSale } from '../electronic-invoicing/fiscal-emission';
 import { voidSaleFiscalDocument } from '../electronic-invoicing/fiscal-document.service';
-import { isElectronicInvoicingActive } from '../settings/schema';
-import { resolveWritableSiteWithin } from '../locations/authorized-site';
+import { isElectronicInvoicingActiveForPlan } from '../settings/schema';
+import {
+  assertOperationalSiteWithin,
+  resolveWritableSiteWithin,
+} from '../locations/authorized-site';
 import {
   applySiteStockDelta,
   resolveDefaultSiteWithin,
@@ -59,6 +62,16 @@ function withFinancedFlag<
   const { posLoanSaleIntent, ...rest } = sale;
   return { ...rest, financed: Boolean(posLoanSaleIntent) };
 }
+
+/**
+ * The one refusal for every named-register precondition in `create` (S13):
+ * the register is missing, inactive, or belongs to another site, or the
+ * origin-site row cannot be re-read. The causes stay distinct in the code
+ * below, but the message is deliberately unified — clients and tests depend
+ * on this exact text, so do not split it per cause.
+ */
+const SALE_REGISTER_NOT_ACTIVE_AT_SALE_SITE =
+  'La caja indicada no está activa en la sede de la venta';
 
 /** The stored origin selection shared by the sale list and detail reads. */
 const originSiteSelect = {
@@ -102,6 +115,9 @@ function saleRequestKeyHash(dto: CreateSaleDto, userId: string): string | null {
     userId,
     requestKey: dto.requestKey,
     customerId: dto.customerId ?? null,
+    // The register stays out of the identity, like the site: the POS derives
+    // it from live context, so a retry after a lost response may name another
+    // register and must still replay the first sale instead of selling twice.
     discountAmount: money(dto.discountAmount ?? 0),
     items: items.map((item) => ({
       productId: item.productId,
@@ -291,7 +307,11 @@ export class SalesService {
       discountAmount = 0,
       payments: requestedPayments,
       locationId,
+      cashRegisterId: requestedCashRegisterId,
     } = createSaleDto;
+    // B1: the DTO strips a null register to omitted, but a direct caller may
+    // still send one; null names no register, exactly like omission.
+    const cashRegisterId = requestedCashRegisterId ?? undefined;
 
     if (items.length === 0) {
       throw new BadRequestException('Sale must have at least one item');
@@ -469,11 +489,10 @@ export class SalesService {
     }
 
     // An overpaid sale hands money back, and change only leaves the drawer as
-    // cash: a card or a transfer can never return it. On a positive total every
-    // tender must also be needed. A tender that can be dropped while the rest
-    // covers the total would create an artificial overpayment (S3: cash 112.931 plus a
-    // 100.000 transfer on a 112.931 total used to be accepted as a 212.931
-    // payment). Change is the overpaid amount itself, in cents.
+    // cash: a card or a transfer can never return it. So on a positive total
+    // card and transfer together must stay below it (S49): if they already
+    // cover it, the cash is left over. A tender of zero next to change is
+    // refused too. Change is the overpaid amount itself, in cents.
     const overpaidCents = paidCents - totalCents;
     if (overpaidCents > 0) {
       if (!payments.some((p) => p.method === 'CASH')) {
@@ -481,9 +500,15 @@ export class SalesService {
           `Change (${overpaidCents / 100}) can only be handed back in cash: card and transfer payments never return change`,
         );
       }
+      const nonCashCents = payments.reduce(
+        (sum, p) => (p.method === 'CASH' ? sum : sum + p.cents),
+        0,
+      );
       // With nothing to collect (SEC-015), only cash may be handed back.
       const unneeded = payments.find((p) =>
-        totalCents > 0 ? p.cents <= overpaidCents : p.method !== 'CASH',
+        totalCents > 0
+          ? p.cents === 0 || (p.method === 'CASH' && nonCashCents >= totalCents)
+          : p.method !== 'CASH',
       );
       if (unneeded) {
         throw new BadRequestException(
@@ -520,6 +545,12 @@ export class SalesService {
           // transaction whether the request names it or the organization
           // default is implied. S3 applies the same grant to both: omitting the
           // field does not widen anyone's access.
+          //
+          // Operational check #1 — applies to every sale, named register or
+          // not: for an authenticated actor `resolveSaleLocation` goes through
+          // `resolveWritableSiteWithin`, which asserts the origin operates.
+          // Unnamed-register sales rely on this check alone; the legacy
+          // actor-less path skips it (see check #2).
           const origin = await this.resolveSaleLocation(
             tx,
             user,
@@ -527,6 +558,41 @@ export class SalesService {
             organizationId,
             locationId,
           );
+          // S13, named registers only: the register must exist in this
+          // organization, be active, and belong to the sale's site, and that
+          // site must operate now. Any mismatch rejects the whole sale
+          // before anything is written.
+          if (cashRegisterId !== undefined) {
+            const register = await tx.cashRegister.findFirst({
+              where: { id: cashRegisterId, organizationId },
+              select: { locationId: true, active: true },
+            });
+            // Precondition: a usable register at the origin site. Missing,
+            // inactive and wrong-site all refuse with the one shared message.
+            const registerAtOrigin =
+              register?.active === true &&
+              register.locationId === origin.locationId;
+            if (!registerAtOrigin) {
+              throw new BadRequestException(
+                SALE_REGISTER_NOT_ACTIVE_AT_SALE_SITE,
+              );
+            }
+            // Operational check #2: re-read the origin site and assert it
+            // operational. For an authenticated actor check #1 already did,
+            // but the actor-less legacy path skipped it, so a named-register
+            // sale still gets the assertion here; a vanished site row refuses
+            // with the same shared message.
+            const originSite = await tx.location.findFirst({
+              where: { id: origin.locationId, organizationId },
+              select: { active: true, isDefault: true },
+            });
+            if (!originSite) {
+              throw new BadRequestException(
+                SALE_REGISTER_NOT_ACTIVE_AT_SALE_SITE,
+              );
+            }
+            await assertOperationalSiteWithin(tx, organizationId, originSite);
+          }
           const { number: saleNumber } = await this.sequenceService.nextNumber(
             tx,
             organizationId,
@@ -552,6 +618,8 @@ export class SalesService {
               status: 'COMPLETED',
               userId,
               organizationId,
+              // S13: the register the till charged at; null when none was named.
+              cashRegisterId: cashRegisterId ?? null,
               // SEC-014: the idempotency digest travels with the sale it
               // identifies, written in the same transaction.
               requestKeyHash,
@@ -702,10 +770,15 @@ export class SalesService {
           // discount.
           const activation = await tx.organization.findFirst({
             where: { id: organizationId },
-            select: { settings: true },
+            select: { settings: true, plan: true },
           });
           if (
-            isElectronicInvoicingActive(activation?.settings) &&
+            // Spec S10: a BASIC organization with a stored `on` flag behaves
+            // as not activated — no reconciliation refusal, no document.
+            isElectronicInvoicingActiveForPlan(
+              activation?.settings,
+              activation?.plan,
+            ) &&
             !saleLinesReconcile(saleItems, {
               lineExtensionAmount: subtotal,
               taxAmount: totalTax,
@@ -814,6 +887,7 @@ export class SalesService {
     userId: string,
     organizationId: string,
     locationId?: string,
+    options: { allowNonOperational?: boolean } = {},
   ) {
     // The explicit site, else the organization default: both are the site the
     // sale writes to, so both take the same authorization. Omitting the field
@@ -836,6 +910,7 @@ export class SalesService {
     // a warehouse is not a till.
     return resolveWritableSiteWithin(tx, user, siteId, {
       requireStore: true,
+      allowNonOperational: options.allowNonOperational,
     });
   }
 
@@ -1090,12 +1165,18 @@ export class SalesService {
       const locationId = existingSale.originSite?.locationId;
       await this.prisma.$transaction(async (tx) => {
         if (locationId !== undefined) {
+          // L11: cancelling restores the stock the sale took from its origin
+          // site, so it is an undo leg like a transfer cancellation: the
+          // origin may have become non-operational since the sale, and that
+          // must not strand the money and stock. Authorization and the
+          // store rule still apply; only the operational gate is skipped.
           await this.resolveSaleLocation(
             tx,
             user,
             userId,
             organizationId,
             locationId,
+            { allowNonOperational: true },
           );
         }
         // Sale has no version column. Claim its expected state before effects;

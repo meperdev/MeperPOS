@@ -16,6 +16,7 @@ import {
   type WhatsAppEventPayload,
 } from './whatsapp-ingestion.service';
 import { WhatsAppIdentityService } from './whatsapp-identity.service';
+import { isPlanFeatureAvailable } from '../settings/plan-features';
 import {
   WHATSAPP_TEXT_SENDER,
   WHATSAPP_LID_RESOLVER,
@@ -29,6 +30,12 @@ export type WhatsAppDispatch =
   | { status: 'unknown_session' }
   | { status: 'unsupported_event' }
   | { status: 'ignored_non_conversational' }
+  /**
+   * The commercial channel belongs to a BASIC organization: WhatsApp is
+   * PRO-only (spec S10), so the event is dropped before any receipt or
+   * ingestion — nothing is written for a plan that does not include it.
+   */
+  | { status: 'ignored_plan_not_allowed' }
   /**
    * The central channel received a chat it cannot identify as a telephone
    * number (WAHA's opaque `@lid` privacy identifier). Nothing was linked, read,
@@ -105,6 +112,23 @@ export class WhatsAppEventsService {
 
     const route: WhatsAppRoute =
       connection.channel === 'COMMERCIAL' ? 'commercial' : 'intelligence';
+
+    // Spec S10: inbound commercial traffic is PRO-only. The gate sits
+    // before the receipt and the transaction, so a BASIC organization's
+    // events are neither deduplicated nor stored. The central channel
+    // has no organization and is never gated here.
+    if (route === 'commercial') {
+      const plan = connection.organizationId
+        ? await this.connections.organizationPlan(connection.organizationId)
+        : null;
+      if (!isPlanFeatureAvailable(plan, 'whatsapp')) {
+        this.logger.warn({
+          event: 'whatsapp_event',
+          outcome: 'plan_not_allowed',
+        });
+        return { status: 'ignored_plan_not_allowed' };
+      }
+    }
 
     if (!SUPPORTED_EVENTS.has(eventType)) {
       return { status: 'unsupported_event' };

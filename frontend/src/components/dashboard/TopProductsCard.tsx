@@ -2,6 +2,7 @@
 
 import { useTopSellingProducts } from "@/hooks/useReports";
 import { ErrorState } from "@/components/ui/ErrorState";
+import { formatCurrency } from "@/lib/utils";
 
 /** The endpoint caps at five; the card never asks for more than it renders. */
 const TOP_PRODUCTS_LIMIT = 5;
@@ -9,7 +10,7 @@ const TOP_PRODUCTS_LIMIT = 5;
 /**
  * Ranked list of the best-selling products for the selected window. The
  * `top-selling` endpoint returns no image, so this renders a text-only ranking:
- * rank, product name and quantity sold.
+ * rank, product name, units sold and the sales amount the server orders by.
  */
 export function TopProductsCard({
   startDate,
@@ -46,7 +47,7 @@ export function TopProductsCard({
         </div>
       ) : isError ? (
         <ErrorState
-          className="mt-3 min-h-0 py-4 shadow-none"
+          className="mt-3 min-h-0 border-0 py-4 shadow-none"
           message="No pudimos cargar los productos más vendidos."
           retryLabel="Reintentar"
           onRetry={() => refetch()}
@@ -69,14 +70,20 @@ export function TopProductsCard({
               >
                 {index + 1}
               </span>
-              <span className="min-w-0 flex-1 truncate font-medium text-foreground">
+              <span
+                className="min-w-0 flex-1 truncate font-medium text-foreground"
+                title={product.productName}
+              >
                 {product.productName}
               </span>
-              <span className="shrink-0 text-sm font-semibold text-foreground tabular-nums">
-                <span data-testid="top-product-quantity">{product.quantity}</span>
-                <span className="ml-1 font-normal text-muted-foreground">
-                  und.
-                </span>
+              <span className="shrink-0 text-xs text-muted-foreground tabular-nums">
+                <span data-testid="top-product-quantity">{product.quantity}</span> und.
+              </span>
+              <span
+                data-testid="top-product-total"
+                className="shrink-0 text-sm font-semibold text-foreground tabular-nums"
+              >
+                {formatCurrency(product.total)}
               </span>
             </li>
           ))}

@@ -52,6 +52,7 @@ const baseProps = {
   onConfirm: vi.fn(),
   cart: [mockCartItem],
   subtotal: 45000,
+  discountTotal: 0,
   taxAmount: 8550,
   total: 53550,
   selectedMethod: "CASH" as const,
@@ -74,7 +75,7 @@ describe("PaymentConfirmationModal currency output", () => {
     // output with the es-CO no-break space after the symbol.
     expect(screen.getByText(fmtText("45.000"))).toBeInTheDocument(); // Subtotal
     expect(screen.getByText(fmtText("8.550"))).toBeInTheDocument(); // Impuestos
-    expect(screen.getByText(`-${fmtText("0")}`)).toBeInTheDocument(); // Descuentos
+    expect(screen.queryByText("Descuentos")).not.toBeInTheDocument(); // zero: not printed
     expect(screen.getByText(fmtText("53.550"))).toBeInTheDocument(); // Total
     expect(screen.getByText(fmtText("5.000"))).toBeInTheDocument(); // Pagado
     expect(screen.getByText(fmtText("48.550"))).toBeInTheDocument(); // Faltante
@@ -355,19 +356,88 @@ describe("PaymentConfirmationModal change preview — server parity", () => {
     ).toBeEnabled();
   });
 
-  it("disables the confirm and explains a surplus tender the rest already covers", () => {
-    const paymentMethods = [
-      { type: "CASH", amount: 112931 },
-      { type: "TRANSFER", amount: 100000 },
-    ] as PaymentMethod[];
-
+  // S49 replaced the S3/D1 rule: the first row below used to be "Sobra un pago".
+  it.each([
+    {
+      name: "the reported S3/D1 split: exact cash plus a transfer",
+      total: 112931,
+      paymentMethods: [
+        { type: "CASH", amount: 112931 },
+        { type: "TRANSFER", amount: 100000 },
+      ],
+      change: "100.000",
+    },
+    {
+      name: "a card and a bill that covers the total",
+      total: 83300,
+      paymentMethods: [
+        { type: "CARD", amount: 20000 },
+        { type: "CASH", amount: 100000 },
+      ],
+      change: "36.700",
+    },
+    {
+      name: "card plus transfer one cent below the total",
+      total: 83300,
+      paymentMethods: [
+        { type: "CARD", amount: 40000 },
+        { type: "TRANSFER", amount: 43299.99 },
+        { type: "CASH", amount: 83300 },
+      ],
+      change: "83.299,99",
+    },
+    {
+      name: "three methods where the cash alone does not cover the total",
+      total: 83300,
+      paymentMethods: [
+        { type: "CARD", amount: 30000 },
+        { type: "TRANSFER", amount: 10000 },
+        { type: "CASH", amount: 60000 },
+      ],
+      change: "16.700",
+    },
+  ])("gives change for $name (S49)", ({ total, paymentMethods, change }) => {
     render(
       <PaymentConfirmationModal
         {...baseProps}
-        subtotal={112931}
+        subtotal={total}
         taxAmount={0}
-        total={112931}
-        paymentMethods={paymentMethods}
+        total={total}
+        paymentMethods={paymentMethods as PaymentMethod[]}
+      />,
+    );
+
+    expect(
+      screen.getByText("Cambio").parentElement?.textContent,
+    ).toContain(`$\u00A0${change}`);
+    expect(screen.queryByText(/no dan cambio|Sobra un pago/)).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Confirmar pago/i })).toBeEnabled();
+  });
+
+  it.each([
+    {
+      name: "card plus transfer equal the total with cash on top",
+      paymentMethods: [
+        { type: "CARD", amount: 40000 },
+        { type: "TRANSFER", amount: 43300 },
+        { type: "CASH", amount: 1000 },
+      ],
+    },
+    {
+      name: "the card alone exceeds the total",
+      paymentMethods: [
+        { type: "CARD", amount: 90000 },
+        { type: "CASH", amount: 10000 },
+      ],
+    },
+  ])("refuses cash that is left over when $name (S49)", ({ paymentMethods }) => {
+    render(
+      <PaymentConfirmationModal
+        {...baseProps}
+        subtotal={83300}
+        taxAmount={0}
+        total={83300}
+        paymentMethods={paymentMethods as PaymentMethod[]}
       />,
     );
 
@@ -376,9 +446,25 @@ describe("PaymentConfirmationModal change preview — server parity", () => {
     expect(
       screen.getByText("Sobra un pago: con los demás métodos ya se cubre el total"),
     ).toBeInTheDocument();
-    expect(
-      screen.getByRole("button", { name: /Confirmar pago/i }),
-    ).toBeDisabled();
+    expect(screen.getByRole("button", { name: /Confirmar pago/i })).toBeDisabled();
+  });
+
+  it("shows the change as the largest figure after the total (S49)", () => {
+    render(
+      <PaymentConfirmationModal
+        {...baseProps}
+        subtotal={83300}
+        taxAmount={0}
+        total={83300}
+        paymentMethods={[{ type: "CASH", amount: 100000 }]}
+      />,
+    );
+
+    expect(screen.getByText("Total").parentElement).toHaveClass("text-2xl");
+    expect(screen.getByText("Cambio").parentElement).toHaveClass(
+      "text-xl",
+      "bg-success-text/10",
+    );
   });
 
   it("disables the confirm when only a card overpays, since cards give no change", () => {
@@ -496,5 +582,54 @@ describe("PaymentConfirmationModal change preview — server parity", () => {
     expect(
       screen.getByRole("button", { name: /Confirmar pago/i }),
     ).toBeDisabled();
+  });
+});
+
+describe("PaymentConfirmationModal summary adds up (S33)", () => {
+  const summaryRows = () => {
+    const box = screen.getByText("Total").parentElement!.parentElement!;
+    return Array.from(box.children).map((row) =>
+      Array.from(row.children).map((cell) => cell.textContent!.replace(/\u00A0/g, " ")),
+    );
+  };
+
+  it("lists subtotal, minus discounts, plus taxes, equals the total", () => {
+    render(
+      <PaymentConfirmationModal
+        {...baseProps}
+        subtotal={10005}
+        discountTotal={1601.25}
+        taxAmount={1596.71}
+        total={10000.46}
+      />,
+    );
+
+    expect(summaryRows().slice(0, 4)).toEqual([
+      ["Subtotal", "$ 10.005"],
+      ["Descuentos", "-$ 1.601,25"],
+      ["Impuestos", "$ 1.596,71"],
+      ["Total", "$ 10.000,46"],
+    ]);
+  });
+
+  it("does not print a line that is zero", () => {
+    render(
+      <PaymentConfirmationModal
+        {...baseProps}
+        subtotal={0}
+        taxAmount={0}
+        total={0}
+        paymentMethods={[{ type: "CASH", amount: 0 }]}
+      />,
+    );
+
+    expect(summaryRows()).toEqual([["Total", "$ 0"]]);
+  });
+
+  it("keeps a single primary action: confirming the payment", () => {
+    render(<PaymentConfirmationModal {...baseProps} />);
+
+    expect(screen.getByRole("button", { name: /Completar con efectivo/ }).className).not.toContain("bg-primary ");
+    expect(screen.getByRole("button", { name: /Confirmar pago/ }).className).toContain("bg-primary ");
   });
 });

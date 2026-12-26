@@ -38,8 +38,8 @@ vi.mock("@/contexts/ToastContext", () => ({
   useToast: () => ({ success: toastSuccess, error: toastError }),
 }));
 vi.mock("@/components/ui/Modal", () => ({
-  Modal: ({ isOpen, children }: { isOpen: boolean; children: ReactNode }) =>
-    isOpen ? <div role="dialog" aria-label="Editar producto">{children}</div> : null,
+  Modal: ({ isOpen, children, footer }: { isOpen: boolean; children: ReactNode; footer?: ReactNode }) =>
+    isOpen ? <div role="dialog" aria-label="Editar producto">{children}{footer}</div> : null,
 }));
 vi.mock("@/components/ui/ConfirmDialog", () => ({ ConfirmDialog: () => null }));
 vi.mock("@/components/products/ProductCard", () => ({

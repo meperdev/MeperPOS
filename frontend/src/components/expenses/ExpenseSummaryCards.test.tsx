@@ -406,6 +406,41 @@ describe("ExpenseSummaryCards", () => {
     expect(within(region).getAllByRole("listitem")).toHaveLength(1);
   });
 
+  it("shows the failure with a retry instead of loading forever (S21)", () => {
+    const onRetry = vi.fn();
+    render(
+      <ExpenseSummaryCards
+        month="2026-11"
+        errorMessage="No se pudo cargar el resumen del mes"
+        onRetry={onRetry}
+      />,
+    );
+
+    const region = summaryRegion();
+    expect(region).not.toHaveAttribute("aria-busy");
+    expect(within(region).getByRole("alert")).toHaveTextContent(
+      "No se pudo cargar el resumen del mes",
+    );
+    expect(within(region).queryByText(/\$/)).toBeNull();
+
+    fireEvent.click(within(region).getByRole("button", { name: "Reintentar" }));
+    expect(onRetry).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps the figures it already has when a refresh fails", () => {
+    render(
+      <ExpenseSummaryCards
+        month="2026-11"
+        summary={summary}
+        errorMessage="No se pudo cargar el resumen del mes"
+        onRetry={vi.fn()}
+      />,
+    );
+
+    expect(within(summaryRegion()).getByText(/3\.420\.000/)).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
   it("holds a quiet placeholder instead of a zero total while the summary loads", () => {
     render(<ExpenseSummaryCards month="2026-11" />);
 

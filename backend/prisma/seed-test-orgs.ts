@@ -403,9 +403,27 @@ async function createOrganization(
     });
   }
 
+  // S13: registers belong to a site — the seeded ones live on the default
+  // site, with the first as that site's default register.
+  const defaultLocation = plan.organization.locations.find(
+    (location) => location.isDefault,
+  );
+  const defaultLocationId = defaultLocation
+    ? locationIds.get(defaultLocation.name)
+    : undefined;
+  if (!defaultLocationId) {
+    throw new Error(
+      `Plan for ${plan.organization.slug} has no default location for its cash registers`,
+    );
+  }
   for (const [index, name] of plan.organization.cashRegisters.entries()) {
     await tx.cashRegister.create({
-      data: { organizationId, name, isDefault: index === 0 },
+      data: {
+        organizationId,
+        locationId: defaultLocationId,
+        name,
+        isDefault: index === 0,
+      },
     });
     counts.cashRegisters += 1;
   }
@@ -1715,6 +1733,7 @@ const LIMIT_TYPES = [
   'products',
   'customers',
   'cashRegisters',
+  'locations',
 ] as const;
 
 async function verifyOrganization(
@@ -1812,12 +1831,14 @@ async function verifyOrganization(
     products,
     customers,
     cashRegisters,
+    locations,
   };
   const limitByType: Record<(typeof LIMIT_TYPES)[number], number> = {
     users: limits.maxUsers,
     products: limits.maxProducts,
     customers: limits.maxCustomers,
     cashRegisters: limits.maxCashRegisters,
+    locations: limits.maxLocations,
   };
   for (const type of LIMIT_TYPES) {
     const limit = limitByType[type];

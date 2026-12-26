@@ -1,6 +1,11 @@
 "use client";
 
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  useInfiniteQuery,
+  useMutation,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
 import { api, type PosRequestScope } from "@/lib/api";
 import { getBogotaDateInputValue } from "@/lib/utils";
 import type {
@@ -112,6 +117,38 @@ export function useLoanHistory(id: string) {
       api
         .get<LoanPage<LoanHistoryEvent>>(`/loans/${id}/history`)
         .then((res) => res.data),
+    enabled: !!id,
+  });
+}
+
+/** The most events the history endpoint returns per request. */
+const HISTORY_PAGE_SIZE = 100;
+
+/**
+ * A loan's events, newest first. The endpoint only serves them oldest first, so
+ * the newest ones sit on its last page: the first read walks to it, and each
+ * `fetchNextPage` goes one page back towards the oldest.
+ */
+export function useLoanHistoryNewestFirst(id: string) {
+  const read = (page: number) =>
+    api
+      .get<LoanPage<LoanHistoryEvent>>(`/loans/${id}/history`, {
+        page,
+        limit: HISTORY_PAGE_SIZE,
+      })
+      .then((res) => res.data);
+
+  return useInfiniteQuery({
+    queryKey: ["loan-history", id, "newest-first"],
+    initialPageParam: null as number | null,
+    queryFn: async ({ pageParam }) => {
+      if (pageParam !== null) return read(pageParam);
+      const first = await read(1);
+      return first.totalPages > 1 ? read(first.totalPages) : first;
+    },
+    getNextPageParam: (oldest) =>
+      oldest.page > 1 ? oldest.page - 1 : undefined,
+    select: ({ pages }) => pages.flatMap((page) => [...page.data].reverse()),
     enabled: !!id,
   });
 }

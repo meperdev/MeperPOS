@@ -140,6 +140,8 @@ function setup(
     organizationActive?: boolean;
     /** Organization lifecycle status; SUSPENDED blocks the channel's only write. */
     organizationStatus?: string;
+    /** Organization plan; defaults to PRO (spec S10 gates WhatsApp to PRO). */
+    plan?: string;
   } = {},
 ) {
   const identities = options.identities ?? [];
@@ -198,7 +200,10 @@ function setup(
         ({ where }: { where: { id: string; active?: boolean } }) =>
           options.organizationActive === false || where.active !== true
             ? null
-            : { status: options.organizationStatus ?? 'ACTIVE' },
+            : {
+                status: options.organizationStatus ?? 'ACTIVE',
+                plan: options.plan ?? 'PRO',
+              },
       ),
       update: forbidden('organization.update'),
       updateMany: forbidden('organization.updateMany'),
@@ -473,6 +478,26 @@ describe('WhatsAppAdminService', () => {
       await expect(service.authorize(PHONE)).resolves.toEqual({
         status: 'forbidden',
       });
+    });
+
+    // Spec S10: the assistant is PRO-only. A verified administrator of a
+    // BASIC organization is refused like any other stranger, and no report
+    // is ever generated for her.
+    it('refuses a verified administrator of a BASIC organization as forbidden (S10)', async () => {
+      const { service, reports } = setup({
+        identities: [verifiedIdentity()],
+        memberships: [membership('ADMIN')],
+        plan: 'BASIC',
+      });
+      const generate = reports.generate;
+
+      const context = await service.authorize(PHONE);
+      expect(context).toEqual({ status: 'forbidden' });
+      await expect(service.answer(context, 'resumen')).resolves.toEqual({
+        status: 'refused',
+        reason: 'forbidden',
+      });
+      expect(generate).not.toHaveBeenCalled();
     });
 
     it('keeps the read tools for a suspended organization but refuses the document', async () => {

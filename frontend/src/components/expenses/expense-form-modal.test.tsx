@@ -257,6 +257,20 @@ describe("ExpenseFormModal", () => {
     vi.unstubAllGlobals();
   });
 
+  it.each(["new", "edit"])("gives the receipt the whole column and the height left (%s)", (mode) => {
+    renderModal(
+      <ExpenseFormModal isOpen onClose={vi.fn()} expense={mode === "edit" ? makeExpense() : null} />,
+    );
+
+    const upload = screen.getByRole("button", { name: /Seleccionar imagen/ });
+    expect(upload).toHaveClass("min-h-48", "w-full", "flex-1");
+    expect(upload.parentElement).toHaveClass("flex", "flex-1", "flex-col");
+    const block = upload.parentElement!.parentElement!;
+    expect(block).toHaveClass("flex", "flex-1", "flex-col");
+    expect(block.className).not.toMatch(/max-w-/);
+    expect(block.parentElement).toHaveClass("flex", "flex-col");
+  });
+
   it("submits a create payload with the inline first payment", async () => {
     const user = userEvent.setup();
 

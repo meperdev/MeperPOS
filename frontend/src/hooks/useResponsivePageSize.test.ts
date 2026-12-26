@@ -320,6 +320,32 @@ describe("useResponsivePageSize with a fixed row height", () => {
   });
 });
 
+describe("useResponsivePageSize gives whole rows of cards", () => {
+  // 1120px of 256px tracks and 16px gaps: 4 columns.
+  const collection = { minCardWidth: 256, rowHeight: 248, min: 9 };
+
+  it("rounds the floor up to a whole row (9 cards over 4 columns)", () => {
+    setViewportHeight(844);
+    const scene = mountScene({ width: 1120, top: 240, cardHeight: 248, footerHeight: 64 });
+    const { result } = renderPageSize(scene, collection);
+
+    settle();
+
+    expect(result.current).toMatchObject({ pageSize: 12, columns: 4 });
+  });
+
+  it("rounds down when a whole row more would pass the maximum", () => {
+    // 2432px -> 9 columns; 12 rows fit, 108 clamps to 100, and 99 is the last whole row.
+    setViewportHeight(3600);
+    const scene = mountScene({ width: 2432, top: 300, cardHeight: 248, footerHeight: 64 });
+    const { result } = renderPageSize(scene, collection);
+
+    settle();
+
+    expect(result.current).toMatchObject({ pageSize: 99, columns: 9 });
+  });
+});
+
 /**
  * jsdom has no ResizeObserver. The hook must keep working without one, so this
  * stub only proves the container subscription path is wired.
@@ -396,6 +422,23 @@ describe("useResponsivePageSize in table view", () => {
     expect(result.current.pageSize).toBe(10);
   });
 
+  it("leaves the page's own bottom padding free, so a full table never scrolls the page", () => {
+    // Without the padding 620px fit 10 rows; 32px less leave room for 9.
+    setViewportHeight(1000);
+    const scene = mountTable({ top: 260, headerHeight: 40, rowHeight: 61, footerHeight: 64 });
+    const main = document.createElement("main");
+    main.style.paddingBottom = "32px";
+    document.body.append(main);
+    main.append(scene.wrapper, scene.footer);
+    const { result } = renderHook(() => useResponsivePageSize(optionsFor(null, { enabled: false })));
+    act(() => {
+      result.current.tableRef(scene.wrapper);
+      result.current.footerRef(scene.footer);
+    });
+    settle();
+    expect(result.current.pageSize).toBe(9);
+  });
+
   it("shrinks on a short viewport instead of keeping the fixed page", () => {
     setViewportHeight(800);
     // 800 - 260 - 64 - 16 - 40 = 420 -> 6 rows of 61px.
@@ -458,5 +501,50 @@ describe("useResponsivePageSize in table view", () => {
     });
     settle();
     expect(result.current.pageSize).toBe(6);
+  });
+
+  it("keeps one page size while the rows of each page differ in height", () => {
+    // Inventory at 1024px: 61px rows on one page, 85px ones on the next. Sizing
+    // from the first row changed `limit` on every page turn, the page was
+    // remapped, and "Siguiente" never got past page 2.
+    setViewportHeight(1000);
+    const scene = mountTable({ top: 260, headerHeight: 40, rowHeight: 61, footerHeight: 64 });
+    const { result } = renderHook(() => useResponsivePageSize(optionsFor(null, { enabled: false })));
+    const showRows = (...heights: number[]) => {
+      const body = scene.wrapper.querySelector("tbody")!;
+      body.replaceChildren(
+        ...heights.map((height) => {
+          const row = document.createElement("tr");
+          row.getBoundingClientRect = rect({ width: 1200, top: 300, height });
+          return row;
+        }),
+      );
+      act(() => result.current.tableRef(null));
+      act(() => result.current.tableRef(scene.wrapper));
+      settle();
+      return result.current.pageSize;
+    };
+    act(() => result.current.footerRef(scene.footer));
+
+    // 620px: 10 rows of 61px, or 7 of the tallest, wherever it sits in the page.
+    expect(showRows(61, 61)).toBe(10);
+    expect(showRows(61, 85)).toBe(7);
+    expect(showRows(61, 61)).toBe(7);
+  });
+
+  it("does not take the message row of an empty table for a tall row", () => {
+    setViewportHeight(1000);
+    const scene = mountTable({ top: 260, headerHeight: 40, rowHeight: 240, footerHeight: 64 });
+    const message = document.createElement("td");
+    message.colSpan = 5;
+    scene.row.appendChild(message);
+    const { result } = renderHook(() => useResponsivePageSize(optionsFor(null, { enabled: false })));
+    act(() => {
+      result.current.tableRef(scene.wrapper);
+      result.current.footerRef(scene.footer);
+    });
+    settle();
+    // 620px / 53px, the fallback row height.
+    expect(result.current.pageSize).toBe(11);
   });
 });

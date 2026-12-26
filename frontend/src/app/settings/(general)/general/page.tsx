@@ -11,6 +11,7 @@ import {
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
 import { LoadingState } from "@/components/ui/LoadingState";
+import { ErrorState } from "@/components/ui/ErrorState";
 import { InstallAppCard } from "../../_components/InstallAppCard";
 import { SettingsCard } from "../../_components/SettingsCard";
 import { ThemeSelector } from "@/components/ui/ThemeSelector";
@@ -137,7 +138,7 @@ function ReceiptHeaderPreview({
 
 export default function GeneralSettingsPage() {
   const toast = useToast();
-  const { data: settings, isLoading } = useSettings();
+  const { data: settings, isLoading, isError, refetch } = useSettings();
   const uploadLogo = useUploadLogo();
   const updateOrganizationName = useUpdateOrganizationName();
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -154,6 +155,16 @@ export default function GeneralSettingsPage() {
   if (settings && settings !== syncedSettings) {
     setSyncedSettings(settings);
     setName(settings.organization.name ?? "");
+  }
+
+  if (isError && !settings) {
+    return (
+      <ErrorState
+        message="No se pudo cargar la configuración."
+        retryLabel="Reintentar"
+        onRetry={() => void refetch()}
+      />
+    );
   }
 
   if (isLoading || !settings) {

@@ -35,8 +35,18 @@ vi.mock("@/components/layout/DashboardLayout", () => ({
   DashboardLayout: ({ children }: { children: ReactNode }) => <>{children}</>,
 }));
 
+// The list query; the loaded team unless a test overrides it.
+const usersQueryMock = vi.hoisted(() => ({
+  value: null as null | {
+    data?: unknown;
+    isLoading: boolean;
+    isError?: boolean;
+    refetch?: () => void;
+  },
+}));
+
 vi.mock("@/hooks/useUsers", () => ({
-  useUsers: () => ({ data: usersData, isLoading: false }),
+  useUsers: () => usersQueryMock.value ?? { data: usersData, isLoading: false },
   useCreateUser: () => ({ mutateAsync: createUserMock, isPending: false }),
   useUpdateUser: () => ({ mutateAsync: updateUserMock, isPending: false }),
   useDeleteUser: () => ({ mutateAsync: vi.fn(), isPending: false }),
@@ -87,6 +97,61 @@ import UsersPage from "./UsersManagementPage";
 describe("Users list responsive layout", () => {
   afterEach(() => {
     cleanup();
+    usersQueryMock.value = null;
+  });
+
+  it("is its own page with one title and its primary action (S45)", () => {
+    render(<UsersPage />);
+
+    expect(
+      screen.getByRole("heading", { level: 1, name: "Usuarios" }),
+    ).toBeInTheDocument();
+    expect(screen.getAllByRole("heading")).toHaveLength(1);
+    expect(screen.getByText("2 miembros")).toBeInTheDocument();
+    const header = screen.getByRole("heading", { level: 1 }).closest("div.flex-col")!;
+    expect(
+      within(header as HTMLElement).getByRole("button", { name: /Nuevo usuario/ }),
+    ).toBeInTheDocument();
+  });
+
+  it("says a failed request failed and retries it, never an empty team (S36)", async () => {
+    const refetch = vi.fn();
+    usersQueryMock.value = { isLoading: false, isError: true, refetch };
+    const user = userEvent.setup();
+    render(<UsersPage />);
+
+    expect(screen.getByRole("alert")).toHaveTextContent("No se pudo cargar el equipo.");
+    expect(screen.queryByText("No hay usuarios registrados.")).toBeNull();
+    expect(screen.queryByText("0 miembros")).toBeNull();
+
+    await user.click(screen.getByRole("button", { name: "Reintentar" }));
+    expect(refetch).toHaveBeenCalled();
+  });
+
+  it("counts no members while the team is still loading (S31)", () => {
+    usersQueryMock.value = { isLoading: true };
+    render(<UsersPage />);
+
+    expect(screen.getByText("Cargando usuarios…")).toBeInTheDocument();
+    expect(screen.queryByText("0 miembros")).toBeNull();
+  });
+
+  it("keeps the listed team when a later refresh fails (S31)", () => {
+    usersQueryMock.value = { data: usersData, isLoading: false, isError: true };
+    render(<UsersPage />);
+
+    expect(screen.getByText("Caja Uno")).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("shows Inactivo in a neutral tone (S36)", () => {
+    usersQueryMock.value = {
+      data: [{ ...usersData[1]!, active: false }],
+      isLoading: false,
+    };
+    render(<UsersPage />);
+
+    expect(screen.getByText("Inactivo").className).not.toContain("danger");
   });
 
   it("stacks each row until the list container is wide enough, and lets the identity shrink", () => {
@@ -104,7 +169,10 @@ describe("Users list responsive layout", () => {
     const identity = row.firstElementChild!;
     expect(identity.className).toContain("min-w-0");
     expect(identity.className).toContain("flex-1");
-    expect(screen.getByText("Caja Uno").className).toContain("truncate");
+    for (const whole of ["Caja Uno", "cashier@example.com"]) {
+      expect(screen.getByText(whole).className).not.toContain("truncate");
+      expect(screen.getByText(whole).className).toContain("break-words");
+    }
 
     const actions = row.lastElementChild!;
     expect(actions.className).toContain("flex-wrap");

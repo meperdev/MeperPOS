@@ -226,10 +226,10 @@ describe("OrganizationsPage", () => {
     await user.click(screen.getByRole("button", { name: "Guardar" }));
 
     await waitFor(() =>
-      expect(mutateStatus).toHaveBeenCalledWith({
-        id: "org-1",
-        status: "SUSPENDED",
-      }),
+      expect(mutateStatus).toHaveBeenCalledWith(
+        { id: "org-1", status: "SUSPENDED" },
+        expect.anything(),
+      ),
     );
   });
 
@@ -311,5 +311,58 @@ describe("OrganizationsPage", () => {
     await user.click(screen.getByText("Ver detalle"));
 
     expect(pushMock).toHaveBeenCalledWith("/admin/organizations/org-1");
+  });
+
+  it("offers to clear the filters in tú copy when nothing matches", async () => {
+    searchParamsRef.current = new URLSearchParams("status=SUSPENDED");
+    const user = userEvent.setup();
+    renderPage();
+
+    await user.type(screen.getByRole("searchbox"), "zzz");
+    expect(
+      screen.getByText("Ajusta la búsqueda o cambia los filtros."),
+    ).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Limpiar filtros" }));
+
+    expect(screen.getByRole("searchbox")).toHaveValue("");
+    expect(screen.getByText("Cafetería Demo")).toBeInTheDocument();
+  });
+
+  it("folds secondary columns under the name instead of scrolling sideways", () => {
+    setupMocks([org({ trialEndsAt: "2026-01-01T00:00:00.000Z" })]);
+    renderPage();
+
+    expect(screen.getByRole("table").className).not.toMatch(/min-w-/);
+    for (const name of ["Plan", "Trial", "Usuarios"]) {
+      expect(screen.getByRole("columnheader", { name })).toHaveClass("hidden", "md:table-cell");
+    }
+    expect(screen.getByText("Pro · 7 usuarios")).toHaveClass("md:hidden");
+    expect(screen.getByText("Trial: Vencido")).toHaveClass("md:hidden");
+    expect(screen.getByText("Facturación: Pagada")).toHaveClass("lg:hidden");
+    expect(screen.getByText("Cafetería Demo")).not.toHaveClass("truncate");
+    expect(screen.getByText("cafeteria-demo")).not.toHaveClass("truncate");
+  });
+
+  it("says so when the status or plan change fails", async () => {
+    const failing = () =>
+      vi.fn((_variables: unknown, options?: { onError?: (error: unknown) => void }) =>
+        options?.onError?.(new Error("network")),
+      );
+    mockUpdateStatus.mockReturnValue({ mutate: failing(), isPending: false });
+    mockUpdatePlan.mockReturnValue({ mutate: failing(), isPending: false });
+    const user = userEvent.setup();
+    renderPage();
+
+    await user.click(screen.getByRole("button", { name: "Acciones de Cafetería Demo" }));
+    await user.click(screen.getByText("Editar estado y plan"));
+    await user.click(screen.getByRole("button", { name: /Estado/i }));
+    await user.click(screen.getByRole("option", { name: "Suspendida" }));
+    await user.click(screen.getByRole("button", { name: /^Plan/i }));
+    await user.click(screen.getByRole("option", { name: "Básico" }));
+    await user.click(screen.getByRole("button", { name: "Guardar" }));
+
+    expect(toastError).toHaveBeenCalledWith("No se pudo cambiar el estado de Cafetería Demo");
+    expect(toastError).toHaveBeenCalledWith("No se pudo cambiar el plan de Cafetería Demo");
   });
 });

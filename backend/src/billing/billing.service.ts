@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { SYSTEM_KEY_SET } from '../settings/schema';
+import { PLAN_PRICES } from './plan-prices';
 
 @Injectable()
 export class BillingService {
@@ -17,6 +18,7 @@ export class BillingService {
         plan: true,
         status: true,
         trialEndsAt: true,
+        paidUntil: true,
         billingStatus: true,
         settings: true,
       },
@@ -43,6 +45,10 @@ export class BillingService {
       plan: org.plan,
       status: org.status,
       trialEndsAt: org.trialEndsAt,
+      paidUntil: org.paidUntil,
+      // Fixed price per plan; null while the price is still pending
+      // definition (PLAN_PRICES). Amounts are not validated against it yet.
+      planPrice: PLAN_PRICES[org.plan],
       billingStatus: org.billingStatus,
       settings,
     };

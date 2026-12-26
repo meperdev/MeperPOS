@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Lock, Plus, Wallet } from "lucide-react";
 import { DashboardLayout } from "@/components/layout/DashboardLayout";
 import { Button } from "@/components/ui/Button";
@@ -10,6 +10,7 @@ import { EmptyState } from "@/components/ui/EmptyState";
 import { ErrorState } from "@/components/ui/ErrorState";
 import {
   FilterBar,
+  FilterClearButton,
   FilterGroup,
   FilterOptionButton,
 } from "@/components/ui/FilterBar";
@@ -23,6 +24,14 @@ import { ViewModeToggle } from "@/components/ui/ViewModeToggle";
 import { useEffectiveViewMode } from "@/hooks/useEffectiveViewMode";
 import { useAuth } from "@/contexts/AuthContext";
 import { useEmployees } from "@/hooks/useEmployees";
+import { useResponsivePageSize } from "@/hooks/useResponsivePageSize";
+import {
+  COLLECTION_CARD_FALLBACK_ROW_HEIGHT,
+  COLLECTION_CARD_MIN_WIDTH,
+  COLLECTION_GRID_GAP,
+  MAX_COLLECTION_PAGE_SIZE,
+  remapPageForPageSize,
+} from "@/lib/collection-grid";
 import { cn } from "@/lib/utils";
 import {
   usePayrollObligations,
@@ -48,6 +57,10 @@ function periodLabel(obligation: PayrollObligation): string {
   const shifts = obligation.shiftMemberships.length;
   return `${shifts} ${shifts === 1 ? "jornada" : "jornadas"}`;
 }
+
+const TABLE_PAGE_SIZE = 10;
+/** The floor of a card page; the grid rounds it up to whole rows. */
+const CARD_PAGE_SIZE = 9;
 
 // The segmented filter is the one view control of the list: the three states a
 // payment can be read in, plus the payments paid by shifts.
@@ -83,7 +96,36 @@ export default function PayrollPage() {
   const [dialog, setDialog] = useState<DialogState | null>(null);
   const [viewMode, setViewMode] = useEffectiveViewMode("payroll");
   const [page, setPage] = useState(1);
-  const pageSize = viewMode === "table" ? 10 : 9;
+  const {
+    pageSize: gridPageSize,
+    containerRef: gridRef,
+    footerRef,
+  } = useResponsivePageSize({
+    minCardWidth: COLLECTION_CARD_MIN_WIDTH,
+    gap: COLLECTION_GRID_GAP,
+    rowHeight: COLLECTION_CARD_FALLBACK_ROW_HEIGHT,
+    // Cards grow with their abonos and the list is cut here: measuring the first
+    // card of each page would resize the page as it turns.
+    measureRowHeight: false,
+    min: CARD_PAGE_SIZE,
+    max: MAX_COLLECTION_PAGE_SIZE,
+    enabled: viewMode === "grid",
+  });
+  const pageSize = viewMode === "table" ? TABLE_PAGE_SIZE : gridPageSize;
+
+  // Keep the first payment on screen when a resize changes the page size.
+  const previousPageSize = useRef(pageSize);
+  useEffect(() => {
+    const previous = previousPageSize.current;
+    if (previous === pageSize) return;
+    previousPageSize.current = pageSize;
+    const nextPage = remapPageForPageSize({ page, previousSize: previous, nextSize: pageSize });
+    if (nextPage !== page) setPage(nextPage);
+  }, [pageSize, page]);
+
+  // A payment without its employee's name is not one to act on: the list waits
+  // for the directory, and says so when it cannot be read.
+  const namesFailed = employees.isError && !employees.data;
 
   const all = useMemo(() => obligations.data ?? [], [obligations.data]);
   // Names and shift ownership are read once per render of the data instead of
@@ -167,8 +209,9 @@ export default function PayrollPage() {
     [all],
   );
 
+  const loading = obligations.isLoading || employees.isLoading;
   const count =
-    obligations.isLoading || (obligations.isError && !obligations.data)
+    loading || namesFailed || (obligations.isError && !obligations.data)
       ? undefined
       : `${visible.length} ${visible.length === 1 ? "pago" : "pagos"}`;
 
@@ -194,7 +237,7 @@ export default function PayrollPage() {
 
           {!obligations.isLoading &&
             all.length > 0 && (
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3">
                 <MetricCard
                   label="Saldo pendiente"
                   value={pendingTotal}
@@ -205,11 +248,15 @@ export default function PayrollPage() {
                   value={paidTotal}
                   helper="Abonos registrados"
                 />
-                <MetricCard
-                  label="Pagos"
-                  value={String(all.length)}
-                  helper="Fijos y por jornadas"
-                />
+                {/* A third column cuts the money at 1024px, and the page title
+                    already counts the payments. */}
+                <div className="hidden xl:grid">
+                  <MetricCard
+                    label="Pagos"
+                    value={String(all.length)}
+                    helper="Fijos y por jornadas"
+                  />
+                </div>
               </div>
             )}
 
@@ -247,13 +294,19 @@ export default function PayrollPage() {
             }
           />
 
-          {obligations.isLoading ? (
+          {loading ? (
             <CardSkeleton count={4} label="Cargando pagos de nómina…" />
           ) : obligations.isError && !obligations.data ? (
             <ErrorState
               message="No se pudieron cargar los pagos"
               retryLabel="Reintentar"
               onRetry={() => void obligations.refetch()}
+            />
+          ) : namesFailed ? (
+            <ErrorState
+              message="No se pudieron cargar los empleados"
+              retryLabel="Reintentar"
+              onRetry={() => void employees.refetch()}
             />
           ) : !all.length ? (
             <EmptyState
@@ -262,11 +315,21 @@ export default function PayrollPage() {
               subtitle="Crea tu primer pago fijo o por jornadas"
             />
           ) : !visible.length ? (
-            <EmptyState
-              icon={<Wallet className="h-5 w-5 text-muted-foreground" />}
-              title="Sin resultados"
-              subtitle="Ajusta la búsqueda o el filtro de estado"
-            />
+            <div className="flex flex-col items-center gap-2">
+              <EmptyState
+                icon={<Wallet className="h-5 w-5 text-muted-foreground" />}
+                title="Sin resultados"
+                subtitle="Ajusta la búsqueda o el filtro de estado"
+              />
+              <FilterClearButton
+                label="Limpiar filtros"
+                onClick={() => {
+                  setSearch("");
+                  setFilter("all");
+                  setPage(1);
+                }}
+              />
+            </div>
           ) : (
             <>
               {viewMode === "table" ? (
@@ -277,12 +340,16 @@ export default function PayrollPage() {
                         <TableHeader>
                           <TableRow>
                             <TableCell as="th">Empleado</TableCell>
-                            <TableCell as="th">Tipo</TableCell>
-                            <TableCell as="th">Período</TableCell>
-                            <TableCell as="th" className="text-right">
+                            <TableCell as="th" className="hidden xl:table-cell">
+                              Tipo
+                            </TableCell>
+                            <TableCell as="th" className="hidden xl:table-cell">
+                              Período
+                            </TableCell>
+                            <TableCell as="th" numeric>
                               Total
                             </TableCell>
-                            <TableCell as="th" className="text-right">
+                            <TableCell as="th" numeric>
                               Saldo
                             </TableCell>
                             <TableCell as="th">Estado</TableCell>
@@ -297,25 +364,38 @@ export default function PayrollPage() {
                               employeeNames.get(obligation.employeeId) ??
                               "Empleado sin nombre";
                             const balance = Number(obligation.summary.balance);
+                            const kind =
+                              obligation.kind === "FIXED_PERIOD"
+                                ? "Pago fijo"
+                                : "Por jornadas";
                             return (
                               <TableRow key={obligation.id}>
-                                <TableCell className="text-sm font-semibold text-foreground">
-                                  {name}
+                                <TableCell className="break-words text-sm">
+                                  <span className="block font-semibold text-foreground">
+                                    {name}
+                                  </span>
+                                  {/* Below xl the kind and the period fold here,
+                                      so the row fits without sideways scroll. */}
+                                  <span className="block text-[13px] text-muted-foreground xl:hidden">
+                                    <span className="block">{kind}</span>
+                                    <span className="block">
+                                      {periodLabel(obligation)}
+                                    </span>
+                                  </span>
                                 </TableCell>
-                                <TableCell className="whitespace-nowrap text-sm text-muted-foreground">
-                                  {obligation.kind === "FIXED_PERIOD"
-                                    ? "Pago fijo"
-                                    : "Por jornadas"}
+                                <TableCell className="hidden whitespace-nowrap text-sm text-muted-foreground xl:table-cell">
+                                  {kind}
                                 </TableCell>
-                                <TableCell className="max-w-[260px] truncate text-sm text-muted-foreground">
+                                <TableCell className="hidden text-sm text-muted-foreground xl:table-cell">
                                   {periodLabel(obligation)}
                                 </TableCell>
-                                <TableCell numeric className="text-sm">
+                                <TableCell numeric className="whitespace-nowrap text-sm">
                                   {payrollMoney(obligation.summary.total)}
                                 </TableCell>
                                 <TableCell
+                                  numeric
                                   className={cn(
-                                    "text-right text-sm tabular-nums",
+                                    "whitespace-nowrap text-sm",
                                     balance > 0
                                       ? "text-foreground"
                                       : "text-muted-foreground",
@@ -324,10 +404,12 @@ export default function PayrollPage() {
                                   {payrollMoney(obligation.summary.balance)}
                                 </TableCell>
                                 <TableCell>
-                                  <StatusBadge
-                                    domain="payroll"
-                                    status={obligation.summary.status.toUpperCase()}
-                                  />
+                                  <div className="flex items-center">
+                                    <StatusBadge
+                                      domain="payroll"
+                                      status={obligation.summary.status.toUpperCase()}
+                                    />
+                                  </div>
                                 </TableCell>
                                 <TableCell className="text-right">
                                   <RowActions
@@ -361,7 +443,7 @@ export default function PayrollPage() {
                   </ul>
                 </>
               ) : (
-                <ul className={COLLECTION_GRID_CLASSES}>
+                <ul ref={gridRef} className={COLLECTION_GRID_CLASSES}>
                   {paged.map((obligation) => (
                     <li key={obligation.id} className="min-w-0">
                       <ObligationCard
@@ -376,15 +458,19 @@ export default function PayrollPage() {
                   ))}
                 </ul>
               )}
-              <Pagination
-                className="mt-auto"
-                currentPage={page}
-                totalPages={totalPages}
-                onPageChange={setPage}
-                totalItems={visible.length}
-                pageSize={pageSize}
-                itemLabel="pago"
-              />
+              {/* `contents` keeps the pager a direct flex child while the
+                  sizing hook measures it. */}
+              <div ref={footerRef} className="contents">
+                <Pagination
+                  className="mt-auto"
+                  currentPage={page}
+                  totalPages={totalPages}
+                  onPageChange={setPage}
+                  totalItems={visible.length}
+                  pageSize={pageSize}
+                  itemLabel="pago"
+                />
+              </div>
             </>
           )}
         </div>

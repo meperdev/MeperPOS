@@ -87,7 +87,11 @@ export function ImportUpload({
               {selectedFile.name}
             </p>
             <p className="text-[13px] text-muted-foreground tabular-nums">
-              {(selectedFile.size / 1024).toFixed(1)} KB
+              {(selectedFile.size / 1024).toLocaleString("es-CO", {
+                minimumFractionDigits: 1,
+                maximumFractionDigits: 1,
+              })}{" "}
+              KB
             </p>
           </div>
           <button

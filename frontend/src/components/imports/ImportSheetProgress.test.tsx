@@ -61,4 +61,19 @@ describe("ImportSheetProgress", () => {
     render(<ImportSheetProgress sheets={[]} isLoading />);
     expect(screen.getByText(/Cargando estado/i)).toBeInTheDocument();
   });
+
+  it("keeps a sheet count without news neutral and colors one with news", () => {
+    render(
+      <ImportSheetProgress
+        sheets={[makeSheet({ imported: 0, skipped: 0, errors: 3, warnings: 0 })]}
+      />,
+    );
+
+    for (const label of ["Importados: 0", "Omitidos: 0", "Avisos: 0"]) {
+      expect(screen.getByText(label).className).not.toMatch(
+        /text-(success|warning|danger|primary)-text/,
+      );
+    }
+    expect(screen.getByText("Errores: 3").className).toContain("text-danger-text");
+  });
 });

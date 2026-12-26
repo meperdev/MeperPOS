@@ -10,6 +10,8 @@ describe('UsersService', () => {
   let service: UsersService;
 
   const prismaMock = {
+    $transaction: jest.fn(),
+    $executeRaw: jest.fn().mockResolvedValue(1),
     user: {
       findFirst: jest.fn(),
       findMany: jest.fn(),
@@ -30,6 +32,8 @@ describe('UsersService', () => {
 
   const planLimitServiceMock = {
     invalidateCache: jest.fn(),
+    assertCanCreateWithinTx: jest.fn().mockResolvedValue(undefined),
+    lockWithinTx: jest.fn().mockResolvedValue(undefined),
   };
 
   const authServiceMock = {
@@ -38,6 +42,10 @@ describe('UsersService', () => {
 
   beforeEach(() => {
     jest.clearAllMocks();
+    prismaMock.$transaction.mockImplementation(
+      async (callback: (tx: typeof prismaMock) => unknown) =>
+        callback(prismaMock),
+    );
     service = new UsersService(
       prismaMock as never,
       planLimitServiceMock as never,
@@ -52,6 +60,38 @@ describe('UsersService', () => {
     role: 'SUPER_ADMIN' as const,
     isSuperAdmin: true,
   };
+
+  it('rejects creating a user inside an organization when the in-transaction quota check fails, writing nothing', async () => {
+    prismaMock.user.findFirst.mockResolvedValue(null);
+    planLimitServiceMock.assertCanCreateWithinTx.mockRejectedValueOnce(
+      new ForbiddenException('Plan limit exceeded for users'),
+    );
+
+    await expect(
+      service.create(
+        {
+          email: 'over@example.com',
+          password: 'S3cure-Passphrase-42',
+          name: 'Over Quota',
+          role: OrgRole.CASHIER,
+        },
+        'org-1',
+        undefined,
+      ),
+    ).rejects.toBeInstanceOf(ForbiddenException);
+    expect(planLimitServiceMock.assertCanCreateWithinTx).toHaveBeenCalledWith(
+      expect.anything(),
+      'users',
+      'org-1',
+    );
+    expect(prismaMock.user.create).not.toHaveBeenCalled();
+    // B4: a create queued behind the advisory-lock holder must not abort
+    // on Prisma's default 5s transaction timeout first.
+    expect(prismaMock.$transaction).toHaveBeenCalledWith(expect.any(Function), {
+      timeout: 30_000,
+      maxWait: 5_000,
+    });
+  });
 
   it('creates users without returning password fields', async () => {
     prismaMock.user.findFirst.mockResolvedValue(null);
@@ -583,6 +623,129 @@ describe('UsersService', () => {
     expect(result).toEqual({ message: 'User deleted successfully' });
   });
 
+  it('takes the user-memberships advisory lock after the organization lock when removing a membership (S15)', async () => {
+    prismaMock.user.findUnique.mockResolvedValue({
+      id: 'user-2',
+      email: 'solo@example.com',
+      name: 'Solo User',
+      active: true,
+    });
+    prismaMock.organizationUser.findFirst.mockResolvedValue({
+      id: 'ou-1',
+      userId: 'user-2',
+      organizationId: 'org-1',
+      role: 'CASHIER',
+      isPrimaryOwner: false,
+    });
+    prismaMock.organizationUser.delete.mockResolvedValue({ id: 'ou-1' });
+    prismaMock.organizationUser.count.mockResolvedValue(0);
+    prismaMock.user.delete.mockResolvedValue({ id: 'user-2' });
+
+    await service.remove('admin-1', 'user-2', 'org-1', undefined);
+
+    expect(prismaMock.$executeRaw).toHaveBeenCalledTimes(1);
+    const [strings, key] = prismaMock.$executeRaw.mock.calls[0] as unknown as [
+      string[],
+      string,
+    ];
+    expect(strings.join('')).toContain('pg_advisory_xact_lock(hashtext(');
+    expect(key).toBe('user-memberships:user-2');
+    // Lock ordering: the organization users lock is taken first, the
+    // user-memberships lock second, everywhere both are taken.
+    expect(
+      planLimitServiceMock.lockWithinTx.mock.invocationCallOrder[0],
+    ).toBeLessThan(prismaMock.$executeRaw.mock.invocationCallOrder[0]);
+  });
+
+  it('rejects removing a member who became the last ADMIN after the unlocked read (S14)', async () => {
+    prismaMock.user.findUnique.mockResolvedValue({
+      id: 'user-2',
+      email: 'user2@example.com',
+      name: 'User Two',
+      active: true,
+    });
+    const cashierMembership = {
+      id: 'ou-1',
+      userId: 'user-2',
+      organizationId: 'org-1',
+      role: 'CASHIER',
+      isPrimaryOwner: false,
+    };
+    // Tenant lookup and the unlocked read see CASHIER; the locked re-read
+    // sees the concurrent promotion to ADMIN.
+    prismaMock.organizationUser.findFirst
+      .mockResolvedValueOnce(cashierMembership)
+      .mockResolvedValueOnce(cashierMembership)
+      .mockResolvedValueOnce({
+        id: 'ou-1',
+        userId: 'user-2',
+        organizationId: 'org-1',
+        role: 'ADMIN',
+        isPrimaryOwner: false,
+      });
+    prismaMock.organizationUser.count.mockResolvedValue(1);
+
+    await expect(
+      service.remove('admin-1', 'user-2', 'org-1', superAdminActor),
+    ).rejects.toThrow('Cannot remove the last admin of an organization');
+
+    expect(planLimitServiceMock.lockWithinTx).toHaveBeenCalledWith(
+      expect.anything(),
+      'users',
+      'org-1',
+    );
+    expect(prismaMock.organizationUser.delete).not.toHaveBeenCalled();
+    expect(prismaMock.user.delete).not.toHaveBeenCalled();
+  });
+
+  it('rejects a non-owner ADMIN removing a member promoted to ADMIN after the unlocked read (S14)', async () => {
+    const adminActor = {
+      userId: 'admin-1',
+      role: 'ADMIN' as const,
+      isSuperAdmin: false,
+    };
+    prismaMock.user.findUnique.mockResolvedValue({
+      id: 'user-2',
+      email: 'user2@example.com',
+      name: 'User Two',
+      active: true,
+    });
+    // The target reads as CASHIER until the users lock is taken, and as a
+    // concurrently promoted ADMIN afterwards; the actor is a plain ADMIN.
+    let locked = false;
+    planLimitServiceMock.lockWithinTx.mockImplementation(async () => {
+      locked = true;
+    });
+    prismaMock.organizationUser.findFirst.mockImplementation(
+      async ({ where }: { where: { userId: string } }) =>
+        where.userId === 'admin-1'
+          ? {
+              id: 'ou-admin',
+              userId: 'admin-1',
+              organizationId: 'org-1',
+              role: 'ADMIN',
+              isPrimaryOwner: false,
+            }
+          : {
+              id: 'ou-1',
+              userId: 'user-2',
+              organizationId: 'org-1',
+              role: locked ? 'ADMIN' : 'CASHIER',
+              isPrimaryOwner: false,
+            },
+    );
+    prismaMock.organizationUser.count.mockResolvedValue(2);
+
+    await expect(
+      service.remove('admin-1', 'user-2', 'org-1', adminActor),
+    ).rejects.toThrow(
+      'Only the primary owner of the organization or a SUPER_ADMIN can remove an ADMIN',
+    );
+
+    expect(prismaMock.organizationUser.delete).not.toHaveBeenCalled();
+    expect(prismaMock.user.delete).not.toHaveBeenCalled();
+  });
+
   it('allows removing an admin when there are other admins', async () => {
     prismaMock.user.findUnique.mockResolvedValue({
       id: 'user-2',
@@ -613,6 +776,12 @@ describe('UsersService', () => {
     );
 
     expect(result).toEqual({ message: 'User deleted successfully' });
+    // S14: the ADMIN removal re-checks under the organization users lock.
+    expect(planLimitServiceMock.lockWithinTx).toHaveBeenCalledWith(
+      expect.anything(),
+      'users',
+      'org-1',
+    );
     expect(prismaMock.user.delete).toHaveBeenCalledWith({
       where: { id: 'user-2' },
     });
@@ -938,6 +1107,10 @@ describe('UsersService', () => {
         });
 
         expect(prismaMock.user.update).toHaveBeenCalledTimes(1);
+        expect(planLimitServiceMock.invalidateCache).toHaveBeenCalledWith(
+          'users',
+          'org-1',
+        );
       });
 
       it('refuses an ordinary ADMIN removing another ADMIN from the organization', async () => {
@@ -990,6 +1163,10 @@ describe('UsersService', () => {
         expect(prismaMock.organizationUser.delete).toHaveBeenCalledWith({
           where: { id: 'ou-cashier-2' },
         });
+        expect(planLimitServiceMock.invalidateCache).toHaveBeenCalledWith(
+          'users',
+          'org-1',
+        );
       });
 
       it('still lets an ordinary ADMIN edit their own name', async () => {

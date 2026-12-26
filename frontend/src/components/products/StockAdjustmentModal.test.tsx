@@ -187,6 +187,14 @@ describe("StockAdjustmentModal", () => {
     expect(outerSubmit).not.toHaveBeenCalled();
   });
 
+  it("fills the form's column with the shared counter, like a text field", () => {
+    renderModal();
+
+    const box = within(quantityGroup()).getByRole("textbox").parentElement!;
+    expect(box).toHaveClass("flex", "w-full", "h-10", "sm:h-9");
+    expect(box).not.toHaveClass("inline-flex");
+  });
+
   it("requires a motive and a whole number of units", async () => {
     const user = userEvent.setup();
     renderModal();
@@ -238,5 +246,29 @@ describe("StockAdjustmentModal", () => {
       }),
     );
     expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it("switches between entry and withdrawal as one segmented control", async () => {
+    const user = userEvent.setup();
+    renderModal();
+    // The dialog takes focus on the next frame; wait so it cannot steal ours.
+    await new Promise((resolve) => window.requestAnimationFrame(resolve));
+
+    const control = within(dialog()).getByRole("group", {
+      name: "Tipo de ajuste",
+    });
+    const entry = within(control).getByRole("button", { name: "Entrada" });
+    const withdrawal = within(control).getByRole("button", { name: "Salida" });
+    expect(entry).toHaveAttribute("aria-pressed", "true");
+    expect(withdrawal).toHaveAttribute("aria-pressed", "false");
+
+    entry.focus();
+    await user.keyboard("{ArrowRight}");
+    expect(withdrawal).toHaveFocus();
+    await user.keyboard("{Enter}");
+
+    expect(withdrawal).toHaveAttribute("aria-pressed", "true");
+    expect(entry).toHaveAttribute("aria-pressed", "false");
+    expect(adjustMutateAsync).not.toHaveBeenCalled();
   });
 });

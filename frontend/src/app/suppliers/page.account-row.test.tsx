@@ -97,13 +97,14 @@ describe("Suppliers card bank account row", () => {
     expect(identityRow.parentElement).toBe(accountRow.parentElement);
   });
 
-  it("keeps the account type, the bank and the deactivate action on the identity line", () => {
+  it("keeps the bank and the deactivate action on the identity line, the account type by the number", () => {
     render(<SuppliersPage />);
 
     const chip = screen.getByText("Davivienda");
     const identityContent = chip.parentElement as HTMLElement;
     const identityRow = identityContent.parentElement as HTMLElement;
-    expect(identityContent.contains(screen.getByText("Ahorros"))).toBe(true);
+    const accountRow = screen.getByText(ACCOUNT_NUMBER).parentElement!;
+    expect(accountRow.contains(screen.getByText("Ahorros"))).toBe(true);
 
     const deactivate = screen.getByRole("button", {
       name: `Desactivar ${SUPPLIER_NAME}`,

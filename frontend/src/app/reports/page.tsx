@@ -83,7 +83,12 @@ export default function ReportsPage() {
   const customers = useCustomerStatistics(startDate, endDate, selectedSiteId);
   const sellers = useUserPerformance(startDate, endDate, selectedSiteId);
   const current = economic.data?.current;
-  const appliedLabel = rangeLabel(economic.data?.appliedRange);
+  // The filter already states the period; only a server adjustment adds to it.
+  const applied = economic.data?.appliedRange;
+  const adjustedLabel =
+    applied && (applied.startDate !== startDate || applied.endDate !== endDate)
+      ? rangeLabel(applied)
+      : undefined;
   // A customer ranking of one row is a sentence, so it cannot share a row with
   // the sellers table: the table takes the full width instead of pairing with a
   // card that is not there.
@@ -126,7 +131,6 @@ export default function ReportsPage() {
       <div className="space-y-4 lg:space-y-5">
         <PageHeader
           title="Reportes"
-          count={appliedLabel}
           subtitle="Así va tu negocio"
           actions={
             <>
@@ -169,7 +173,7 @@ export default function ReportsPage() {
           presets={presets}
           startDate={startDate}
           endDate={endDate}
-          appliedLabel={appliedLabel}
+          adjustedLabel={adjustedLabel}
           onChange={setRange}
           siteFilter={
             <SiteFilter sites={siteOptions} value={siteId} onChange={setSiteId} />
@@ -199,6 +203,8 @@ export default function ReportsPage() {
             <ProductProfitBlock
               products={current?.products ?? []}
               isLoading={economic.isLoading}
+              error={economic.error}
+              onRetry={() => economic.refetch()}
               className="h-full"
             />
           </div>

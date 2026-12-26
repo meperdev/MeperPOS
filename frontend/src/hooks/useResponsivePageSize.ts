@@ -30,7 +30,10 @@ export interface ResponsivePageSizeOptions {
    */
   measureRowHeight?: boolean;
   minRows?: number;
-  /** The page's fixed default: the floor, so phones keep their current list. */
+  /**
+   * The page's fixed default: the floor, so phones keep their current list. A
+   * measured card grid rounds it up to a whole row.
+   */
   min: number;
   /** The endpoint's ceiling for `limit`. */
   max: number;
@@ -76,6 +79,12 @@ function outsideHeight(el: Element): number {
   return child ? child.getBoundingClientRect().height : 0;
 }
 
+/** The padding under the pager: it is page height too, so rows cannot use it. */
+function pageBottomPadding(el: Element): number {
+  const page = el.closest("main");
+  return page ? parseFloat(getComputedStyle(page).paddingBottom) || 0 : 0;
+}
+
 function scrollOffset(): number {
   if (typeof window === "undefined") return 0;
   return window.scrollY || window.pageYOffset || 0;
@@ -116,6 +125,7 @@ export function useResponsivePageSize({
     rows: Math.max(1, minRows),
   }));
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const tallestRowRef = useRef({ width: 0, height: 0 });
 
   const containerRef = useCallback((element: HTMLElement | null) => {
     setContainer(element);
@@ -159,6 +169,13 @@ export function useResponsivePageSize({
         min,
         max,
       });
+
+      // Whole rows only: round up, or down when another row would pass `max`.
+      const { columns } = next;
+      if (columns > 0 && columns <= max) {
+        next.pageSize =
+          Math.min(Math.ceil(next.pageSize / columns), Math.floor(max / columns)) * columns;
+      }
 
       setSize((previous) =>
         previous.pageSize === next.pageSize &&
@@ -229,15 +246,25 @@ export function useResponsivePageSize({
     const measure = () => {
       const box = table.getBoundingClientRect();
       if (!(box.width > 0)) return;
-      const rowHeight =
-        table.querySelector("tbody tr")?.getBoundingClientRect().height ||
-        FALLBACK_TABLE_ROW_HEIGHT;
+      // Rows differ in height from page to page, and a new size remaps the page:
+      // following each one would move the reader on every turn. The tallest row
+      // seen at this width decides, so the size settles after the first pages.
+      if (tallestRowRef.current.width !== box.width) tallestRowRef.current = { width: box.width, height: 0 };
+      tallestRowRef.current.height = Math.max(
+        tallestRowRef.current.height,
+        ...Array.from(table.querySelectorAll<HTMLTableRowElement>("tbody tr"))
+          // A cell across the columns is a message, not a row of the list.
+          .filter((row) => !(row.cells[0]?.colSpan > 1))
+          .map((row) => row.getBoundingClientRect().height),
+      );
+      const rowHeight = tallestRowRef.current.height || FALLBACK_TABLE_ROW_HEIGHT;
       const headerHeight =
         table.querySelector("thead")?.getBoundingClientRect().height ||
         FALLBACK_TABLE_HEADER_HEIGHT;
       const footerHeight = footer ? outsideHeight(footer) : 0;
       const top = box.top + scrollOffset();
-      const available = viewportHeight() - top - footerHeight - gap - headerHeight;
+      const available =
+        viewportHeight() - top - footerHeight - gap - headerHeight - pageBottomPadding(table);
       const rows = Math.floor(available / rowHeight);
       const next = Math.min(Math.max(rows, MIN_TABLE_ROWS), Math.max(MIN_TABLE_ROWS, max));
       setTableRows((previous) => (previous === next ? previous : next));

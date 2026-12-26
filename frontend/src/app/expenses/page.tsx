@@ -47,10 +47,14 @@ import { Table, TableHeader, TableRow, TableCell } from "@/components/ui/Table";
 import { CollectionSkeleton } from "@/components/ui/CollectionSkeleton";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
+import { FilterClearButton } from "@/components/ui/FilterBar";
 import { ExpenseStatusBadge } from "@/components/expenses/ExpenseStatusBadge";
 import { ExpenseCard, expenseName } from "@/components/expenses/ExpenseCard";
 import { ExpenseFilters } from "@/components/expenses/ExpenseFilters";
-import { ExpenseSummaryCards } from "@/components/expenses/ExpenseSummaryCards";
+import {
+  ExpenseSummaryCards,
+  formatMonthLabel,
+} from "@/components/expenses/ExpenseSummaryCards";
 import { ExpenseModalFallback } from "@/components/expenses/ExpenseModalFallback";
 import { activationProps } from "@/lib/activation";
 import { prefetchOnIdle } from "@/lib/prefetch";
@@ -170,7 +174,12 @@ export default function ExpensesPage() {
     if (nextPage !== page) setPage(nextPage);
   }, [pageSize, page]);
 
-  const { data: summary } = useExpenseSummary(month);
+  const {
+    data: summary,
+    isError: summaryFailed,
+    error: summaryError,
+    refetch: refetchSummary,
+  } = useExpenseSummary(month);
   const { data: groupsData } = useExpenseGroups();
   const { data: suppliersData } = useSuppliers({ limit: 200, status: "active" });
   const { data, isLoading, isFetching, isError, error, refetch } = useExpenses({
@@ -203,6 +212,21 @@ export default function ExpensesPage() {
     setStatus("");
     setSearch("");
   };
+
+  // The month is always set unless someone empties it, so an empty list names
+  // what narrowed it instead of claiming nothing was ever registered.
+  const currentMonth = getBogotaDateInputValue().slice(0, 7);
+  const monthName = formatMonthLabel(month);
+  const emptyTitle = hasFilters
+    ? "Sin resultados"
+    : !month
+      ? "No hay salidas registradas"
+      : month === currentMonth
+        ? "No hay salidas registradas este mes"
+        : `No hay salidas en ${monthName}`;
+  const emptySubtitle = hasFilters
+    ? `Ninguna salida${monthName ? ` de ${monthName}` : ""} coincide con la búsqueda o los filtros`
+    : undefined;
 
   const exportRange = useMemo(() => {
     const [year, monthNumber] = month.split("-").map(Number);
@@ -372,7 +396,16 @@ export default function ExpensesPage() {
         )}
 
         {/* Monthly summary: one strip, no half-width cards */}
-        <ExpenseSummaryCards month={month} summary={summary} />
+        <ExpenseSummaryCards
+          month={month}
+          summary={summary}
+          errorMessage={
+            summaryFailed
+              ? getApiErrorMessage(summaryError, "No se pudo cargar el resumen del mes")
+              : undefined
+          }
+          onRetry={() => void refetchSummary()}
+        />
 
         {/* One toolbar: search and every filter share the row and the height */}
         <ExpenseFilters
@@ -428,186 +461,213 @@ export default function ExpensesPage() {
           />
         ) : (
           <>
-            {/*
-              One collection grid for every card, phone to desktop: the track
-              comes from the shared collection token and the grid is hidden from
-              `md` up only while the table view is the chosen one.
-            */}
-            <div
-              ref={gridRef}
-              aria-busy={isFetching}
-              className={cn(
-                COLLECTION_GRID_CLASSES,
-                "flex-1 content-start",
-                viewMode === "table" && "md:hidden",
-                COLLECTION_CONTENT_ENTER_CLASSES,
-                COLLECTION_PENDING_CLASSES,
-                isFetching && COLLECTION_PENDING_OPACITY_CLASS,
-              )}
-            >
-              {expenses.length === 0 ? (
-                <div className="col-span-full py-14">
-                  <EmptyState
-                    icon={<Wallet className="w-5 h-5 text-muted-foreground" />}
-                    title="No hay salidas registradas"
-                  />
-                </div>
-              ) : (
-                expenses.map((expense) => {
-                  const isPaid = expense.status === "PAID";
-                  return (
-                    <ExpenseCard
-                      key={expense.id}
-                      expense={expense}
-                      onOpenDetail={() => setDetailExpense(expense)}
-                      actions={actionsFor(
-                        expense,
-                        isPaid,
-                        isPaid ? "La salida ya está pagada" : "Agregar pago",
-                      )}
-                    />
-                  );
-                })
-              )}
-            </div>
-
-            {/* Desktop Table View */}
-            {viewMode === "table" && (
-              <div className="hidden md:block flex-1">
+            {expenses.length === 0 ? (
+              <div className="flex flex-col items-center gap-2">
+                <EmptyState
+                  icon={<Wallet className="w-5 h-5 text-muted-foreground" />}
+                  title={emptyTitle}
+                  subtitle={emptySubtitle}
+                />
+                {hasFilters ? (
+                  <FilterClearButton label="Limpiar filtros" onClick={clearFilters} />
+                ) : (
+                  month &&
+                  month !== currentMonth && (
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      size="sm"
+                      onClick={() => {
+                        setPage(1);
+                        setMonth(currentMonth);
+                      }}
+                    >
+                      Ver el mes actual
+                    </Button>
+                  )
+                )}
+              </div>
+            ) : (
+              <>
+                {/*
+                  One collection grid for every card, phone to desktop: the track
+                  comes from the shared collection token and the grid is hidden from
+                  `md` up only while the table view is the chosen one.
+                */}
                 <div
+                  ref={gridRef}
+                  aria-busy={isFetching}
                   className={cn(
-                    "h-full rounded-xl border border-border/70 bg-card overflow-hidden shadow-2xs",
+                    COLLECTION_GRID_CLASSES,
+                    "flex-1 content-start",
+                    viewMode === "table" && "md:hidden",
                     COLLECTION_CONTENT_ENTER_CLASSES,
                     COLLECTION_PENDING_CLASSES,
                     isFetching && COLLECTION_PENDING_OPACITY_CLASS,
                   )}
                 >
-                  <div ref={tableRef} className="overflow-x-auto">
-                    <Table className="min-w-[860px]">
-                      <TableHeader>
-                        <TableRow>
-                          <TableCell as="th" className="w-28">
-                            Fecha
-                          </TableCell>
-                          <TableCell as="th" className="min-w-[170px]">
-                            Grupo / etiqueta
-                          </TableCell>
-                          <TableCell as="th" className="max-w-[220px]">
-                            Descripción
-                          </TableCell>
-                          <TableCell as="th" className="min-w-[160px]">
-                            Proveedor
-                          </TableCell>
-                          <TableCell as="th" className="w-28">
-                            Estado
-                          </TableCell>
-                          <TableCell as="th" numeric className="w-32">
-                            Total
-                          </TableCell>
-                          <TableCell as="th" numeric className="w-20">
-                            Acciones
-                          </TableCell>
-                        </TableRow>
-                      </TableHeader>
-                      <tbody>
-                        {expenses.length === 0 ? (
-                          <tr>
-                            <td colSpan={7} className="text-center py-14">
-                              <EmptyState
-                                icon={
-                                  <Wallet className="w-5 h-5 text-muted-foreground" />
-                                }
-                                title="No hay salidas registradas"
-                              />
-                            </td>
-                          </tr>
-                        ) : (
-                          expenses.map((expense) => {
-                            const isPaid = expense.status === "PAID";
-                            const paymentButtonLabel = isPaid
-                              ? "La salida ya está pagada"
-                              : "Agregar pago";
-                            const paidSum = (expense.payments ?? []).reduce(
-                              (acc, p) => acc + (Number(p.amount) || 0),
-                              0,
-                            );
-                            const remaining = Math.max(Number(expense.total) - paidSum, 0);
-
-                            return (
-                              <TableRow
-                                key={expense.id}
-                                {...activationProps(
-                                  () => setDetailExpense(expense),
-                                  `Ver detalle de ${expenseName(expense)}`,
-                                )}
-                                className="cursor-pointer active:bg-muted/40 focus-visible:bg-muted/40 focus-visible:outline-none"
-                              >
-                                <TableCell className="text-muted-foreground whitespace-nowrap text-sm">
-                                  {formatDateShort(expense.date)}
-                                </TableCell>
-                                <TableCell>
-                                  <div className="flex flex-col max-w-[170px]">
-                                    <span className="text-sm font-semibold text-foreground truncate">
-                                      {expense.label?.group?.name ? `${expense.label.group.name} / ` : ""}
-                                      {expense.label?.name ?? "—"}
-                                    </span>
-                                  </div>
-                                </TableCell>
-                                <TableCell className="max-w-[220px]">
-                                  <div className="flex items-center gap-1.5 truncate">
-                                    <span className="text-[13px] text-muted-foreground truncate">
-                                      {expense.description ?? "—"}
-                                    </span>
-                                    {expense.receiptUrl && (
-                                      <span
-                                        title="Comprobante adjunto"
-                                        className="inline-flex shrink-0 items-center text-success-text"
-                                      >
-                                        <FileCheck className="w-3.5 h-3.5" />
-                                      </span>
-                                    )}
-                                  </div>
-                                </TableCell>
-                                <TableCell className="max-w-[160px] truncate">
-                                  <span className="text-sm font-medium text-foreground truncate block">
-                                    {expense.supplier?.name ?? "—"}
-                                  </span>
-                                </TableCell>
-                                <TableCell>
-                                  <ExpenseStatusBadge status={expense.status} />
-                                </TableCell>
-                                <TableCell numeric>
-                                  <div className="flex flex-col items-end">
-                                    <span className="text-sm font-semibold text-foreground tabular-nums">
-                                      {formatCurrency(Number(expense.total))}
-                                    </span>
-                                    {!isPaid && remaining > 0 && (
-                                      <span className="text-[13px] text-warning-text tabular-nums">
-                                        Saldo: {formatCurrency(remaining)}
-                                      </span>
-                                    )}
-                                  </div>
-                                </TableCell>
-                                <TableCell numeric>
-                                  <div
-                                    className="flex justify-end"
-                                    onClick={(event) => event.stopPropagation()}
-                                  >
-                                    <RowActions
-                                      label={`Más acciones de ${expenseName(expense)}`}
-                                      items={actionsFor(expense, isPaid, paymentButtonLabel)}
-                                    />
-                                  </div>
-                                </TableCell>
-                              </TableRow>
-                            );
-                          })
+                  {expenses.map((expense) => {
+                    const isPaid = expense.status === "PAID";
+                    return (
+                      <ExpenseCard
+                        key={expense.id}
+                        expense={expense}
+                        onOpenDetail={() => setDetailExpense(expense)}
+                        actions={actionsFor(
+                          expense,
+                          isPaid,
+                          isPaid ? "La salida ya está pagada" : "Agregar pago",
                         )}
-                      </tbody>
-                    </Table>
-                  </div>
+                      />
+                    );
+                  })}
                 </div>
-              </div>
+
+                {/* Desktop Table View */}
+                {viewMode === "table" && (
+                  <div className="hidden md:block">
+                    <div
+                      className={cn(
+                        "rounded-xl border border-border/70 bg-card overflow-hidden shadow-2xs",
+                        COLLECTION_CONTENT_ENTER_CLASSES,
+                        COLLECTION_PENDING_CLASSES,
+                        isFetching && COLLECTION_PENDING_OPACITY_CLASS,
+                      )}
+                    >
+                      <div ref={tableRef} className="overflow-x-auto">
+                        <Table>
+                          <TableHeader>
+                            <TableRow>
+                              <TableCell as="th" className="w-28">
+                                Fecha
+                              </TableCell>
+                              <TableCell as="th">
+                                Grupo / etiqueta
+                              </TableCell>
+                              {/* Seven columns only fit from 1400px; below it these two fold or leave. */}
+                              <TableCell as="th" className="hidden min-[1400px]:table-cell">
+                                Descripción
+                              </TableCell>
+                              <TableCell as="th" className="hidden min-[1400px]:table-cell">
+                                Proveedor
+                              </TableCell>
+                              <TableCell as="th" className="w-28">
+                                Estado
+                              </TableCell>
+                              <TableCell as="th" numeric className="w-32">
+                                Total
+                              </TableCell>
+                              <TableCell as="th" numeric className="w-20">
+                                Acciones
+                              </TableCell>
+                            </TableRow>
+                          </TableHeader>
+                          <tbody>
+                            {expenses.map((expense) => {
+                              const isPaid = expense.status === "PAID";
+                              const paymentButtonLabel = isPaid
+                                ? "La salida ya está pagada"
+                                : "Agregar pago";
+                              const paidSum = (expense.payments ?? []).reduce(
+                                (acc, p) => acc + (Number(p.amount) || 0),
+                                0,
+                              );
+                              const remaining = Math.max(Number(expense.total) - paidSum, 0);
+                              const groupName = expense.label?.group?.name;
+                              const { description } = expense;
+
+                              return (
+                                <TableRow
+                                  key={expense.id}
+                                  {...activationProps(
+                                    () => setDetailExpense(expense),
+                                    `Ver detalle de ${expenseName(expense)}`,
+                                  )}
+                                  className="cursor-pointer active:bg-muted/40 focus-visible:bg-muted/40 focus-visible:outline-none"
+                                >
+                                  <TableCell className="text-muted-foreground whitespace-nowrap text-sm">
+                                    {formatDateShort(expense.date)}
+                                  </TableCell>
+                                  {/* `max-w-0` lets the second line truncate instead of widening the table. */}
+                                  <TableCell className="w-full max-w-0 min-[1400px]:w-[22%]">
+                                    <span className="flex items-center gap-1.5">
+                                      <span className="min-w-0 break-words text-sm font-semibold text-foreground">
+                                        {expense.label?.name ?? "—"}
+                                      </span>
+                                      {expense.receiptUrl && (
+                                        <span
+                                          title="Comprobante adjunto"
+                                          className="inline-flex shrink-0 items-center text-success-text"
+                                        >
+                                          <FileCheck className="w-3.5 h-3.5" />
+                                        </span>
+                                      )}
+                                    </span>
+                                    <span
+                                      title={[groupName, description].filter(Boolean).join(" · ")}
+                                      className="block truncate text-[13px] text-muted-foreground"
+                                    >
+                                      {groupName}
+                                      {description && (
+                                        <span className="min-[1400px]:hidden">
+                                          {groupName ? " · " : ""}
+                                          {description}
+                                        </span>
+                                      )}
+                                    </span>
+                                  </TableCell>
+                                  <TableCell className="hidden min-[1400px]:table-cell w-[24%] max-w-0 truncate">
+                                    <span
+                                      className="text-[13px] text-muted-foreground"
+                                      title={description ?? undefined}
+                                    >
+                                      {description ?? "—"}
+                                    </span>
+                                  </TableCell>
+                                  <TableCell className="hidden min-[1400px]:table-cell w-[18%] max-w-0 truncate">
+                                    <span
+                                      className="text-sm font-medium text-foreground"
+                                      title={expense.supplier?.name}
+                                    >
+                                      {expense.supplier?.name}
+                                    </span>
+                                  </TableCell>
+                                  <TableCell>
+                                    <ExpenseStatusBadge status={expense.status} />
+                                  </TableCell>
+                                  <TableCell numeric className="whitespace-nowrap">
+                                    <div className="flex flex-col items-end">
+                                      <span className="text-sm font-semibold text-foreground tabular-nums">
+                                        {formatCurrency(Number(expense.total))}
+                                      </span>
+                                      {!isPaid && remaining > 0 && (
+                                        <span className="text-[13px] text-warning-text tabular-nums">
+                                          Saldo {formatCurrency(remaining)}
+                                        </span>
+                                      )}
+                                    </div>
+                                  </TableCell>
+                                  <TableCell numeric>
+                                    <div
+                                      className="flex justify-end"
+                                      onClick={(event) => event.stopPropagation()}
+                                    >
+                                      <RowActions
+                                        label={`Más acciones de ${expenseName(expense)}`}
+                                        items={actionsFor(expense, isPaid, paymentButtonLabel)}
+                                      />
+                                    </div>
+                                  </TableCell>
+                                </TableRow>
+                              );
+                            })}
+                          </tbody>
+                        </Table>
+                      </div>
+                    </div>
+                  </div>
+                )}
+              </>
             )}
 
             {meta && (

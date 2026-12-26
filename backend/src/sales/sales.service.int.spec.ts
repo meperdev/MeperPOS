@@ -415,7 +415,13 @@ describe('SalesService — Integration (Numbering + Isolation)', () => {
     const enableElectronicInvoicing = (organizationId: string) =>
       prisma.organization.update({
         where: { id: organizationId },
-        data: { settings: { electronicInvoicing: { enabled: true } } },
+        // Spec S10: electronic invoicing is PRO-only. The shared two-org
+        // fixture creates BASIC organizations, so the pilot org is raised to
+        // PRO here; the BASIC-with-stored-flag case is pinned below on org B.
+        data: {
+          plan: 'PRO',
+          settings: { electronicInvoicing: { enabled: true } },
+        },
       });
 
     it('registers one PENDING fiscal document and reads it only inside its organization', async () => {
@@ -480,6 +486,29 @@ describe('SalesService — Integration (Numbering + Isolation)', () => {
         fixture.userBId,
         fixture.orgBId,
       );
+      expect(
+        await prisma.fiscalDocument.findFirst({
+          where: { saleId: sale.id, organizationId: fixture.orgBId },
+        }),
+      ).toBeNull();
+    });
+
+    // Spec S10: a BASIC organization whose stored flag says invoicing is on
+    // still completes the sale, with no fiscal document — the runtime gate,
+    // not a data migration, turns the feature off. Org B stays on the BASIC
+    // plan the shared fixture created it with.
+    it('registers no document for a BASIC organization whose stored flag is on (S10)', async () => {
+      await prisma.organization.update({
+        where: { id: fixture.orgBId },
+        data: { settings: { electronicInvoicing: { enabled: true } } },
+      });
+
+      const sale = await salesService.create(
+        buildSaleDto(productBOrgId, customerBOrgId),
+        fixture.userBId,
+        fixture.orgBId,
+      );
+      expect(sale.status).toBe('COMPLETED');
       expect(
         await prisma.fiscalDocument.findFirst({
           where: { saleId: sale.id, organizationId: fixture.orgBId },
@@ -1002,6 +1031,22 @@ describe('SalesService — Integration (Numbering + Isolation)', () => {
     });
 
     it('sells from any authorized store of a multi-site organization', async () => {
+      // S12: the shared fixture org is BASIC (2 sites); this multi-store case
+      // needs its sites within the limit, so it rides on PRO (5).
+      await prisma.organization.update({
+        where: { id: fixture.orgAId },
+        data: { plan: 'PRO' },
+      });
+      // Earlier cases in this shared fixture added sites to org A; park them
+      // so the sites this case sells from are the ones within PRO.
+      await prisma.location.updateMany({
+        where: {
+          organizationId: fixture.orgAId,
+          isDefault: false,
+          active: true,
+        },
+        data: { active: false },
+      });
       const unique = `${Date.now()}-${Math.floor(Math.random() * 1e6)}`;
       const [store, otherStore] = await Promise.all([
         prisma.location.create({

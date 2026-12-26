@@ -19,6 +19,7 @@ import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { SiteAssignmentModal } from "@/components/locations/SiteAssignmentModal";
 import { LoadingState } from "@/components/ui/LoadingState";
 import { EmptyState } from "@/components/ui/EmptyState";
+import { ErrorState } from "@/components/ui/ErrorState";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { useToast } from "@/contexts/ToastContext";
 import { useAuth } from "@/contexts/AuthContext";
@@ -52,7 +53,8 @@ export default function UsersPage() {
     canCreateAdmin ||
     !(target.isPrimaryOwner === true || target.role === "ADMIN");
   const toast = useToast();
-  const { data: users = [], isLoading } = useUsers();
+  const { data, isLoading, isError, refetch } = useUsers();
+  const users = data ?? [];
   const createUser = useCreateUser();
   const updateUser = useUpdateUser();
   const deleteUser = useDeleteUser();
@@ -166,148 +168,149 @@ export default function UsersPage() {
       <div className="space-y-4">
         <PageHeader
           title="Usuarios"
-          count={`${users.length} ${users.length === 1 ? "miembro" : "miembros"}`}
-          subtitle="Administración centralizada de usuarios y accesos"
+          subtitle="Equipo y acceso: quién entra al sistema y con qué rol"
+          // No count until the list arrives: "0 miembros" would be a claim.
+          count={
+            data && `${data.length} ${data.length === 1 ? "miembro" : "miembros"}`
+          }
           actions={
-            <Button onClick={() => setShowCreateModal(true)}>
+            <Button onClick={() => setShowCreateModal(true)} className="w-full sm:w-auto">
               <Plus className="h-4 w-4" /> Nuevo usuario
             </Button>
           }
         />
 
-        <div className="overflow-hidden rounded-xl border border-border/70 bg-card shadow-2xs">
-          <div className="border-b border-border/60 px-4 py-3 flex items-center gap-2">
-            <UsersIcon className="h-4 w-4 text-muted-foreground shrink-0" />
-            <h3 className="text-sm font-semibold text-foreground">
-              Listado de usuarios
-            </h3>
-          </div>
-
-          <div className="p-4">
-            {isLoading ? (
-              <LoadingState
-                icon={<UsersIcon className="w-4 h-4 text-muted-foreground" />}
-                message="Cargando usuarios…"
-              />
-            ) : users.length === 0 ? (
-              <EmptyState
-                icon={<UsersIcon className="w-5 h-5 text-muted-foreground" />}
-                title="No hay usuarios registrados."
-              />
-            ) : (
-              <div className="@container divide-y divide-border/60">
-                {users.map((user) => {
-                  const initials = user.name
-                    .split(" ")
-                    .filter(Boolean)
-                    .map((n) => n[0])
-                    .slice(0, 2)
-                    .join("")
-                    .toUpperCase();
-                  return (
-                    <div
-                      key={user.id}
-                      className="flex flex-col gap-3 py-3.5 @2xl:flex-row @2xl:items-center @2xl:justify-between"
-                    >
-                      <div className="flex min-w-0 flex-1 items-center gap-3">
-                        <div className="w-9 h-9 rounded-lg bg-muted/60 border border-border/70 flex items-center justify-center shrink-0">
-                          <span className="text-xs font-semibold text-foreground">
-                            {initials}
-                          </span>
-                        </div>
-                        <div className="min-w-0">
-                          <p className="truncate text-sm font-semibold text-foreground">
-                            {user.name}
-                          </p>
-                          <p className="truncate text-[13px] text-muted-foreground">
-                            {user.email}
-                          </p>
-                        </div>
+        <div className="rounded-xl border border-border/70 bg-card px-4 py-1 shadow-2xs sm:px-5">
+          {isLoading ? (
+            <LoadingState
+              icon={<UsersIcon className="w-4 h-4 text-muted-foreground" />}
+              message="Cargando usuarios…"
+            />
+          ) : isError && !data ? (
+            <ErrorState
+              message="No se pudo cargar el equipo."
+              retryLabel="Reintentar"
+              onRetry={() => refetch()}
+              className="min-h-0 py-6"
+            />
+          ) : users.length === 0 ? (
+            <EmptyState
+              icon={<UsersIcon className="w-5 h-5 text-muted-foreground" />}
+              title="No hay usuarios registrados."
+            />
+          ) : (
+            <div className="@container divide-y divide-border/60">
+              {users.map((user) => {
+                const initials = user.name
+                  .split(" ")
+                  .filter(Boolean)
+                  .map((n) => n[0])
+                  .slice(0, 2)
+                  .join("")
+                  .toUpperCase();
+                return (
+                  <div
+                    key={user.id}
+                    className="flex flex-col gap-3 py-3.5 @2xl:flex-row @2xl:items-center @2xl:justify-between"
+                  >
+                    <div className="flex min-w-0 flex-1 items-center gap-3">
+                      <div className="w-9 h-9 rounded-lg bg-muted/60 border border-border/70 flex items-center justify-center shrink-0">
+                        <span className="text-xs font-semibold text-foreground">
+                          {initials}
+                        </span>
                       </div>
-                      <div className="flex flex-wrap items-center gap-2 @2xl:shrink-0 @2xl:justify-end">
-                        {/* An older API may omit `role`; an icon-only badge would read as broken. */}
-                        {user.role && (
-                          <Badge variant="default">
-                            <Shield className="mr-1 h-3 w-3 text-muted-foreground" />
-                            {user.isPrimaryOwner ? "Propietario" : roleLabel[user.role] || user.role}
-                          </Badge>
-                        )}
-                        <Badge variant={user.active ? "success" : "danger"} dot>
-                          {user.active ? "Activo" : "Inactivo"}
+                      <div className="min-w-0">
+                        <p className="break-words text-sm font-semibold text-foreground">
+                          {user.name}
+                        </p>
+                        <p className="break-words text-[13px] text-muted-foreground">
+                          {user.email}
+                        </p>
+                      </div>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2 @2xl:shrink-0 @2xl:justify-end">
+                      {/* An older API may omit `role`; an icon-only badge would read as broken. */}
+                      {user.role && (
+                        <Badge variant="default">
+                          <Shield className="mr-1 h-3 w-3 text-muted-foreground" />
+                          {user.isPrimaryOwner ? "Propietario" : roleLabel[user.role] || user.role}
                         </Badge>
-                        {(user.id === currentUser?.id || mayManage(user)) && (
-                          <Button
-                            size="sm"
-                            variant="secondary"
-                            aria-label={`${user.active ? "Desactivar" : "Activar"} usuario ${user.name}`}
-                            onClick={() => handleToggleActive(user.id)}
-                            disabled={
-                              user.id === currentUser?.id || toggleUserActive.isPending
-                            }
-                          >
-                            {user.active ? "Desactivar" : "Activar"}
-                          </Button>
-                        )}
-                        {user.id !== currentUser?.id && (
-                          <>
-                            {mayManage(user) && (
-                              <Button
-                                size="sm"
-                                variant="secondary"
-                                aria-label={`Editar usuario ${user.name}`}
-                                onClick={() => openEditModal(user)}
-                              >
-                                <SquarePen className="h-3.5 w-3.5" /> Editar
-                              </Button>
-                            )}
-                            {/* The dialog asks the server whether this person
-                                already reaches every site; the list carries no role. */}
+                      )}
+                      <Badge variant={user.active ? "success" : "default"} dot>
+                        {user.active ? "Activo" : "Inactivo"}
+                      </Badge>
+                      {(user.id === currentUser?.id || mayManage(user)) && (
+                        <Button
+                          size="sm"
+                          variant="secondary"
+                          aria-label={`${user.active ? "Desactivar" : "Activar"} usuario ${user.name}`}
+                          onClick={() => handleToggleActive(user.id)}
+                          disabled={
+                            user.id === currentUser?.id || toggleUserActive.isPending
+                          }
+                        >
+                          {user.active ? "Desactivar" : "Activar"}
+                        </Button>
+                      )}
+                      {user.id !== currentUser?.id && (
+                        <>
+                          {mayManage(user) && (
                             <Button
                               size="sm"
                               variant="secondary"
-                              aria-label={`Sedes de ${user.name}`}
-                              onClick={() => setUserToAssignSites(user)}
+                              aria-label={`Editar usuario ${user.name}`}
+                              onClick={() => openEditModal(user)}
                             >
-                              <Building2 className="h-3.5 w-3.5" /> Sedes
+                              <SquarePen className="h-3.5 w-3.5" /> Editar
                             </Button>
-                            {mayManage(user) && (
-                              <Button
-                                size="sm"
-                                variant="secondary"
-                                className="h-9 w-9 px-0"
-                                aria-label={`Restablecer contraseña de ${user.name}`}
-                                onClick={() => {
-                                  setUserToReset(user);
-                                  setShowResetModal(true);
-                                  setNewPassword("");
-                                }}
-                              >
-                                <KeyRound className="h-3.5 w-3.5" />
-                              </Button>
-                            )}
-                            {mayManage(user) && (
-                              <Button
-                                size="sm"
-                                variant="danger"
-                                className="h-9 w-9 px-0"
-                                aria-label={`Eliminar usuario ${user.name}`}
-                                onClick={() => {
-                                  setUserToDelete(user.id);
-                                  setShowDeleteModal(true);
-                                }}
-                              >
-                                <Trash2 className="h-3.5 w-3.5" />
-                              </Button>
-                            )}
-                          </>
-                        )}
-                      </div>
+                          )}
+                          {/* The dialog asks the server whether this person
+                              already reaches every site; the list carries no role. */}
+                          <Button
+                            size="sm"
+                            variant="secondary"
+                            aria-label={`Sedes de ${user.name}`}
+                            onClick={() => setUserToAssignSites(user)}
+                          >
+                            <Building2 className="h-3.5 w-3.5" /> Sedes
+                          </Button>
+                          {mayManage(user) && (
+                            <Button
+                              size="sm"
+                              variant="secondary"
+                              className="h-9 w-9 px-0"
+                              aria-label={`Restablecer contraseña de ${user.name}`}
+                              onClick={() => {
+                                setUserToReset(user);
+                                setShowResetModal(true);
+                                setNewPassword("");
+                              }}
+                            >
+                              <KeyRound className="h-3.5 w-3.5" />
+                            </Button>
+                          )}
+                          {mayManage(user) && (
+                            <Button
+                              size="sm"
+                              variant="danger"
+                              className="h-9 w-9 px-0"
+                              aria-label={`Eliminar usuario ${user.name}`}
+                              onClick={() => {
+                                setUserToDelete(user.id);
+                                setShowDeleteModal(true);
+                              }}
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </Button>
+                          )}
+                        </>
+                      )}
                     </div>
-                  );
-                })}
-              </div>
-            )}
-          </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
         </div>
       </div>
 

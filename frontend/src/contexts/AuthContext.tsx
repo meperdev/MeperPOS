@@ -9,7 +9,8 @@ import {
   useMemo,
   useRef,
 } from "react";
-import { api, getApiErrorMessage } from "@/lib/api";
+import axios from "axios";
+import { api, getApiErrorMessage, isTransientFailure } from "@/lib/api";
 import { canChangeOrganizationScope } from "@/lib/organizationScope";
 import { safeSetItem, safeRemoveItem } from "@/lib/utils";
 import {
@@ -18,8 +19,10 @@ import {
   clearSessionState,
   USER_DISPLAY_CACHE_KEY,
 } from "@/lib/session";
-import { useRouter } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import { OrganizationSelectModal } from "@/components/auth/OrganizationSelectModal";
+import { ErrorState } from "@/components/ui/ErrorState";
+import { SessionChangedNotice } from "@/components/layout/SessionChangedNotice";
 import { useToast } from "@/contexts/ToastContext";
 import { clearPausedSalesForUser } from "@/hooks/usePausedSales";
 import { useQueryClient } from "@tanstack/react-query";
@@ -83,6 +86,11 @@ interface AuthContextType {
   needsOrganizationSelection: boolean;
 }
 
+/** Waits before the second and third attempts of the silent restore. */
+const RESTORE_RETRY_DELAYS_MS = [1000, 3000];
+/** Pages that show nothing protected, so an unverified session cannot block them. */
+const PUBLIC_PATHS = ["/login", "/register", "/offline"];
+
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {
@@ -90,7 +98,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [loading, setLoading] = useState(true);
   const [pendingSelection, setPendingSelection] =
     useState<PendingOrganizationSelection | null>(null);
+  // Every restore attempt failed transiently: neither signed in nor signed out.
+  const [restoreFailed, setRestoreFailed] = useState(false);
+  const [restoreRun, setRestoreRun] = useState(0);
   const router = useRouter();
+  const pathname = usePathname();
+  // Whoever lands on the login form came to sign in: one attempt, no waits.
+  const [bootedOnPublicPage] = useState(() => PUBLIC_PATHS.includes(pathname));
   const queryClient = useQueryClient();
   const { error: showError } = useToast();
 
@@ -103,28 +117,53 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
       // Silent restore: the httpOnly refresh_token cookie is the only
       // persisted credential. Refresh -> in-memory token -> revalidate user.
-      try {
-        const response = await api.post<AuthTokenResponse>("/auth/refresh", {});
-        const accessToken = extractAccessToken(response.data);
-        if (!accessToken) {
-          throw new Error("No access token in refresh response");
-        }
-        setAccessToken(accessToken);
+      for (let attempt = 0; ; attempt++) {
+        try {
+          const response = await api.post<AuthTokenResponse>(
+            "/auth/refresh",
+            {}
+          );
+          const accessToken = extractAccessToken(response.data);
+          if (!accessToken) {
+            throw new Error("No access token in refresh response");
+          }
+          setAccessToken(accessToken);
 
-        const profileResponse = await api.get<User>("/auth/profile");
-        setUser(profileResponse.data);
-        safeSetItem(USER_DISPLAY_CACHE_KEY, JSON.stringify(profileResponse.data));
-      } catch {
-        clearAccessToken();
-        safeRemoveItem(USER_DISPLAY_CACHE_KEY);
-        setUser(null);
-      } finally {
-        setLoading(false);
+          const profileResponse = await api.get<User>("/auth/profile");
+          setUser(profileResponse.data);
+          safeSetItem(
+            USER_DISPLAY_CACHE_KEY,
+            JSON.stringify(profileResponse.data)
+          );
+        } catch (error) {
+          if (axios.isAxiosError(error) && isTransientFailure(error)) {
+            const delay = bootedOnPublicPage
+              ? undefined
+              : RESTORE_RETRY_DELAYS_MS[attempt];
+            if (delay !== undefined) {
+              await new Promise((resolve) => setTimeout(resolve, delay));
+              continue;
+            }
+            setRestoreFailed(true);
+          } else {
+            clearAccessToken();
+            safeRemoveItem(USER_DISPLAY_CACHE_KEY);
+            setUser(null);
+          }
+        }
+        break;
       }
+      setLoading(false);
     };
 
     void restoreSession();
-  }, []);
+  }, [restoreRun, bootedOnPublicPage]);
+
+  const retryRestore = () => {
+    setRestoreFailed(false);
+    setLoading(true);
+    setRestoreRun((run) => run + 1);
+  };
 
   // The query cache belongs to the authenticated identity. No query key is
   // identity-scoped, so any transition to a different user or organization must
@@ -320,6 +359,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       queryClient.clear();
       setUser(null);
       setPendingSelection(null);
+      setRestoreFailed(false);
       router.push("/login");
     };
 
@@ -340,15 +380,33 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     [user, loading, login, logout, switchOrganization, pendingSelection]
   );
 
+  // Rendering the pages here would let their guards read "no user" as signed
+  // out, so none of them mounts until the identity is settled.
+  const unverified =
+    restoreFailed && !user && !PUBLIC_PATHS.includes(pathname);
+
   return (
     <AuthContext.Provider value={value}>
-      {children}
+      {unverified ? (
+        <main className="flex min-h-dvh items-center justify-center bg-background p-4">
+          <ErrorState
+            className="w-full max-w-md"
+            title="No pudimos verificar tu sesión"
+            message="Revisa tu conexión a internet e inténtalo de nuevo."
+            retryLabel="Reintentar"
+            onRetry={retryRestore}
+          />
+        </main>
+      ) : (
+        children
+      )}
       {pendingSelection && (
         <OrganizationSelectModal
           organizations={pendingSelection.organizations}
           onSelect={selectOrganization}
         />
       )}
+      <SessionChangedNotice />
     </AuthContext.Provider>
   );
 }

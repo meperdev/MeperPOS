@@ -126,20 +126,29 @@ afterEach(() => {
 });
 
 describe("Purchase order card — header", () => {
-  it("reads the supplier first, the order number underneath and the status on the right", () => {
-    const { element, card } = renderCard();
+  it("reads the whole supplier name on up to two lines, with no truck tile", () => {
+    const name = "Distribuidora de Alimentos y Bebidas del Valle del Cauca";
+    const { element, card } = renderCard(
+      makeOrder({ supplier: { id: "s-1", name } }),
+    );
 
-    const supplier = card.getByText("Distribuidora Andina");
-    expect(supplier).toHaveClass("truncate", "text-sm", "font-semibold");
+    const supplier = card.getByText(name);
+    expect(supplier).toHaveClass("line-clamp-2", "text-sm", "font-semibold");
+    expect(supplier).not.toHaveClass("truncate");
+    expect(element.querySelector("svg.lucide-truck")).toBeNull();
+  });
+
+  it("puts the status badge beside the order number", () => {
+    const { card } = renderCard();
 
     const number = card.getByText("OC-42");
     expect(number).toHaveClass("id-text", "text-[13px]", "text-muted-foreground");
-
-    // 32px icon tile, as in the loan card.
-    const tile = element.querySelector("svg")?.parentElement;
-    expect(tile).toHaveClass("h-8", "w-8", "rounded-lg", "border");
-
-    expect(card.getByText("Recibida parcial")).toBeTruthy();
+    expect(
+      within(number.parentElement!).getByText("Recibida parcial"),
+    ).toBeTruthy();
+    expect(
+      within(number.parentElement!).queryByText("Distribuidora Andina"),
+    ).toBeNull();
   });
 });
 
@@ -161,7 +170,7 @@ describe("Purchase order card — reception progress", () => {
     expect(fill.style.width).toBe("30%");
   });
 
-  it("replaces the bar with the settled strip once every unit was received", () => {
+  it("replaces the bar with the stamp once every unit was received", () => {
     const { card } = renderCard(
       makeOrder({
         status: "RECEIVED",
@@ -175,13 +184,12 @@ describe("Purchase order card — reception progress", () => {
 
     expect(card.queryByRole("progressbar")).toBeNull();
 
-    const strip = card.getByTestId("po-settled-line");
-    expect(strip).toHaveClass("h-7", "w-full", "bg-muted/40");
-    expect(within(strip).getByText("Recibida completa")).toBeInTheDocument();
-    // `receivedAt` is an instant, so the strip reads the compact day.
+    const stamp = within(card.getByTestId("po-settled-line"));
+    expect(stamp.getByText("Recibida")).toBeInTheDocument();
+    // `receivedAt` is an instant, so the card reads the compact day.
     expect(
-      within(strip).getByText(formatDateShort("2026-04-22T15:30:00.000Z")),
-    ).toHaveClass("ml-auto", "text-muted-foreground");
+      card.getByText(`El ${formatDateShort("2026-04-22T15:30:00.000Z")}`),
+    ).toBeInTheDocument();
   });
 
   it("settles on the quantities when the status has not caught up", () => {
@@ -196,10 +204,11 @@ describe("Purchase order card — reception progress", () => {
     );
 
     expect(card.queryByRole("progressbar")).toBeNull();
-    // No received day in the payload: the strip states the verdict alone.
-    expect(card.getByTestId("po-settled-line").textContent).toBe(
-      "Recibida completa",
-    );
+    // No received day in the payload: the stamp states the verdict alone.
+    expect(
+      within(card.getByTestId("po-settled-line")).getByText("Recibida"),
+    ).toBeInTheDocument();
+    expect(card.queryByText(/^El /)).toBeNull();
   });
 
   it("keeps a draft at zero in the muted tone", () => {
@@ -228,45 +237,83 @@ describe("Purchase order card — reception progress", () => {
 });
 
 describe("Purchase order card — amounts", () => {
-  it("states the total, the line count and the ordered units in three divided cells", () => {
-    const { card } = renderCard();
+  it("leads with the total, read from decimal text and never cut", () => {
+    const { card } = renderCard(makeOrder({ total: "123456789.00" }));
 
-    expect(card.getByText("Total compra")).toBeTruthy();
-    // The money cell reads the server's total; the query compares textContent
-    // because `formatCurrency` joins symbol and amount with a no-break space.
-    expect(card.getByText("Total compra").nextElementSibling?.textContent).toBe(
-      formatCurrency(200_000),
-    );
-    expect(card.getByText("Productos")).toBeTruthy();
-    expect(card.getByText("2")).toBeTruthy();
-    expect(card.getByText("Unidades")).toBeTruthy();
-    expect(card.getByText("10")).toBeTruthy();
-
-    const row = card.getByText("Total compra").closest("div")?.parentElement;
-    expect(row).toHaveClass("grid", "grid-cols-3", "divide-x", "divide-border/60");
+    const total = card.getByText("Total compra").nextElementSibling!;
+    // `textContent`: `formatCurrency` joins symbol and amount with a no-break space.
+    expect(total.textContent).toBe(formatCurrency(123_456_789));
+    expect(total).toHaveClass("whitespace-nowrap", "text-xl", "tabular-nums");
+    expect(total).not.toHaveClass("truncate");
+    // Ahead of the progress bar and of every other figure.
+    expect(
+      total.compareDocumentPosition(card.getByRole("progressbar")) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
   });
 
-  it("falls back to two cells when there are no units to count", () => {
+  it("states the units once, in the progress line, and counts the products quietly", () => {
     const { card } = renderCard(
-      makeOrder({ items: [makeItem({ qtyOrdered: 0, qtyReceived: 0 })] }),
+      makeOrder({
+        items: [
+          makeItem({ id: "item-1", qtyOrdered: 1200, qtyReceived: 1000 }),
+          makeItem({ id: "item-2", qtyOrdered: 4, qtyReceived: 1 }),
+        ],
+      }),
     );
 
-    expect(card.getByText("Productos")).toBeTruthy();
     expect(card.queryByText("Unidades")).toBeNull();
+    expect(card.getByText("1.001 de 1.204 und.")).toBeTruthy();
+    expect(card.getAllByText(/und\./)).toHaveLength(1);
+    expect(card.getByText("2 productos")).toHaveClass("text-muted-foreground");
+  });
 
-    const row = card.getByText("Total compra").closest("div")?.parentElement;
-    expect(row).toHaveClass("grid", "grid-cols-2");
+  it("reads one product in the singular", () => {
+    const { card } = renderCard(makeOrder({ items: [makeItem()] }));
+
+    expect(card.getByText("1 producto")).toBeTruthy();
   });
 
   it("still states the total when the payload carries no items at all", () => {
     const { card } = renderCard(makeOrder({ items: undefined }));
 
-    expect(card.getByText("Total compra")).toBeTruthy();
-    expect(card.queryByText("Productos")).toBeNull();
-    expect(card.queryByText("Unidades")).toBeNull();
+    expect(card.getByText("Total compra").nextElementSibling?.textContent).toBe(
+      formatCurrency(200_000),
+    );
+    expect(card.queryByText(/productos?$/)).toBeNull();
+    expect(card.queryByText(/und\./)).toBeNull();
+  });
+});
 
-    const row = card.getByText("Total compra").closest("div")?.parentElement;
-    expect(row).toHaveClass("grid", "grid-cols-1");
+describe("Purchase order card — received order", () => {
+  const items = [
+    makeItem({ id: "item-1", qtyOrdered: 6, qtyReceived: 6 }),
+    makeItem({ id: "item-2", qtyOrdered: 4, qtyReceived: 4 }),
+  ];
+
+  it("says it was received once and keeps the units it no longer draws a bar for", () => {
+    const { card } = renderCard(
+      makeOrder({
+        status: "RECEIVED",
+        receivedAt: "2026-04-22T15:30:00.000Z",
+        items,
+      }),
+    );
+
+    expect(card.getAllByText(/Recibida/)).toHaveLength(1);
+    expect(
+      card.getAllByText(`El ${formatDateShort("2026-04-22T15:30:00.000Z")}`),
+    ).toHaveLength(1);
+    expect(card.getByText("2 productos · 10 und.")).toBeTruthy();
+  });
+
+  it("keeps the badge when there are no quantities to state it with", () => {
+    const { card } = renderCard(
+      makeOrder({ status: "RECEIVED", items: undefined }),
+    );
+
+    expect(card.getByText("Recibida")).toBeTruthy();
+    expect(card.queryByTestId("po-settled-line")).toBeNull();
   });
 });
 
@@ -318,6 +365,15 @@ describe("Purchase order card — footer", () => {
     // stays in the `title`.
     const sent = card.getByText(formatDateShort("2026-03-30T12:00:00.000Z"));
     expect(sent).toHaveAttribute("title", formatDate("2026-03-30T12:00:00.000Z"));
+  });
+
+  it("prints no delivery or send date it does not have", () => {
+    const { card } = renderCard(makeOrder());
+
+    expect(card.getByText("Creada")).toBeTruthy();
+    expect(card.queryByText("Enviada", { selector: "dt" })).toBeNull();
+    expect(card.queryByText("Entrega")).toBeNull();
+    expect(card.queryByText("—")).toBeNull();
   });
 
   it("keeps the note on one line with its full text reachable", () => {

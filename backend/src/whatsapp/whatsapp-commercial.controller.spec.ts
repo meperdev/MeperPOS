@@ -55,6 +55,8 @@ function fakeProvider(): WhatsAppProvider {
 
 function fakeConnections() {
   return {
+    // Spec S10: every organization is PRO unless a test says otherwise.
+    organizationPlan: jest.fn().mockResolvedValue('PRO'),
     getOrCreateCommercial: jest
       .fn()
       .mockImplementation((organizationId: string) =>

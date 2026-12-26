@@ -1,5 +1,12 @@
 import { describe, expect, it, vi } from "vitest";
-import { getPOSCapacity, observePOSGrid, POS_GRID_ROW_CLASSES, POS_MOBILE_PAGE_SIZE } from "./pos-layout";
+import {
+  getPOSCapacity,
+  observePOSGrid,
+  POS_CARD_ROW_HEIGHT,
+  POS_GRID_ROW_CLASSES,
+  POS_MIN_CARD_WIDTH,
+  POS_MOBILE_PAGE_SIZE,
+} from "./pos-layout";
 
 describe("POS grid measurement lifecycle", () => {
   it("updates only when capacity changes and disconnects the observer", () => {
@@ -103,8 +110,8 @@ describe("POS grid below lg", () => {
     Object.defineProperty(grid, "clientWidth", { get: () => 600 });
     const update = vi.fn();
     const stop = observePOSGrid(area, grid, update);
-    // 3 columns from a 152px minimum track in 600px, 2 rows from 520px at 224px rows.
-    expect(update).toHaveBeenLastCalledWith(6);
+    // jsdom measures no gaps: 4 columns from a 144px minimum track in 600px, 2 rows from 520px at 224px rows.
+    expect(update).toHaveBeenLastCalledWith(8);
     stop();
     vi.unstubAllGlobals();
   });
@@ -116,5 +123,26 @@ describe("POS grid below lg", () => {
     expect(POS_GRID_ROW_CLASSES).toContain("lg:grid-rows-[repeat(auto-fill,minmax(224px,1fr))]");
     expect(POS_GRID_ROW_CLASSES).toContain("lg:h-full");
     expect(POS_GRID_ROW_CLASSES).toContain("lg:[&>div]:aspect-auto");
+  });
+});
+
+describe("POS four columns (S32)", () => {
+  // Grid box measured with the 256px sidebar open: 626px at 1440, 532px at 1280.
+  const capacity = (width: number, height: number) => {
+    const columns = width >= 4 * POS_MIN_CARD_WIDTH + 36 ? 4 : 3;
+    return getPOSCapacity({
+      width, height, columnGap: 12, rowGap: 12, cardHeight: POS_CARD_ROW_HEIGHT,
+      cardWidth: Math.max(POS_MIN_CARD_WIDTH, (width - (columns - 1) * 12) / columns),
+    });
+  };
+
+  it("shows four columns and eight products at 1440x1000, three at 1280", () => {
+    expect(capacity(626, 684)).toBe(8);
+    expect(capacity(532, 684)).toBe(6);
+  });
+
+  it("keeps a card wide enough for a whole $ 1.234.567", () => {
+    // 115px of text-xl tabular figures, inside the border and the px-3 sheet.
+    expect(POS_MIN_CARD_WIDTH - 2 - 24).toBeGreaterThanOrEqual(115);
   });
 });

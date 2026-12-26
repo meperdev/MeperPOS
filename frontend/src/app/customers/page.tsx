@@ -26,6 +26,7 @@ import { EmptyState } from "@/components/ui/EmptyState";
 import { ErrorState } from "@/components/ui/ErrorState";
 import {
   FilterBar,
+  FilterClearButton,
   FilterGroup,
   FilterOptionButton,
 } from "@/components/ui/FilterBar";
@@ -60,15 +61,26 @@ import { useAuth } from "@/contexts/AuthContext";
 import { getApiErrorMessage } from "@/lib/api";
 import { hasAnyRole } from "@/lib/auth";
 
-const segmentConfig: Record<string, { variant: "success" | "warning" | "default" | "danger"; label: string }> = {
-  VIP:        { variant: "success", label: "VIP" },
-  FREQUENT:   { variant: "warning", label: "Frecuente" },
+// A segment is not a status: only VIP stands out, in the brand tint.
+const segmentConfig: Record<string, { variant: "primary" | "default"; label: string; className?: string }> = {
+  VIP:        { variant: "primary", label: "VIP" },
+  FREQUENT:   { variant: "default", label: "Frecuente" },
   OCCASIONAL: { variant: "default", label: "Ocasional" },
-  INACTIVE:   { variant: "danger",  label: "Inactivo" },
+  INACTIVE:   { variant: "default", label: "Inactivo", className: "text-muted-foreground" },
 };
 
 /** Table view: a dense list keeps the page it always had. */
 const TABLE_PAGE_SIZE = 10;
+
+/** A group of the customer form under its quiet title. */
+function FormSection({ title, children }: { title: string; children: React.ReactNode }) {
+  return (
+    <div role="group" aria-label={title} className="space-y-3 border-t border-border/60 pt-3 first:border-t-0 first:pt-0">
+      <h3 className="text-[13px] font-semibold text-muted-foreground">{title}</h3>
+      {children}
+    </div>
+  );
+}
 
 function CustomerAvatar({ name }: { name: string }) {
   const initials = name
@@ -149,6 +161,13 @@ export default function CustomersPage() {
   const deleteCustomer = useDeleteCustomer();
   const customers = data?.data ?? [];
   const meta = data?.meta;
+  const isFiltered = search !== "" || segment !== "";
+
+  const clearFilters = () => {
+    setPage(1);
+    setSearch("");
+    setSegment("");
+  };
 
   const handleEdit = (customer: Customer) => {
     if (!canEdit) return;
@@ -282,11 +301,20 @@ export default function CustomersPage() {
         ) : showSkeleton ? (
           <CollectionSkeleton
             viewMode={viewMode}
-            columns={6}
+            columns={5}
             rows={8}
             label="Cargando clientes..."
           />
-        ) : isLoading ? null : customers.length === 0 ? (
+        ) : isLoading ? null : customers.length === 0 && isFiltered ? (
+          <div className="flex flex-col items-center gap-2">
+            <EmptyState
+              icon={<Users className="w-5 h-5 text-muted-foreground" />}
+              title="Sin resultados"
+              subtitle="Ningún cliente coincide con la búsqueda o el segmento"
+            />
+            <FilterClearButton label="Limpiar filtros" onClick={clearFilters} />
+          </div>
+        ) : customers.length === 0 ? (
           <EmptyState icon={<Users className="w-5 h-5 text-muted-foreground" />} title="No hay clientes" subtitle="Agrega tu primer cliente" />
         ) : (
           <>
@@ -334,7 +362,7 @@ export default function CustomersPage() {
                       <div>
                         {/* Header */}
                         <div className="flex items-start justify-between gap-2">
-                          <div className="flex min-w-0 flex-1 items-center gap-2">
+                          <div className="flex min-w-0 flex-1 items-start gap-2">
                             <CustomerAvatar name={customer.name} />
                             <div className="min-w-0 flex-1">
                               <h3 className="text-sm font-semibold text-foreground truncate leading-tight">
@@ -343,15 +371,18 @@ export default function CustomersPage() {
                               <div className="mt-0.5 flex items-center gap-1.5 text-[13px] text-muted-foreground tabular-nums">
                                 <span>{customer.documentType}</span>
                                 <span>·</span>
-                                <span className="text-foreground/90 font-medium truncate">
+                                <span className="text-foreground/90 font-medium whitespace-nowrap">
                                   {customer.documentNumber}
                                 </span>
                               </div>
+                              {/* Its own line: the badge takes no width from the name or the document. */}
+                              <div className="mt-1 flex">
+                                <Badge variant={seg.variant} className={seg.className}>
+                                  {seg.label}
+                                </Badge>
+                              </div>
                             </div>
                           </div>
-                          <Badge variant={seg.variant} className="shrink-0">
-                            {seg.label}
-                          </Badge>
                         </div>
 
                         {/* Details */}
@@ -367,7 +398,7 @@ export default function CustomersPage() {
                                   {customer.phone ? (
                                     <span className="inline-flex items-center gap-1.5 min-w-0">
                                       <Phone className="w-3.5 h-3.5 shrink-0" />
-                                      <span className="text-foreground/90 tabular-nums truncate">
+                                      <span className="text-foreground/90 tabular-nums whitespace-nowrap">
                                         {customer.phone}
                                       </span>
                                     </span>
@@ -385,7 +416,7 @@ export default function CustomersPage() {
                               {customer.email && (
                                 <div className="flex items-center gap-2 text-[13px] text-muted-foreground">
                                   <Mail className="w-3.5 h-3.5 shrink-0" />
-                                  <span className="truncate">{customer.email}</span>
+                                  <span className="truncate" title={customer.email}>{customer.email}</span>
                                 </div>
                               )}
                               {customer.address && (
@@ -443,7 +474,7 @@ export default function CustomersPage() {
             ) : (
               <div
                 className={cn(
-                  "w-full rounded-xl border border-border/70 bg-card shadow-2xs overflow-hidden flex-1",
+                  "w-full rounded-xl border border-border/70 bg-card shadow-2xs overflow-hidden",
                   COLLECTION_CONTENT_ENTER_CLASSES,
                   COLLECTION_PENDING_CLASSES,
                   isFetching && COLLECTION_PENDING_OPACITY_CLASS,
@@ -457,12 +488,9 @@ export default function CustomersPage() {
                           Cliente
                         </TableCell>
                         <TableCell as="th" className="text-left text-xs font-medium text-muted-foreground">
-                          Documento
-                        </TableCell>
-                        <TableCell as="th" className="text-left text-xs font-medium text-muted-foreground">
                           Contacto
                         </TableCell>
-                        <TableCell as="th" className="text-left text-xs font-medium text-muted-foreground">
+                        <TableCell as="th" className="hidden xl:table-cell text-left text-xs font-medium text-muted-foreground">
                           {vehiclesEnabled ? "Placa / Ref" : "Referencia"}
                         </TableCell>
                         <TableCell as="th" className="text-left text-xs font-medium text-muted-foreground">
@@ -486,7 +514,7 @@ export default function CustomersPage() {
                               <div className="flex items-center gap-2 min-w-0">
                                 <CustomerAvatar name={customer.name} />
                                 <div className="min-w-0">
-                                  <p className="text-sm font-semibold text-foreground truncate max-w-[210px]">
+                                  <p className="text-sm font-semibold text-foreground truncate max-w-[160px] xl:max-w-[210px]">
                                     {canEdit ? (
                                       <button
                                         type="button"
@@ -503,31 +531,33 @@ export default function CustomersPage() {
                                       customer.name
                                     )}
                                   </p>
-                                  {customer.address && (
-                                    <p className="text-[13px] text-muted-foreground truncate max-w-[210px]">
-                                      {customer.address}
-                                    </p>
-                                  )}
+                                  {/* One line with the address beside it, so every row keeps the height the page size is measured from. */}
+                                  <p className="flex items-center gap-1.5 text-[13px] text-muted-foreground tabular-nums">
+                                    <span>{customer.documentType}</span>
+                                    <span className="font-medium text-foreground whitespace-nowrap">
+                                      {customer.documentNumber}
+                                    </span>
+                                    {customer.address && (
+                                      <>
+                                        <span className="hidden xl:inline">·</span>
+                                        <span className="hidden xl:inline truncate max-w-[140px]" title={customer.address}>
+                                          {customer.address}
+                                        </span>
+                                      </>
+                                    )}
+                                  </p>
                                 </div>
                               </div>
-                            </TableCell>
-                            <TableCell className="whitespace-nowrap text-sm tabular-nums">
-                              <span className="text-muted-foreground mr-1.5">
-                                {customer.documentType}
-                              </span>
-                              <span className="font-semibold text-foreground">
-                                {customer.documentNumber}
-                              </span>
                             </TableCell>
                             <TableCell>
                               <div className="space-y-0.5 text-[13px]">
                                 {customer.phone && (
-                                  <p className="text-foreground tabular-nums">
+                                  <p className="text-foreground tabular-nums whitespace-nowrap">
                                     {customer.phone}
                                   </p>
                                 )}
                                 {customer.email && (
-                                  <p className="text-muted-foreground truncate max-w-[160px]">
+                                  <p className="text-muted-foreground truncate max-w-[150px] xl:max-w-[210px]" title={customer.email}>
                                     {customer.email}
                                   </p>
                                 )}
@@ -536,7 +566,7 @@ export default function CustomersPage() {
                                 )}
                               </div>
                             </TableCell>
-                            <TableCell>
+                            <TableCell className="hidden xl:table-cell">
                               <div className="flex flex-wrap items-center gap-1.5">
                                 {vehiclesEnabled && customer.placaMoto && (
                                   <span className="inline-flex items-center gap-1 rounded-md border border-border/70 bg-muted/50 px-1.5 py-0.5 text-xs font-semibold text-foreground">
@@ -555,7 +585,7 @@ export default function CustomersPage() {
                               </div>
                             </TableCell>
                             <TableCell>
-                              <Badge variant={seg.variant}>{seg.label}</Badge>
+                              <Badge variant={seg.variant} className={seg.className}>{seg.label}</Badge>
                             </TableCell>
                             <TableCell className="text-right">
                               <div
@@ -617,18 +647,46 @@ export default function CustomersPage() {
 
       <Modal isOpen={canCreate && showModal} onClose={() => setShowModal(false)} title={editingCustomer ? "Editar cliente" : "Nuevo cliente"} size="md">
         <form onSubmit={handleSubmit} className="space-y-4">
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <Input label="Nombre" value={formData.name || ""} onChange={(e) => setFormData({ ...formData, name: e.target.value })} required className="sm:col-span-2" />
-            <Select label="Tipo de documento" value={formData.documentType || "CC"} onChange={(value) => setFormData({ ...formData, documentType: value })} options={[{ value: "CC", label: "Cédula de ciudadanía" }, { value: "NIT", label: "NIT" }, { value: "CE", label: "Cédula de extranjería" }, { value: "TI", label: "Tarjeta de identidad" }]} />
-            <Input label="Número de documento" value={formData.documentNumber || ""} onChange={(e) => setFormData({ ...formData, documentNumber: e.target.value })} required />
-            <Input label="Teléfono" value={formData.phone || ""} onChange={(e) => setFormData({ ...formData, phone: e.target.value })} />
-            <Input label="Email" type="email" value={formData.email || ""} onChange={(e) => setFormData({ ...formData, email: e.target.value })} />
-            <Input label="Dirección" value={formData.address || ""} onChange={(e) => setFormData({ ...formData, address: e.target.value })} />
-            <Select label="Segmento" value={formData.segment || "OCCASIONAL"} onChange={(value) => setFormData({ ...formData, segment: value as Customer["segment"] })} options={[{ value: "OCCASIONAL", label: "Ocasional" }, { value: "FREQUENT", label: "Frecuente" }, { value: "VIP", label: "VIP" }, { value: "INACTIVE", label: "Inactivo" }]} />
-            <Input label="Referencia" value={formData.referencia || ""} onChange={(e) => setFormData({ ...formData, referencia: e.target.value })} />
-            {vehiclesEnabled && <div><Input label="Placa de la moto" value={formData.placaMoto || ""} onChange={(e) => setFormData({ ...formData, placaMoto: e.target.value })} /><p className="mt-1 text-[13px] text-muted-foreground">Placa anterior; se conserva por compatibilidad.</p></div>}
-          </div>
-          {vehiclesEnabled && editingCustomer && <CustomerVehicles key={editingCustomer.id} customerId={editingCustomer.id} />}
+          <FormSection title="Datos personales">
+            <Input label="Nombre" value={formData.name || ""} onChange={(e) => setFormData({ ...formData, name: e.target.value })} required />
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <Select label="Tipo de documento" value={formData.documentType || "CC"} onChange={(value) => setFormData({ ...formData, documentType: value })} options={[{ value: "CC", label: "Cédula de ciudadanía" }, { value: "NIT", label: "NIT" }, { value: "CE", label: "Cédula de extranjería" }, { value: "TI", label: "Tarjeta de identidad" }]} />
+              <Input label="Número de documento" value={formData.documentNumber || ""} onChange={(e) => setFormData({ ...formData, documentNumber: e.target.value })} required />
+            </div>
+          </FormSection>
+          <FormSection title="Contacto">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <Input label="Teléfono" value={formData.phone || ""} onChange={(e) => setFormData({ ...formData, phone: e.target.value })} />
+              <Input label="Email" type="email" value={formData.email || ""} onChange={(e) => setFormData({ ...formData, email: e.target.value })} />
+              <div className="sm:col-span-2">
+                <Input label="Dirección" value={formData.address || ""} onChange={(e) => setFormData({ ...formData, address: e.target.value })} />
+              </div>
+            </div>
+          </FormSection>
+          <FormSection title="Clasificación">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <Select label="Segmento" value={formData.segment || "OCCASIONAL"} onChange={(value) => setFormData({ ...formData, segment: value as Customer["segment"] })} options={[{ value: "OCCASIONAL", label: "Ocasional" }, { value: "FREQUENT", label: "Frecuente" }, { value: "VIP", label: "VIP" }, { value: "INACTIVE", label: "Inactivo" }]} />
+              <Input label="Referencia" value={formData.referencia || ""} onChange={(e) => setFormData({ ...formData, referencia: e.target.value })} />
+            </div>
+          </FormSection>
+          {/* Vehicles need a saved customer: a new one records its single plate. */}
+          {vehiclesEnabled && !editingCustomer && (
+            <FormSection title="Vehículos">
+              <Input label="Placa de la moto" value={formData.placaMoto || ""} onChange={(e) => setFormData({ ...formData, placaMoto: e.target.value })} />
+            </FormSection>
+          )}
+          {vehiclesEnabled && editingCustomer && (
+            <CustomerVehicles key={editingCustomer.id} customerId={editingCustomer.id}>
+              {/* The old single plate, only for who already has one; it stays
+                  while being edited and is saved with the customer. */}
+              {editingCustomer.placaMoto && (
+                <div>
+                  <Input label="Placa de la moto" value={formData.placaMoto || ""} onChange={(e) => setFormData({ ...formData, placaMoto: e.target.value })} />
+                  <p className="mt-1 text-[13px] text-muted-foreground">Placa anterior; se conserva por compatibilidad.</p>
+                </div>
+              )}
+            </CustomerVehicles>
+          )}
           <div className="flex flex-col sm:flex-row gap-2 justify-end pt-3.5 border-t border-border/60">
             <Button type="button" variant="secondary" onClick={() => setShowModal(false)} className="w-full sm:w-auto">Cancelar</Button>
             <Button type="submit" loading={createCustomer.isPending || updateCustomer.isPending} className="w-full sm:w-auto">{editingCustomer ? "Actualizar" : "Crear"}</Button>

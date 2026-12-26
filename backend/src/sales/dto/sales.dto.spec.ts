@@ -82,6 +82,42 @@ describe('sales DTO contract', () => {
     );
   });
 
+  describe('CreateSaleDto cashRegisterId (S13)', () => {
+    const pipe = new ValidationPipe({
+      whitelist: true,
+      forbidNonWhitelisted: true,
+      transform: true,
+      transformOptions: { enableImplicitConversion: true },
+    });
+    const transform = (cashRegisterId: unknown) =>
+      pipe.transform(
+        { items: validItems, payments: validPayments, cashRegisterId },
+        { type: 'body', metatype: CreateSaleDto },
+      );
+
+    it('accepts an exact register id', async () => {
+      await expect(transform('register-a')).resolves.toMatchObject({
+        cashRegisterId: 'register-a',
+      });
+    });
+
+    it('treats a null register as omitted instead of failing or crashing', async () => {
+      const dto = await transform(null);
+      expect(dto.cashRegisterId).toBeUndefined();
+    });
+
+    it('rejects an empty register id with a 400 before the service', async () => {
+      await expect(transform('')).rejects.toMatchObject({
+        status: 400,
+        response: {
+          message: expect.arrayContaining([
+            'cashRegisterId should not be empty',
+          ]),
+        },
+      });
+    });
+  });
+
   describe('confirmed catalog unit price', () => {
     const pipe = new ValidationPipe({
       whitelist: true,

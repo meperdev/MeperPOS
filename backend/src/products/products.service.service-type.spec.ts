@@ -66,7 +66,10 @@ describe('ProductsService — product versus service', () => {
   };
 
   const cloudinaryServiceMock = {};
-  const planLimitServiceMock = { invalidateCache: jest.fn() };
+  const planLimitServiceMock = {
+    invalidateCache: jest.fn(),
+    assertCanCreateWithinTx: jest.fn().mockResolvedValue(undefined),
+  };
 
   const USER_ID = 'user-1';
   const ORG_ID = 'org-1';
@@ -872,7 +875,14 @@ describe('ProductsService conversion eligibility', () => {
       state = pending;
       return result;
     });
-    service = new ProductsService(prisma as never, {} as never, {} as never);
+    service = new ProductsService(
+      prisma as never,
+      {} as never,
+      {
+        invalidateCache: jest.fn(),
+        assertCanCreateWithinTx: jest.fn().mockResolvedValue(undefined),
+      } as never,
+    );
   });
 
   it('rejects a conversion with zero reservations but outstanding units', async () => {

@@ -6,6 +6,7 @@ import {
   bogotaToday,
   toCalendarDay,
 } from '../purchase-orders/purchase-order-status';
+import { cleanCatalogText, STOCK_ALERT_NAME_LIMIT } from './stock-alerts.logic';
 import type {
   AlertCategory,
   AlertSeverity,
@@ -48,11 +49,15 @@ export function fingerprint(parts: readonly string[]): string {
     .slice(0, 16);
 }
 
-const LIMIT_LABELS: Record<AlertSignals['limits'][number]['type'], string> = {
+export const LIMIT_LABELS: Record<
+  AlertSignals['limits'][number]['type'],
+  string
+> = {
   users: 'usuarios',
   products: 'productos',
   customers: 'clientes',
   cashRegisters: 'cajas',
+  locations: 'sedes',
 };
 
 const SEVERITY_RANK: Record<AlertSeverity, number> = {
@@ -71,6 +76,19 @@ const CATEGORY_RANK: Record<AlertCategory, number> = {
 
 const plural = (count: number, one: string, many: string): string =>
   count === 1 ? one : many;
+
+/**
+ * "Café, Arroz y 2 más". The depleted go first, because the title counts them,
+ * and the rest by name so the text does not shuffle between requests.
+ */
+function namedProducts(items: AlertSignals['lowStock']): string {
+  const names = [...items]
+    .sort((a, b) => a.name.localeCompare(b.name, 'es'))
+    .map((item) => cleanCatalogText(item.name, STOCK_ALERT_NAME_LIMIT));
+  if (names.length === 1) return names[0];
+  if (names.length === 2) return `${names[0]} y ${names[1]}`;
+  return `${names[0]}, ${names[1]} y ${names.length - 2} más`;
+}
 
 /**
  * Whole calendar days in Bogotá from the day of `from` to the day of `to`.
@@ -112,7 +130,13 @@ function limitAlerts(limits: AlertSignals['limits']): OrgAlert[] {
         category: 'limits',
         severity: 'warning',
         title: `Alcanzaste el límite de ${label}`,
-        detail: `Usas ${limit.current} de ${limit.limit}. Para agregar más, actualiza tu plan.`,
+        detail:
+          limit.type === 'locations'
+            ? // PRO cannot upgrade past the sites maximum, so the sites copy
+              // never invites an upgrade even at capacity (S12); other limits
+              // keep the upgrade invitation.
+              `Usas ${limit.current} de ${limit.limit}. Llegaste al máximo de sedes de tu plan.`
+            : `Usas ${limit.current} de ${limit.limit}. Para agregar más, actualiza tu plan.`,
         href: '/settings/billing',
         revision,
       });
@@ -192,11 +216,12 @@ export function buildAlerts(signals: AlertSignals): OrgAlert[] {
 
   if (visible.stock && signals.lowStock.length > 0) {
     const items = signals.lowStock;
-    const depleted = items.filter((item) => item.stock === 0).length;
+    const depletedItems = items.filter((item) => item.stock === 0);
+    const depleted = depletedItems.length;
+    const stillLow = items.length - depleted;
     alerts.push({
       // The id names the condition, not the event: a product crossing to zero
-      // flips severity and title but must not look like a new alert, so the
-      // depleted count rides in the revision instead.
+      // flips severity and title but must not look like a new alert.
       id: 'stock:low',
       category: 'stock',
       severity: depleted > 0 ? 'critical' : 'warning',
@@ -204,12 +229,18 @@ export function buildAlerts(signals: AlertSignals): OrgAlert[] {
         depleted > 0
           ? `${depleted} ${plural(depleted, 'producto', 'productos')} ${plural(depleted, 'agotado', 'agotados')}`
           : 'Stock bajo',
-      detail: `${items.length} ${plural(items.length, 'producto', 'productos')} por debajo del mínimo.`,
+      // The names belong to the title: under "agotados", only the depleted ones.
+      detail:
+        depleted === 0
+          ? namedProducts(items)
+          : stillLow === 0
+            ? namedProducts(depletedItems)
+            : `${namedProducts(depletedItems)}. ${stillLow} más con stock bajo`,
       href: '/inventory?filter=lowStock',
-      revision: fingerprint([
-        ...items.map((item) => `${item.id}:${item.stock}:${item.minStock}`),
-        `depleted:${depleted}`,
-      ]),
+      // Only the set of low products: one more unit sold of an already low one
+      // is not news, and the title and detail carry the current numbers anyway.
+      revision: fingerprint(items.map((item) => item.id)),
+      members: items.map((item) => item.id).sort(),
     });
   }
 

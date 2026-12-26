@@ -11,6 +11,7 @@ import {
   getAccessToken,
   setAccessToken,
   clearAccessToken,
+  resetSessionChanged,
 } from "./session";
 
 type Adapter = (
@@ -260,6 +261,155 @@ describe("ApiClient interceptors - in-memory session + refresh flow (issue #48 s
       expect(urls).toEqual(["/orders", "/auth/refresh", "/orders"]);
       expect(onSessionExpired).not.toHaveBeenCalled();
     });
+  });
+});
+
+/** An axios failure carrying `status`, or no response at all when omitted. */
+function refreshFailure(
+  config: InternalAxiosRequestConfig,
+  status?: number
+): AxiosError {
+  if (status === undefined) {
+    return new AxiosError("Network Error", AxiosError.ERR_NETWORK, config, {});
+  }
+  return new AxiosError(
+    `Request failed with status code ${status}`,
+    AxiosError.ERR_BAD_RESPONSE,
+    config,
+    {},
+    { status, statusText: "", data: {}, headers: {}, config }
+  );
+}
+
+describe("ApiClient - refresh failures that do not end the session", () => {
+  let adapter: ReturnType<typeof vi.fn<Adapter>>;
+  let onSessionExpired: ReturnType<typeof vi.fn<() => void>>;
+  let axiosInstance: AxiosInstance;
+
+  beforeEach(() => {
+    adapter = vi.fn<Adapter>();
+    onSessionExpired = vi.fn<() => void>();
+    const client = new ApiClient(onSessionExpired);
+    axiosInstance = client.getAxiosInstance();
+    axiosInstance.defaults.adapter = adapter;
+    localStorage.setItem("user", JSON.stringify({ id: "user-a" }));
+    localStorage.setItem("selectedOrganizationId", "org-a");
+    setAccessToken("stale-token");
+  });
+
+  afterEach(() => {
+    clearAccessToken();
+    localStorage.clear();
+  });
+
+  function expectSessionKept(token = "stale-token") {
+    expect(getAccessToken()).toBe(token);
+    expect(localStorage.getItem("user")).toBe(JSON.stringify({ id: "user-a" }));
+    expect(localStorage.getItem("selectedOrganizationId")).toBe("org-a");
+    expect(onSessionExpired).not.toHaveBeenCalled();
+  }
+
+  it.each([
+    ["no response", undefined],
+    ["429", 429],
+    ["500", 500],
+    ["503", 503],
+  ])(
+    "keeps the session after a refresh with %s and tries again on the next 401",
+    async (_label, status) => {
+      let refreshAttempts = 0;
+      adapter.mockImplementation(async (config) => {
+        if (config.url === "/auth/refresh") {
+          refreshAttempts += 1;
+          if (refreshAttempts === 1) throw refreshFailure(config, status);
+          return okResponse(config, { accessToken: "fresh-token" });
+        }
+        if (!config._retry && getAccessToken() === "stale-token") {
+          throw error401(config);
+        }
+        return okResponse(config, { ok: true });
+      });
+
+      // The caller gets its own request's refusal, not the refresh's failure.
+      await expect(axiosInstance.get("/orders")).rejects.toMatchObject({
+        config: { url: "/orders" },
+        response: { status: 401 },
+      });
+      expectSessionKept();
+
+      await expect(axiosInstance.get("/orders")).resolves.toMatchObject({
+        data: { ok: true },
+      });
+      expect(refreshAttempts).toBe(2);
+      expectSessionKept("fresh-token");
+    }
+  );
+
+  it("shares one transiently failed refresh among concurrent 401s", async () => {
+    adapter.mockImplementation(async (config) => {
+      if (config.url === "/auth/refresh") throw refreshFailure(config, 429);
+      throw error401(config);
+    });
+
+    const results = await Promise.allSettled([
+      axiosInstance.get("/a"),
+      axiosInstance.get("/b"),
+      axiosInstance.get("/c"),
+    ]);
+
+    expect(results).toMatchObject(
+      ["/a", "/b", "/c"].map((url) => ({
+        status: "rejected",
+        reason: { config: { url }, response: { status: 401 } },
+      }))
+    );
+    expect(
+      adapter.mock.calls.filter((call) => call[0].url === "/auth/refresh")
+    ).toHaveLength(1);
+    expectSessionKept();
+  });
+
+  it("does not replay a bound POS write when the refresh fails transiently", async () => {
+    const token = accessToken({ sub: "user-a", organizationId: "org-a" });
+    setAccessToken(token);
+    adapter.mockImplementation(async (config) => {
+      if (config.url === "/auth/refresh") throw refreshFailure(config);
+      throw error401(config);
+    });
+
+    await expect(
+      axiosInstance.post("/sales", {}, {
+        posScope: { userId: "user-a", organizationId: "org-a" },
+      })
+    ).rejects.toMatchObject({ response: { status: 401 } });
+
+    expect(adapter.mock.calls.map((call) => call[0].url)).toEqual([
+      "/sales",
+      "/auth/refresh",
+    ]);
+    expectSessionKept(token);
+  });
+
+  it.each([
+    ["a 403", (config: InternalAxiosRequestConfig) => {
+      throw refreshFailure(config, 403);
+    }],
+    ["a success without a token", (config: InternalAxiosRequestConfig) =>
+      okResponse(config, {})],
+  ])("still tears the session down when the refresh answers %s", async (_label, refresh) => {
+    adapter.mockImplementation(async (config) => {
+      if (config.url === "/auth/refresh") return refresh(config);
+      throw error401(config);
+    });
+
+    await expect(axiosInstance.get("/orders")).rejects.toMatchObject({
+      response: { status: 401 },
+    });
+
+    expect(getAccessToken()).toBeNull();
+    expect(localStorage.getItem("user")).toBeNull();
+    expect(localStorage.getItem("selectedOrganizationId")).toBeNull();
+    expect(onSessionExpired).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -550,5 +700,176 @@ describe("public API error contract", () => {
         "ROLLBACK-SENSITIVE-DIAGNOSTIC",
       );
     });
+  });
+});
+
+describe("ApiClient - another person signed in on this browser (S52)", () => {
+  let adapter: ReturnType<typeof vi.fn<Adapter>>;
+  let onSessionExpired: ReturnType<typeof vi.fn<() => void>>;
+  let client: ApiClient;
+  const userA = accessToken({ sub: "user-a", organizationId: "org-a" });
+  const userB = accessToken({ sub: "user-b", organizationId: "org-b" });
+  const message =
+    "Otra persona inició sesión en este navegador. Esto no se envió.";
+  const refused = { code: "ERR_SESSION_CHANGED", message };
+
+  /** Every request of A has expired, and the refresh cookie is now `next`'s. */
+  function cookieBelongsTo(next: string) {
+    adapter.mockImplementation(async (config) => {
+      if (config.url === "/auth/refresh") {
+        return okResponse(config, { accessToken: next });
+      }
+      if (config.headers.get("Authorization") === `Bearer ${userA}`) {
+        throw error401(config);
+      }
+      return okResponse(config, { ok: true });
+    });
+  }
+
+  const sentUrls = () => adapter.mock.calls.map((call) => call[0].url);
+
+  beforeEach(() => {
+    adapter = vi.fn<Adapter>();
+    onSessionExpired = vi.fn<() => void>();
+    client = new ApiClient(onSessionExpired);
+    client.getAxiosInstance().defaults.adapter = adapter;
+    // What B's sign in left in the storage both tabs share.
+    localStorage.setItem("user", JSON.stringify({ id: "user-b" }));
+    localStorage.setItem("selectedOrganizationId", "org-b");
+    setAccessToken(userA);
+  });
+
+  afterEach(() => {
+    resetSessionChanged();
+    clearAccessToken();
+    localStorage.clear();
+  });
+
+  function expectNothingAdoptedNorTornDown() {
+    expect(getAccessToken()).toBe(userA);
+    expect(localStorage.getItem("user")).toBe(JSON.stringify({ id: "user-b" }));
+    expect(localStorage.getItem("selectedOrganizationId")).toBe("org-b");
+    expect(onSessionExpired).not.toHaveBeenCalled();
+  }
+
+  it("never sends an expense again under the other person", async () => {
+    cookieBelongsTo(userB);
+
+    const error = await client
+      .post("/expenses", { amount: 1000 })
+      .catch((reason: unknown) => reason);
+
+    expect(error).toMatchObject({ code: refused.code });
+    expect(getApiErrorDetails(error, "Error al crear el gasto")).toMatchObject(
+      refused
+    );
+    expect(sentUrls()).toEqual(["/expenses", "/auth/refresh"]);
+    expectNothingAdoptedNorTornDown();
+  });
+
+  it("stops the next write after a background question found out", async () => {
+    cookieBelongsTo(userB);
+
+    await expect(client.get("/alerts")).rejects.toMatchObject(refused);
+    await expect(client.post("/expenses", {})).rejects.toMatchObject(refused);
+
+    expect(sentUrls()).toEqual(["/alerts", "/auth/refresh"]);
+    expectNothingAdoptedNorTornDown();
+  });
+
+  it.each([
+    ["get", "/alerts"],
+    ["get", "/sales"],
+    ["post", "/expenses"],
+    ["post", "/auth/logout"],
+    ["post", "/auth/refresh"],
+  ])("sends no %s %s from then on", async (method, url) => {
+    cookieBelongsTo(userB);
+    await expect(client.get("/alerts")).rejects.toMatchObject(refused);
+    adapter.mockClear();
+
+    await expect(
+      client.getAxiosInstance().request({ method, url })
+    ).rejects.toMatchObject(refused);
+
+    expect(adapter).not.toHaveBeenCalled();
+    expectNothingAdoptedNorTornDown();
+  });
+
+  it("rejects every waiting request without sending any of them again", async () => {
+    cookieBelongsTo(userB);
+
+    const results = await Promise.allSettled([
+      client.post("/a"),
+      client.post("/b"),
+      client.get("/c"),
+    ]);
+
+    expect(results).toMatchObject(
+      [1, 2, 3].map(() => ({ status: "rejected", reason: refused }))
+    );
+    expect(sentUrls()).toEqual(["/a", "/b", "/c", "/auth/refresh"]);
+    expectNothingAdoptedNorTornDown();
+  });
+
+  it("does not sign anybody out when a request in flight is refused late", async () => {
+    let answerLate: () => void = () => {};
+    cookieBelongsTo(userB);
+    const answers = adapter.getMockImplementation()!;
+    adapter.mockImplementation((config) =>
+      config.url === "/slow"
+        ? new Promise((_resolve, reject) => {
+            answerLate = () => reject(error401(config));
+          })
+        : answers(config)
+    );
+
+    const slow = client.post("/slow");
+    await expect(client.get("/alerts")).rejects.toMatchObject(refused);
+    answerLate();
+
+    await expect(slow).rejects.toMatchObject(refused);
+    expect(sentUrls()).toEqual(["/slow", "/alerts", "/auth/refresh"]);
+    expectNothingAdoptedNorTornDown();
+  });
+
+  it.each([
+    ["the same person signed in again", userA, accessToken({ sub: "user-a" })],
+    ["the new token has no readable user", userA, "opaque-token"],
+    ["the old token has no readable user", "opaque-old", userB],
+    ["the new token names no user", userA, accessToken({ role: "ADMIN" })],
+  ])("adopts the refresh when %s", async (_label, current, next) => {
+    setAccessToken(current);
+    adapter.mockImplementation(async (config) => {
+      if (config.url === "/auth/refresh") {
+        return okResponse(config, { accessToken: next });
+      }
+      if (!config._retry) throw error401(config);
+      return okResponse(config, { ok: true });
+    });
+
+    await expect(client.post("/expenses", {})).resolves.toMatchObject({
+      data: { ok: true },
+    });
+    await expect(client.post("/expenses", {})).resolves.toBeTruthy();
+    expect(getAccessToken()).toBe(next);
+  });
+
+  it("answers a refused POS request as never sent, with its own message", async () => {
+    const error = await client
+      .post("/sales", {}, {
+        posScope: { userId: "user-c", organizationId: "org-a" },
+      })
+      .catch((reason: unknown) => reason);
+
+    // A status of its own: no caller may take it for a reply that got lost.
+    expect(error).toMatchObject({
+      code: "ERR_POS_SCOPE_MISMATCH",
+      response: { status: 412 },
+    });
+    expect(getApiErrorMessage(error, "Error al realizar la venta")).toBe(
+      "La sesión cambió de usuario u organización; no se envió la solicitud del punto de venta."
+    );
+    expect(adapter).not.toHaveBeenCalled();
   });
 });

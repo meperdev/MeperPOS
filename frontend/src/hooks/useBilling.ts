@@ -34,6 +34,9 @@ export function useRegisterPayment() {
       method: "CASH" | "CARD" | "TRANSFER";
       date?: string;
       status?: "PENDING" | "PAID" | "FAILED";
+      periodStart: string;
+      periodEnd: string;
+      idempotencyKey: string;
     }) => api.post<PaymentRecord>("/billing/payments", data).then((res) => res.data),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["billing", "payments"] });

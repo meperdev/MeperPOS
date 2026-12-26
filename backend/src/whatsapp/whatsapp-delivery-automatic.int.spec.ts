@@ -16,7 +16,7 @@
  * Every row this suite creates is uniquely named and belongs to this file; the
  * fixtures are deleted at the end, and nothing that existed before is touched.
  */
-import { PrismaClient } from '@prisma/client';
+import { PlanType, PrismaClient } from '@prisma/client';
 import type { WhatsAppConnectionsService } from './whatsapp-connections.service';
 import {
   MAX_CONSECUTIVE_SCHEDULED_FAILURES,
@@ -66,7 +66,13 @@ describe('WhatsApp automatic report (real PostgreSQL)', () => {
 
   beforeAll(async () => {
     const organization = await prisma.organization.create({
-      data: { name: `Automatic report ${suffix}`, slug: `automatic-${suffix}` },
+      // Spec S10: the daily report is PRO-only, so this suite's organization
+      // rides on PRO; the runtime BASIC case is pinned in the unit spec.
+      data: {
+        name: `Automatic report ${suffix}`,
+        slug: `automatic-${suffix}`,
+        plan: PlanType.PRO,
+      },
     });
     organizationId = organization.id;
 

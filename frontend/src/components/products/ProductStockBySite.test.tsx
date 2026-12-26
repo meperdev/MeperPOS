@@ -11,8 +11,9 @@ import type { ProductSiteStock } from "@/hooks/useProductStock";
  * adjustment action belongs to the roles that may edit stock; a read-only
  * visitor still sees the numbers.
  */
-const { state, adjustMutateAsync, toastSuccess, toastError, authState } =
+const { state, adjustMutateAsync, toastSuccess, toastError, authState, refetch } =
   vi.hoisted(() => ({
+    refetch: vi.fn(),
     state: {
       sites: [] as ProductSiteStock[],
       loading: false,
@@ -31,7 +32,7 @@ vi.mock("@/hooks/useProductStock", () => ({
     data: state.sites,
     isLoading: state.loading,
     isError: state.failed,
-    refetch: vi.fn(),
+    refetch,
   }),
   useAdjustProductStock: () => ({
     mutateAsync: adjustMutateAsync,
@@ -89,7 +90,7 @@ describe("ProductStockBySite", () => {
     render(<ProductStockBySite productId="p-1" />);
 
     const rows = within(section()).getAllByRole("row");
-    expect(rows).toHaveLength(3); // header + two sites
+    expect(rows).toHaveLength(4); // header + two sites + total
     const principalRow = within(section()).getByRole("row", {
       name: /Sede centro/,
     });
@@ -167,5 +168,88 @@ describe("ProductStockBySite", () => {
     expect(
       screen.getByText("No tienes sedes asignadas."),
     ).toBeInTheDocument();
+  });
+
+  it("lines every figure up under its header, on one line", () => {
+    render(<ProductStockBySite productId="p-1" />);
+
+    const headers = within(section()).getAllByRole("columnheader");
+    expect(headers.map((header) => header.textContent)).toEqual([
+      "Sede",
+      "Existencia",
+      "Reservado",
+      "Disponible",
+    ]);
+    headers.forEach((header) => expect(header).toHaveAttribute("scope", "col"));
+
+    const [, ...figures] = within(
+      within(section()).getByRole("row", { name: /Sede centro/ }),
+    ).getAllByRole("cell");
+    [headers.slice(1), figures].forEach((cells) =>
+      cells.forEach((cell) =>
+        expect(cell).toHaveClass("text-right", "tabular-nums"),
+      ),
+    );
+    expect(figures[0]).toHaveClass("whitespace-nowrap");
+  });
+
+  it("lists the sites instead of the table where there is no width for it", () => {
+    render(<ProductStockBySite productId="p-1" />);
+
+    // jsdom lays nothing out: the classes are what decide which one shows.
+    const list = within(section()).getByTestId("site-stock-list");
+    expect(list).toHaveClass("@md:hidden");
+    expect(within(section()).getByRole("table").parentElement).toHaveClass(
+      "hidden",
+      "@md:block",
+    );
+    expect(section().querySelector('[class*="min-w-["]')).toBeNull();
+
+    const items = within(list).getAllByRole("listitem");
+    expect(items).toHaveLength(2);
+    expect(items[0]).toHaveTextContent("Sede centro");
+    expect(items[0]).toHaveTextContent("Principal");
+    expect(items[1]).toHaveTextContent("Bodega norte");
+    expect(items[1]).toHaveTextContent("Bodega");
+    expect(
+      within(items[0])
+        .getAllByRole("term")
+        .map((term) => [term.textContent, term.nextElementSibling?.textContent]),
+    ).toEqual([
+      ["Existencia", "5 uds."],
+      ["Reservado", "1"],
+      ["Disponible", "4"],
+    ]);
+  });
+
+  it("retries a failed read from the error itself and shows no figures", async () => {
+    const user = userEvent.setup();
+    state.failed = true;
+    state.sites = [warehouse];
+    render(<ProductStockBySite productId="p-1" />);
+
+    await user.click(
+      within(screen.getByRole("alert")).getByRole("button", {
+        name: "Reintentar",
+      }),
+    );
+
+    expect(refetch).toHaveBeenCalledTimes(1);
+    expect(within(section()).queryByRole("table")).not.toBeInTheDocument();
+    expect(section()).not.toHaveTextContent("0 uds.");
+  });
+
+  it("adds up the sites in a total row and list line, only when there is something to add", () => {
+    const { unmount } = render(<ProductStockBySite productId="p-1" />);
+    const total = within(section()).getByRole("row", { name: /^Total/ });
+    expect(within(total).getAllByRole("cell").map((cell) => cell.textContent)).toEqual(["Total", "5 uds.", "1", "4"]);
+    expect(within(section()).getByTestId("site-stock-total")).toHaveTextContent("Total5 uds. · 4 disponibles");
+    expect(within(section()).getByTestId("site-stock-total")).toHaveClass("@md:hidden");
+    unmount();
+
+    state.sites = [principal];
+    render(<ProductStockBySite productId="p-1" />);
+    expect(within(section()).queryByRole("row", { name: /^Total/ })).not.toBeInTheDocument();
+    expect(within(section()).queryByTestId("site-stock-total")).not.toBeInTheDocument();
   });
 });

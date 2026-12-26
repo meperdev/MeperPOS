@@ -32,6 +32,15 @@ export function formatReportMoney(value: string | number | null | undefined) {
   return formatCurrency(safeDecimalNumber(value));
 }
 
+/** One es-CO decimal, e.g. "45,3%"; a dash when the server sent no figure. */
+export function formatReportPercent(value: number | null | undefined) {
+  if (value == null) return "—";
+  return `${value.toLocaleString("es-CO", {
+    minimumFractionDigits: 1,
+    maximumFractionDigits: 1,
+  })}%`;
+}
+
 /** Bogotá wall-clock time for an instant, e.g. "13:42". */
 export function formatReportClockTime(value: string | Date | null | undefined) {
   if (!value) return "—";

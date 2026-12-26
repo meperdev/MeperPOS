@@ -47,7 +47,7 @@ export function InventoryBlock({
     >
       <div
         data-stat-strip="inventory"
-        className="grid grid-cols-2 gap-px overflow-hidden rounded-lg border border-border/60 bg-border/60 sm:grid-cols-4"
+        className="-mx-3 grid grid-cols-2 gap-px bg-border/60 sm:grid-cols-4"
       >
         {figures.map((figure) => (
           <div key={figure.label} className="bg-card px-3 py-2.5">
@@ -55,8 +55,8 @@ export function InventoryBlock({
             <p
               className={
                 figure.tone === "success"
-                  ? "mt-1 truncate text-lg font-semibold tracking-tight text-success-text tabular-nums"
-                  : "mt-1 truncate text-lg font-semibold tracking-tight text-foreground tabular-nums"
+                  ? "mt-1 whitespace-nowrap text-lg font-semibold tracking-tight text-success-text tabular-nums"
+                  : "mt-1 whitespace-nowrap text-lg font-semibold tracking-tight text-foreground tabular-nums"
               }
             >
               {figure.value}

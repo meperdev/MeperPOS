@@ -4,6 +4,7 @@ import type { PlanLimitService } from '../plan-limits/plan-limits.service';
 import type { PrismaService } from '../prisma/prisma.service';
 import { fingerprint } from './alerts.logic';
 import { AlertsService } from './alerts.service';
+import type { AlertCategory } from './alerts.types';
 
 const MIN_STOCK_FIELD = { name: 'minStock' };
 
@@ -75,8 +76,12 @@ describe('AlertsService', () => {
 
     await service.list(user());
 
-    expect(planLimits.getLimitStatus).toHaveBeenCalledTimes(4);
+    expect(planLimits.getLimitStatus).toHaveBeenCalledTimes(5);
     expect(planLimits.getLimitStatus).toHaveBeenCalledWith('users', 'org-1');
+    expect(planLimits.getLimitStatus).toHaveBeenCalledWith(
+      'locations',
+      'org-1',
+    );
     expect(prisma.product.findMany).toHaveBeenCalledWith(
       expect.objectContaining({
         where: expect.objectContaining({
@@ -86,6 +91,7 @@ describe('AlertsService', () => {
           tracksStock: true,
           stock: { lte: MIN_STOCK_FIELD },
         }),
+        select: { id: true, name: true, stock: true, minStock: true },
       }),
     );
     expect(prisma.moneyLoan.findMany).toHaveBeenCalledWith(
@@ -123,7 +129,7 @@ describe('AlertsService', () => {
   it('returns the built stock alert for an administrator', async () => {
     const { service, prisma } = build();
     prisma.product.findMany.mockResolvedValue([
-      { id: 'p1', stock: 2, minStock: 5 },
+      { id: 'p1', name: 'Café', stock: 2, minStock: 5 },
     ]);
 
     const alerts = await service.list(user());
@@ -162,7 +168,7 @@ describe('AlertsService', () => {
   it('keeps the stock alert when the loans query fails', async () => {
     const { service, prisma } = build();
     prisma.product.findMany.mockResolvedValue([
-      { id: 'p1', stock: 2, minStock: 5 },
+      { id: 'p1', name: 'Café', stock: 2, minStock: 5 },
     ]);
     prisma.moneyLoan.findMany.mockRejectedValue(new Error('timeout'));
 
@@ -191,7 +197,7 @@ describe('AlertsService', () => {
       });
 
     await expect(service.list(user())).resolves.toEqual([]);
-    expect(planLimits.getLimitStatus).toHaveBeenCalledTimes(4);
+    expect(planLimits.getLimitStatus).toHaveBeenCalledTimes(5);
   });
 
   it('does not let a failing tasks query empty the feed', async () => {
@@ -205,6 +211,17 @@ describe('AlertsService', () => {
     const alerts = await service.list(user());
 
     expect(alerts.map((alert) => alert.id)).toEqual(['billing:past-due']);
+  });
+
+  it('names each category it could not read, and only those', async () => {
+    const { service, prisma, planLimits } = build();
+    prisma.moneyLoan.findMany.mockRejectedValue(new Error('timeout'));
+    planLimits.getLimitStatus.mockRejectedValue(new Error('count failed'));
+    const unavailable = new Set<AlertCategory>();
+
+    await service.list(user(), unavailable);
+
+    expect([...unavailable].sort()).toEqual(['limits', 'loans']);
   });
 
   it('returns the notification history newest first with clamped pagination', async () => {
@@ -452,5 +469,24 @@ describe('AlertsService', () => {
 
       expect(alerts.map((alert) => alert.id)).not.toContain('tasks:overdue');
     });
+  });
+});
+
+describe('AlertsService read marks', () => {
+  it('still shows the notices, saying nothing about reading, when the marks cannot be read', async () => {
+    const { service, prisma } = build();
+    prisma.task.findMany.mockResolvedValue([
+      { id: 't1', dueDate: new Date('2020-01-01T00:00:00.000Z') },
+    ]);
+    Object.assign(prisma, {
+      alertReadMark: {
+        findMany: jest.fn().mockRejectedValue(new Error('down')),
+      },
+    });
+
+    const feed = await service.list(user());
+
+    expect(feed.map((alert) => alert.id)).toEqual(['tasks:overdue']);
+    expect(feed[0]).not.toHaveProperty('unread');
   });
 });

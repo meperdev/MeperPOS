@@ -63,12 +63,25 @@ describe("MobileTopBar section title", () => {
   });
 
   it("names a settings subpage by its section", () => {
-    currentPathname = "/settings/team";
+    currentPathname = "/settings/general";
     render(<MobileTopBar />);
 
     expect(screen.getByTestId("mobile-topbar-title")).toHaveTextContent(
       "Configuración",
     );
+    expect(screen.getByRole("button", { name: "Volver" })).toBeInTheDocument();
+  });
+
+  it.each([
+    ["/settings/team", "Usuarios"],
+    ["/settings/data", "Importar y exportar"],
+    ["/settings/billing", "Suscripción"],
+  ])("names %s %s with no back arrow (S45)", (pathname, title) => {
+    currentPathname = pathname;
+    render(<MobileTopBar />);
+
+    expect(screen.getByTestId("mobile-topbar-title")).toHaveTextContent(title);
+    expect(screen.queryByRole("button", { name: "Volver" })).toBeNull();
   });
 });
 

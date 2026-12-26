@@ -163,7 +163,8 @@ describe("OrganizationDetailPage", () => {
     });
 
     it("renders plan information", () => {
-      expect(screen.getByText("PRO")).toBeInTheDocument();
+      expect(screen.getByText("Pro")).toBeInTheDocument();
+      expect(screen.queryByText("PRO")).toBeNull();
     });
 
     it("renders taxId when available", () => {
@@ -278,6 +279,131 @@ describe("OrganizationDetailPage", () => {
     it("renders a back button to the organizations list", () => {
       const backButton = screen.getByText("Volver");
       expect(backButton).toBeInTheDocument();
+    });
+  });
+
+  describe("plan and billing status", () => {
+    it("reads them in Spanish, once each, with a proportional date", async () => {
+      mockUseOrganization.mockReturnValue({
+        data: { ...mockOrg, status: "PAST_DUE", plan: "BASIC", billingStatus: "OVERDUE" },
+        isLoading: false,
+      });
+      setupDefaultMocks();
+      await act(async () => {
+        render(<OrganizationDetailPage params={resolvedParams} />, { wrapper });
+      });
+
+      expect(screen.getAllByText("Vencida")).toHaveLength(1);
+      expect(screen.getAllByText("Básico")).toHaveLength(1);
+      expect(screen.getAllByText("En mora")).toHaveLength(1);
+      expect(screen.queryByText(/BASIC|PAST_DUE|OVERDUE/)).toBeNull();
+      expect(screen.getByText("Creada").nextElementSibling).not.toHaveClass("tabular-nums");
+    });
+  });
+
+  describe("failed request", () => {
+    async function renderFailed(status: number, refetch = vi.fn()) {
+      mockUseOrganization.mockReturnValue({
+        data: undefined,
+        isLoading: false,
+        isError: true,
+        error: { response: { status } },
+        refetch,
+      });
+      setupDefaultMocks();
+      await act(async () => {
+        render(<OrganizationDetailPage params={resolvedParams} />, { wrapper });
+      });
+    }
+
+    it("offers a retry instead of claiming the organization does not exist", async () => {
+      const refetch = vi.fn();
+      await renderFailed(500, refetch);
+
+      expect(screen.getByRole("alert")).toHaveTextContent("No se pudo cargar la organización.");
+      expect(screen.queryByText("Organización no encontrada")).toBeNull();
+      await userEvent.click(screen.getByRole("button", { name: "Reintentar" }));
+      expect(refetch).toHaveBeenCalledTimes(1);
+      expect(screen.getByRole("button", { name: "Volver" })).toBeInTheDocument();
+    });
+
+    it("still says not found when the server answers 404", async () => {
+      await renderFailed(404);
+
+      expect(screen.getByText("Organización no encontrada")).toBeInTheDocument();
+      expect(screen.queryByRole("alert")).toBeNull();
+    });
+  });
+
+  describe("failed changes", () => {
+    const failing = () =>
+      vi.fn((_variables: unknown, options?: { onError?: (error: unknown) => void }) =>
+        options?.onError?.(new Error("network")),
+      );
+
+    async function renderWithFailingMutations() {
+      mockUseOrganization.mockReturnValue({ data: mockOrg, isLoading: false });
+      setupDefaultMocks();
+      const mutations = { status: failing(), plan: failing(), role: failing(), data: failing() };
+      mockUseUpdateOrganizationStatus.mockReturnValue({ mutate: mutations.status });
+      mockUseUpdateOrganizationPlan.mockReturnValue({ mutate: mutations.plan });
+      mockUseUpdateMemberRole.mockReturnValue({ mutate: mutations.role });
+      mockUseUpdateOrganization.mockReturnValue({ mutate: mutations.data, isPending: false });
+      await act(async () => {
+        render(<OrganizationDetailPage params={resolvedParams} />, { wrapper });
+      });
+      return mutations;
+    }
+
+    async function choose(trigger: HTMLElement, option: string) {
+      await userEvent.click(trigger);
+      await userEvent.click(screen.getByRole("option", { name: option }));
+    }
+
+    it("says so when the status change fails", async () => {
+      const mutations = await renderWithFailingMutations();
+      await choose(screen.getByRole("button", { name: /^Activa/ }), "Suspendida");
+
+      expect(mutations.status.mock.calls[0][0]).toEqual({ id: "org-1", status: "SUSPENDED" });
+      expect(toastErrorMock).toHaveBeenCalledWith("No se pudo cambiar el estado");
+    });
+
+    it("says so when the plan change fails", async () => {
+      const mutations = await renderWithFailingMutations();
+      await choose(screen.getByRole("button", { name: /^Pro/ }), "Básico");
+
+      expect(mutations.plan.mock.calls[0][0]).toEqual({ id: "org-1", plan: "BASIC" });
+      expect(toastErrorMock).toHaveBeenCalledWith("No se pudo cambiar el plan");
+    });
+
+    it("says so when the role change fails", async () => {
+      const mutations = await renderWithFailingMutations();
+      await choose(
+        within(screen.getByRole("table")).getByRole("button", { name: /Cajero/ }),
+        "Inventario",
+      );
+
+      expect(mutations.role.mock.calls[0][0]).toEqual({
+        orgId: "org-1",
+        userId: "u-2",
+        role: "INVENTORY_USER",
+      });
+      expect(toastErrorMock).toHaveBeenCalledWith("No se pudo cambiar el rol de Maria Lopez");
+    });
+
+    it("says so when saving the organization data fails", async () => {
+      const mutations = await renderWithFailingMutations();
+      await userEvent.click(screen.getByRole("button", { name: "Guardar cambios" }));
+
+      expect(mutations.data.mock.calls[0][0]).toEqual({
+        id: "org-1",
+        name: "Tienda Principal",
+        slug: "tienda-principal",
+        taxId: "900123456-7",
+        phone: "+57 300 123 4567",
+        address: "Calle 123 #45-67, Bogotá",
+      });
+      expect(toastErrorMock).toHaveBeenCalledWith("No se pudieron guardar los cambios");
     });
   });
 
@@ -546,6 +672,22 @@ describe("OrganizationDetailPage", () => {
     it("renders a delete organization button", () => {
       const deleteButton = screen.getByText("Eliminar organizaci\u00f3n");
       expect(deleteButton).toBeInTheDocument();
+    });
+
+    it("says the accounts remain and only this organization's memberships are removed", async () => {
+      // S-09: deleting the organization removes its memberships, not the
+      // global user accounts, so the dialog must not promise otherwise.
+      await userEvent.click(screen.getByText("Eliminar organizaci\u00f3n"));
+
+      expect(
+        screen.getByText(/Las cuentas de usuario no se eliminan/),
+      ).toBeInTheDocument();
+      expect(
+        screen.getByText(/solo se quitan las membres\u00edas de esta organizaci\u00f3n/),
+      ).toBeInTheDocument();
+      expect(
+        screen.queryByText(/incluyendo productos, ventas, clientes y usuarios/),
+      ).toBeNull();
     });
   });
 

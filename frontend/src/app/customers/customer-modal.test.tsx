@@ -26,7 +26,11 @@ const {
   moduleState: { enabled: true },
 }));
 
-vi.mock("./customer-vehicles", () => ({ CustomerVehicles: () => null }));
+vi.mock("./customer-vehicles", () => ({
+  CustomerVehicles: ({ children }: { children?: ReactNode }) => (
+    <div role="group" aria-label="Vehículos">{children}</div>
+  ),
+}));
 
 vi.mock("@/hooks/useBusinessModules", () => ({
   useVehiclesModule: () => ({ data: moduleState, isLoading: false }),
@@ -158,7 +162,7 @@ describe("Customers page modal — customer-supplier-info-fields (T18)", () => {
     expect(screen.getByLabelText(/Referencia/i)).toBeTruthy();
   });
 
-  it("renders Referencia and Placa de la moto and sends them to createCustomer", async () => {
+  it("sends Referencia and the plate typed for a new customer", async () => {
     const user = userEvent.setup();
     render(<CustomersPage />);
 
@@ -166,13 +170,14 @@ describe("Customers page modal — customer-supplier-info-fields (T18)", () => {
 
     const referenciaInput = await screen.findByLabelText(/Referencia/i);
     expect(referenciaInput).toBeTruthy();
-    expect(screen.getByLabelText(/Placa de la moto/i)).toBeTruthy();
+    // Vehicles need a saved customer, so a new one records its plate here.
+    const vehicles = within(screen.getByRole("group", { name: "Vehículos" }));
+    await userEvent.type(vehicles.getByLabelText("Placa de la moto"), "XYZ-98A");
+    expect(screen.queryByText("Placa anterior; se conserva por compatibilidad.")).toBeNull();
 
     await user.type(screen.getByLabelText(/Nombre/i), "Maria Test");
     await user.type(screen.getByLabelText(/Número de Documento/i), "9000");
     await user.type(referenciaInput, "REF-777");
-    await user.type(screen.getByLabelText(/Placa de la moto/i), "XYZ-42");
-
     await user.click(screen.getByRole("button", { name: /^crear$/i }));
 
     await waitFor(() => {
@@ -181,7 +186,7 @@ describe("Customers page modal — customer-supplier-info-fields (T18)", () => {
     expect(createCustomerMutateAsyncMock).toHaveBeenCalledWith(
       expect.objectContaining({
         referencia: "REF-777",
-        placaMoto: "XYZ-42",
+        placaMoto: "XYZ-98A",
       })
     );
     expect(toastSuccessMock).toHaveBeenCalledWith("Cliente creado correctamente");
@@ -197,6 +202,45 @@ describe("Customers page modal — customer-supplier-info-fields (T18)", () => {
     const referenciaInput = await screen.findByLabelText(/Referencia/i);
     expect(referenciaInput).toHaveValue("REF-001");
     expect(screen.getByLabelText(/Placa de la moto/i)).toHaveValue("ABC-12D");
+  });
+
+  const groupLabels = (name: string) =>
+    Array.from(screen.getByRole("group", { name }).querySelectorAll("label")).map((label) =>
+      label.textContent!.replace("*", ""),
+    );
+
+  it.each(["new", "edit"])("groups the %s form by what is being filled in, in one order", async (mode) => {
+    const user = userEvent.setup();
+    render(<CustomersPage />);
+    await user.click(
+      screen.getByRole("button", { name: mode === "new" ? /nuevo cliente/i : "Editar Ana Perez" }),
+    );
+
+    expect(groupLabels("Datos personales")).toEqual(["Nombre", "Tipo de documento", "Número de documento"]);
+    expect(groupLabels("Contacto")).toEqual(["Teléfono", "Email", "Dirección"]);
+    expect(groupLabels("Clasificación")).toEqual(["Segmento", "Referencia"]);
+    // Nombre has a row to itself: it shares no grid.
+    expect(screen.getByLabelText(/Nombre/).closest(".grid")).toBeNull();
+    expect(screen.getByLabelText("Dirección").closest(".sm\\:col-span-2")).not.toBeNull();
+  });
+
+  it("keeps the legacy plate inside Vehículos and saves it unchanged", async () => {
+    const user = userEvent.setup();
+    render(<CustomersPage />);
+    await user.click(screen.getByRole("button", { name: "Editar Ana Perez" }));
+
+    const plate = within(screen.getByRole("group", { name: "Vehículos" })).getByLabelText("Placa de la moto");
+    expect(screen.getByText("Placa anterior; se conserva por compatibilidad.")).toBeTruthy();
+    // Clearing it must not make the field vanish while it is being edited.
+    await user.clear(plate);
+    expect(plate).toBeInTheDocument();
+    await user.type(plate, "ABC-12D");
+
+    await user.click(screen.getByRole("button", { name: "Actualizar" }));
+    await waitFor(() => expect(updateCustomerMutateAsyncMock).toHaveBeenCalledWith({
+      id: "cust-1",
+      data: expect.objectContaining({ placaMoto: "ABC-12D" }),
+    }));
   });
 
   it("renders Referencia and Placa de la moto on the customer card", () => {

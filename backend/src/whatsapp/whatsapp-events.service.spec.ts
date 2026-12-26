@@ -37,7 +37,7 @@ const payload: WhatsAppEventPayload = {
   timestamp: 1_700_000_000,
 };
 
-function setup(row: unknown) {
+function setup(row: unknown, options: { plan?: string } = {}) {
   // The transaction client is a different object from the root client on
   // purpose: a write that escapes the transaction is then visible in the spec.
   const tx = { whatsAppProcessedEvent: { create: jest.fn() } };
@@ -59,7 +59,11 @@ function setup(row: unknown) {
       .fn()
       .mockResolvedValue({ status: 'refused', reason: 'unlinked' }),
   };
-  const connections = { findBySessionName: jest.fn().mockResolvedValue(row) };
+  const connections = {
+    findBySessionName: jest.fn().mockResolvedValue(row),
+    // Spec S10: every organization is PRO unless the test says otherwise.
+    organizationPlan: jest.fn().mockResolvedValue(options.plan ?? 'PRO'),
+  };
   const textSender = {
     sendText: jest.fn().mockResolvedValue({ providerMessageId: 'wamid-1' }),
   };
@@ -105,6 +109,21 @@ describe('WhatsAppEventsService', () => {
     ).resolves.toEqual({ status: 'unknown_session' });
     expect(prisma.whatsAppProcessedEvent.create).not.toHaveBeenCalled();
     expect(prisma.$transaction).not.toHaveBeenCalled();
+    expect(committed).toEqual([]);
+  });
+
+  it('ignores inbound commercial events of a BASIC organization without writing anything (S10)', async () => {
+    const { prisma, tx, ingestion, committed, service } = setup(commercialRow, {
+      plan: 'BASIC',
+    });
+
+    await expect(
+      service.handle('meper-commercial-abc', 'evt-1', 'message.any', payload),
+    ).resolves.toEqual({ status: 'ignored_plan_not_allowed' });
+    expect(prisma.whatsAppProcessedEvent.create).not.toHaveBeenCalled();
+    expect(tx.whatsAppProcessedEvent.create).not.toHaveBeenCalled();
+    expect(prisma.$transaction).not.toHaveBeenCalled();
+    expect(ingestion.ingest).not.toHaveBeenCalled();
     expect(committed).toEqual([]);
   });
 
@@ -1137,6 +1156,9 @@ describe('WhatsAppEventsService', () => {
         whatsAppIdentity: {
           upsert: jest.fn().mockResolvedValue({ id: 'identity-1' }),
         },
+        organization: {
+          findUnique: jest.fn().mockResolvedValue({ plan: 'PRO' }),
+        },
       };
       const prisma = {
         whatsAppProcessedEvent: {
@@ -1155,7 +1177,9 @@ describe('WhatsAppEventsService', () => {
         // fakes answer the two lookups the real service makes.
         user: { findFirst: jest.fn().mockResolvedValue({ id: 'user-1' }) },
         organization: {
-          findFirst: jest.fn().mockResolvedValue({ status: 'ACTIVE' }),
+          findFirst: jest
+            .fn()
+            .mockResolvedValue({ status: 'ACTIVE', plan: 'PRO' }),
         },
         $transaction: jest.fn(
           async (run: (client: typeof tx) => Promise<unknown>) => run(tx),

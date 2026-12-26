@@ -1,6 +1,7 @@
 import {
   BadRequestException,
   ConflictException,
+  ForbiddenException,
   NotFoundException,
 } from '@nestjs/common';
 import { FiscalDocumentStatus } from '@prisma/client';
@@ -23,6 +24,9 @@ describe('FiscalDocumentService', () => {
     fiscalDocument: {
       findFirst: jest.Mock;
       updateMany: jest.Mock;
+    };
+    organization: {
+      findUnique: jest.Mock;
     };
   };
   let service: FiscalDocumentService;
@@ -50,6 +54,10 @@ describe('FiscalDocumentService', () => {
       fiscalDocument: {
         findFirst: jest.fn(),
         updateMany: jest.fn().mockResolvedValue({ count: 1 }),
+      },
+      // Spec S10: every organization is PRO unless the test says otherwise.
+      organization: {
+        findUnique: jest.fn().mockResolvedValue({ plan: 'PRO' }),
       },
     };
     service = new FiscalDocumentService(prismaMock as never);
@@ -251,6 +259,53 @@ describe('FiscalDocumentService', () => {
         where: { id: 'fiscal-1', organizationId: 'org-1' },
       });
       expect(document.status).toBe(FiscalDocumentStatus.SENT);
+    });
+  });
+
+  describe('plan gate (S10)', () => {
+    it.each([
+      [FiscalDocumentStatus.PENDING, FiscalDocumentStatus.SENT],
+      [FiscalDocumentStatus.SENT, FiscalDocumentStatus.ACCEPTED],
+    ])('refuses %s → %s on BASIC and writes nothing', async (from, to) => {
+      prismaMock.organization.findUnique.mockResolvedValue({
+        plan: 'BASIC',
+      });
+      prismaMock.fiscalDocument.findFirst.mockResolvedValue(
+        stored({ status: from }),
+      );
+
+      let error: unknown;
+      try {
+        await service.transition('fiscal-1', 'org-1', to);
+      } catch (caught) {
+        error = caught;
+      }
+
+      expect(error).toBeInstanceOf(ForbiddenException);
+      expect((error as ForbiddenException).getResponse()).toMatchObject({
+        feature: 'electronicInvoicing',
+        plan: 'BASIC',
+        exceeded: true,
+      });
+      expect(prismaMock.fiscalDocument.updateMany).not.toHaveBeenCalled();
+    });
+
+    it('still allows voiding on BASIC', async () => {
+      prismaMock.organization.findUnique.mockResolvedValue({ plan: 'BASIC' });
+      const current = stored();
+      prime(current, { ...current, status: FiscalDocumentStatus.VOIDED });
+
+      const document = await service.transition(
+        'fiscal-1',
+        'org-1',
+        FiscalDocumentStatus.VOIDED,
+      );
+
+      expect(document.status).toBe(FiscalDocumentStatus.VOIDED);
+      expect(updatePayload().data).toEqual({
+        status: FiscalDocumentStatus.VOIDED,
+        resolvedAt: expect.any(Date),
+      });
     });
   });
 

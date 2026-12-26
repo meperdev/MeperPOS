@@ -1,4 +1,5 @@
 import { PlanType } from '@prisma/client';
+import { ForbiddenException } from '@nestjs/common';
 import { PlanLimitService } from './plan-limits.service';
 import { PLAN_LIMITS } from './plan-limits.constants';
 
@@ -21,6 +22,9 @@ describe('PlanLimitService', () => {
     cashRegister: {
       count: jest.fn(),
     },
+    location: {
+      count: jest.fn(),
+    },
   };
 
   beforeEach(() => {
@@ -39,18 +43,20 @@ describe('PlanLimitService', () => {
 
   describe('PLAN_LIMITS constants', () => {
     it('BASIC plan has correct limits', () => {
-      expect(PLAN_LIMITS.BASIC.maxUsers).toBe(3);
-      expect(PLAN_LIMITS.BASIC.maxProducts).toBe(100);
-      expect(PLAN_LIMITS.BASIC.maxCustomers).toBe(50);
-      expect(PLAN_LIMITS.BASIC.maxCashRegisters).toBe(1);
+      expect(PLAN_LIMITS.BASIC.maxUsers).toBe(5);
+      expect(PLAN_LIMITS.BASIC.maxProducts).toBe(1000);
+      expect(PLAN_LIMITS.BASIC.maxCustomers).toBe(-1);
+      expect(PLAN_LIMITS.BASIC.maxCashRegisters).toBe(2);
+      expect(PLAN_LIMITS.BASIC.maxLocations).toBe(2);
       expect(PLAN_LIMITS.BASIC.hasForceClose).toBe(false);
     });
 
-    it('PRO plan has unlimited limits', () => {
+    it('PRO plan has unlimited limits except sites', () => {
       expect(PLAN_LIMITS.PRO.maxUsers).toBe(-1);
       expect(PLAN_LIMITS.PRO.maxProducts).toBe(-1);
       expect(PLAN_LIMITS.PRO.maxCustomers).toBe(-1);
       expect(PLAN_LIMITS.PRO.maxCashRegisters).toBe(-1);
+      expect(PLAN_LIMITS.PRO.maxLocations).toBe(5);
       expect(PLAN_LIMITS.PRO.hasForceClose).toBe(true);
     });
 
@@ -84,26 +90,73 @@ describe('PlanLimitService', () => {
 
     it('returns exceeded=true when count >= BASIC limit', async () => {
       prismaMock.organization.findUnique.mockResolvedValue({ plan: 'BASIC' });
-      prismaMock.product.count.mockResolvedValue(100);
+      prismaMock.product.count.mockResolvedValue(1000);
 
       const result = await service.getLimitStatus('products', 'org-1');
 
       expect(result.exceeded).toBe(true);
-      expect(result.limit).toBe(100);
-      expect(result.current).toBe(100);
-      expect(result.warningAt).toBe(80);
+      expect(result.limit).toBe(1000);
+      expect(result.current).toBe(1000);
+      expect(result.warningAt).toBe(800);
     });
 
     it('returns warning state at 80% of limit', async () => {
       prismaMock.organization.findUnique.mockResolvedValue({ plan: 'BASIC' });
-      prismaMock.customer.count.mockResolvedValue(40);
+      prismaMock.product.count.mockResolvedValue(850);
+
+      const result = await service.getLimitStatus('products', 'org-1');
+
+      expect(result.exceeded).toBe(false);
+      expect(result.current).toBe(850);
+      expect(result.limit).toBe(1000);
+      expect(result.warningAt).toBe(800);
+    });
+
+    it('treats BASIC customers as unlimited', async () => {
+      prismaMock.organization.findUnique.mockResolvedValue({ plan: 'BASIC' });
+      prismaMock.customer.count.mockResolvedValue(9999);
 
       const result = await service.getLimitStatus('customers', 'org-1');
 
       expect(result.exceeded).toBe(false);
-      expect(result.current).toBe(40);
-      expect(result.limit).toBe(50);
-      expect(result.warningAt).toBe(40);
+      expect(result.limit).toBe(-1);
+      expect(result.current).toBe(9999);
+      expect(result.warningAt).toBe(Number.POSITIVE_INFINITY);
+    });
+
+    it('counts sites against the locations limit on BASIC and PRO', async () => {
+      prismaMock.organization.findUnique.mockResolvedValue({ plan: 'BASIC' });
+      prismaMock.location.count.mockResolvedValue(2);
+
+      await expect(
+        service.getLimitStatus('locations', 'org-1'),
+      ).resolves.toMatchObject({
+        type: 'locations',
+        current: 2,
+        limit: 2,
+        exceeded: true,
+        mustChoose: false,
+      });
+
+      prismaMock.organization.findUnique.mockResolvedValue({ plan: 'PRO' });
+      prismaMock.location.count.mockResolvedValue(5);
+
+      await expect(
+        service.getLimitStatus('locations', 'org-2'),
+      ).resolves.toMatchObject({
+        type: 'locations',
+        current: 5,
+        limit: 5,
+        exceeded: true,
+        mustChoose: false,
+      });
+
+      // Strictly over the limit forces the admin choice (S12).
+      prismaMock.organization.findUnique.mockResolvedValue({ plan: 'BASIC' });
+      prismaMock.location.count.mockResolvedValue(3);
+      await expect(
+        service.getLimitStatus('locations', 'org-3'),
+      ).resolves.toMatchObject({ current: 3, limit: 2, mustChoose: true });
     });
 
     it('returns exceeded for missing organization', async () => {
@@ -161,6 +214,17 @@ describe('PlanLimitService', () => {
       });
     });
 
+    it('counts active sites of the org (S11)', async () => {
+      prismaMock.location.count.mockResolvedValue(2);
+
+      const result = await service.count('locations', 'org-1');
+
+      expect(result).toBe(2);
+      expect(prismaMock.location.count).toHaveBeenCalledWith({
+        where: { organizationId: 'org-1', active: true },
+      });
+    });
+
     it('returns cached value within TTL', async () => {
       prismaMock.product.count.mockResolvedValue(10);
 
@@ -192,24 +256,168 @@ describe('PlanLimitService', () => {
   describe('checkLimit', () => {
     it('returns allowed=true when under limit', async () => {
       prismaMock.organization.findUnique.mockResolvedValue({ plan: 'BASIC' });
-      prismaMock.cashRegister.count.mockResolvedValue(0);
-
-      const result = await service.checkLimit('cashRegisters', 'org-1');
-
-      expect(result.allowed).toBe(true);
-      expect(result.current).toBe(0);
-      expect(result.limit).toBe(1);
-    });
-
-    it('returns allowed=false when at limit', async () => {
-      prismaMock.organization.findUnique.mockResolvedValue({ plan: 'BASIC' });
       prismaMock.cashRegister.count.mockResolvedValue(1);
 
       const result = await service.checkLimit('cashRegisters', 'org-1');
 
-      expect(result.allowed).toBe(false);
+      expect(result.allowed).toBe(true);
       expect(result.current).toBe(1);
-      expect(result.limit).toBe(1);
+      expect(result.limit).toBe(2);
+    });
+
+    it('returns allowed=false when at limit', async () => {
+      prismaMock.organization.findUnique.mockResolvedValue({ plan: 'BASIC' });
+      prismaMock.cashRegister.count.mockResolvedValue(2);
+
+      const result = await service.checkLimit('cashRegisters', 'org-1');
+
+      expect(result.allowed).toBe(false);
+      expect(result.current).toBe(2);
+      expect(result.limit).toBe(2);
+    });
+  });
+
+  describe('assertCanCreateWithinTx', () => {
+    const makeTx = () => ({
+      $queryRaw: jest.fn().mockResolvedValue([{ pg_advisory_xact_lock: null }]),
+      $executeRaw: jest.fn().mockResolvedValue(1),
+      organization: { findUnique: jest.fn() },
+      organizationUser: { count: jest.fn() },
+      product: { count: jest.fn() },
+      customer: { count: jest.fn() },
+      cashRegister: { count: jest.fn() },
+      location: { count: jest.fn() },
+    });
+
+    it('takes the per-organization advisory lock and allows a create under quota (fresh count)', async () => {
+      const tx = makeTx();
+      tx.organization.findUnique.mockResolvedValue({ plan: 'BASIC' });
+      tx.product.count.mockResolvedValue(999);
+
+      await expect(
+        service.assertCanCreateWithinTx(tx as never, 'products', 'org-1'),
+      ).resolves.toBeUndefined();
+
+      expect(tx.$executeRaw).toHaveBeenCalledTimes(1);
+      expect(tx.product.count).toHaveBeenCalledWith({
+        where: { organizationId: 'org-1', active: true },
+      });
+    });
+
+    it('rejects at quota inside the transaction even when the cache is stale-low', async () => {
+      prismaMock.product.count.mockResolvedValue(999);
+      await service.count('products', 'org-1'); // primes cache at 999
+
+      const tx = makeTx();
+      tx.organization.findUnique.mockResolvedValue({ plan: 'BASIC' });
+      tx.product.count.mockResolvedValue(1000);
+
+      const error = await service
+        .assertCanCreateWithinTx(tx as never, 'products', 'org-1')
+        .catch((caught: unknown) => caught);
+
+      expect(error).toBeInstanceOf(ForbiddenException);
+      expect((error as ForbiddenException).getResponse()).toMatchObject({
+        limit: 1000,
+        current: 1000,
+        exceeded: true,
+        type: 'products',
+      });
+    });
+
+    it('rejects when the requested batch would exceed the quota', async () => {
+      const tx = makeTx();
+      tx.organization.findUnique.mockResolvedValue({ plan: 'BASIC' });
+      tx.product.count.mockResolvedValue(999);
+
+      await expect(
+        service.assertCanCreateWithinTx(tx as never, 'products', 'org-1', 2),
+      ).rejects.toBeInstanceOf(ForbiddenException);
+    });
+
+    it('allows any count on an unlimited PRO plan but still takes the advisory lock first (and does not count)', async () => {
+      const tx = makeTx();
+      tx.organization.findUnique.mockResolvedValue({ plan: 'PRO' });
+      tx.product.count.mockResolvedValue(999);
+
+      await expect(
+        service.assertCanCreateWithinTx(tx as never, 'products', 'org-1'),
+      ).resolves.toBeUndefined();
+      // The lock is taken first, always, so an in-flight PRO create holds
+      // it until commit and a downgrade waits out (then counts) that create
+      // instead of letting it escape under BASIC (S5). No count is needed
+      // on an unlimited plan.
+      expect(tx.$executeRaw).toHaveBeenCalledTimes(1);
+      expect(tx.product.count).not.toHaveBeenCalled();
+    });
+
+    it('counts memberships for the users quota', async () => {
+      const tx = makeTx();
+      tx.organization.findUnique.mockResolvedValue({ plan: 'BASIC' });
+      tx.organizationUser.count.mockResolvedValue(5);
+
+      await expect(
+        service.assertCanCreateWithinTx(tx as never, 'users', 'org-1'),
+      ).rejects.toBeInstanceOf(ForbiddenException);
+      expect(tx.organizationUser.count).toHaveBeenCalledWith({
+        where: { organizationId: 'org-1' },
+      });
+    });
+
+    it('counts every site for the locations quota', async () => {
+      const tx = makeTx();
+      tx.organization.findUnique.mockResolvedValue({ plan: 'BASIC' });
+      tx.location.count.mockResolvedValue(2);
+
+      const error = await service
+        .assertCanCreateWithinTx(tx as never, 'locations', 'org-1')
+        .catch((caught: unknown) => caught);
+
+      expect(error).toBeInstanceOf(ForbiddenException);
+      expect((error as ForbiddenException).getResponse()).toMatchObject({
+        message: 'Plan limit exceeded for locations',
+        limit: 2,
+        current: 2,
+        exceeded: true,
+        type: 'locations',
+      });
+      expect(tx.location.count).toHaveBeenCalledWith({
+        where: { organizationId: 'org-1', active: true },
+      });
+    });
+
+    it('allows any customer count on BASIC (unlimited) without counting', async () => {
+      const tx = makeTx();
+      tx.organization.findUnique.mockResolvedValue({ plan: 'BASIC' });
+      tx.customer.count.mockResolvedValue(9999);
+
+      await expect(
+        service.assertCanCreateWithinTx(tx as never, 'customers', 'org-1'),
+      ).resolves.toBeUndefined();
+      expect(tx.$executeRaw).toHaveBeenCalledTimes(1);
+      expect(tx.customer.count).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('lockWithinTx', () => {
+    it('takes exactly the per-organization advisory lock used by assertCanCreateWithinTx', async () => {
+      const tx = {
+        $executeRaw: jest.fn().mockResolvedValue(1),
+      };
+
+      await expect(
+        service.lockWithinTx(tx as never, 'products', 'org-1'),
+      ).resolves.toBeUndefined();
+
+      expect(tx.$executeRaw).toHaveBeenCalledTimes(1);
+      const [strings, lockKey] = tx.$executeRaw.mock.calls[0] as unknown as [
+        TemplateStringsArray,
+        string,
+      ];
+      expect(strings.join('?')).toBe(
+        'SELECT pg_advisory_xact_lock(hashtext(?))',
+      );
+      expect(lockKey).toBe('plan-limit:products:org-1');
     });
   });
 

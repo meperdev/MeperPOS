@@ -147,4 +147,37 @@ describe("central WhatsApp console", () => {
     await user.click(screen.getByRole("button", { name: /reintentar/i }));
     expect(mocks.refetch).toHaveBeenCalled();
   });
+
+  it("talks to the operator as tú", async () => {
+    const user = userEvent.setup();
+    const view = render(<AdminWhatsAppPage />);
+    expect(screen.getByText(/teléfono, usa Re-vincular\./)).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: /re-vincular/i }));
+    await user.click(screen.getByRole("button", { name: /sí, re-vincular/i }));
+    await waitFor(() =>
+      expect(mocks.toastSuccess).toHaveBeenCalledWith(
+        "Número desvinculado. Escanea el código nuevo desde el teléfono central.",
+      ),
+    );
+    view.unmount();
+
+    mocks.session.mockReturnValue(sessionState({ status: "STOPPED", accountId: null }));
+    render(<AdminWhatsAppPage />);
+    expect(screen.getByText(/Pide el código y escanéalo/)).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: /^iniciar$/i }));
+    await waitFor(() =>
+      expect(mocks.toastSuccess).toHaveBeenCalledWith(
+        "Sesión iniciada. Escanea el código desde el teléfono central.",
+      ),
+    );
+  });
+
+  it("uses the shared page header without padding of its own", () => {
+    const { container } = render(<AdminWhatsAppPage />);
+
+    expect(screen.getByRole("heading", { level: 1, name: "WhatsApp central" })).toBeInTheDocument();
+    expect(container.firstElementChild).not.toHaveClass("px-4", "py-6");
+    expect(container.firstElementChild?.className).not.toMatch(/\bp[xy]-/);
+  });
 });

@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, render, screen, within } from "@testing-library/react";
 import { TopProductsCard } from "./TopProductsCard";
+import { formatCurrency } from "@/lib/utils";
 import type { TopSellingProduct } from "@/types";
 
 const useTopSellingProductsMock = vi.fn();
@@ -54,7 +55,7 @@ describe("TopProductsCard (ranked list)", () => {
     expect(first.getByTestId("top-product-quantity").textContent).toBe("10");
   });
 
-  it("sets the name and unit count one step above the old 13px, with roomier rows", () => {
+  it("sets the name and amount one step above the old 13px, units muted beside them", () => {
     render(<TopProductsCard startDate="2026-08-16" endDate="2026-08-22" />);
 
     const rows = screen.getAllByTestId("top-product-row");
@@ -68,9 +69,9 @@ describe("TopProductsCard (ranked list)", () => {
 
     const quantity = within(row).getByTestId("top-product-quantity");
     const units = quantity.parentElement as HTMLElement;
-    expect(units.className).toContain("text-sm");
-    expect(units.className).toContain("font-semibold");
-    expect(units.className).toContain("tabular-nums");
+    expect(units).toHaveClass("text-xs", "text-muted-foreground", "tabular-nums");
+    const total = within(row).getByTestId("top-product-total");
+    expect(total).toHaveClass("text-sm", "font-semibold", "tabular-nums");
   });
 
   it("renders no image element (the endpoint returns none)", () => {
@@ -88,5 +89,23 @@ describe("TopProductsCard (ranked list)", () => {
 
     expect(screen.getByText("Sin ventas en el período")).toBeTruthy();
     expect(screen.queryAllByTestId("top-product-row")).toHaveLength(0);
+  });
+
+  it("leads each row with the sales amount the server ranks by, units after it (S9.5)", () => {
+    useTopSellingProductsMock.mockReturnValue({
+      data: {
+        data: [
+          { ...product(1), quantity: 5, total: 90000 },
+          { ...product(2), quantity: 9, total: 45000 },
+        ],
+      },
+    });
+
+    render(<TopProductsCard startDate="2026-08-16" endDate="2026-08-22" />);
+
+    const rows = screen.getAllByTestId("top-product-row");
+    expect(within(rows[0]).getByTestId("top-product-total").textContent).toBe(formatCurrency(90000));
+    expect(within(rows[1]).getByTestId("top-product-total").textContent).toBe(formatCurrency(45000));
+    expect(within(rows[1]).getByTestId("top-product-quantity").parentElement?.textContent).toBe("9 und.");
   });
 });

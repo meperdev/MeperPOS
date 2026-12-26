@@ -22,6 +22,7 @@ import {
   type StockAlertFailure,
 } from './stock-alerts.logic';
 import { lowStockProductWhere, lowStockSweepWhere } from './low-stock.where';
+import { isPlanFeatureAvailable } from '../settings/plan-features';
 
 /** What one scan changed. Used by the scheduler log and by the specs. */
 export interface StockAlertScanSummary {
@@ -294,6 +295,24 @@ export class StockAlertsService {
         failureReason,
       }));
 
+    // Spec S10: WhatsApp is PRO-only. A BASIC organization episode is
+    // recorded as skipped — never sent, never failed — before the provider
+    // or its connection registry is touched.
+    const organization = await this.prisma.organization.findUnique({
+      where: { id: organizationId },
+      select: { plan: true },
+    });
+    if (!isPlanFeatureAvailable(organization?.plan, 'whatsapp')) {
+      await this.finish(ids, NotificationStatus.SKIPPED, null);
+      await this.recordEvents(history(EventKind.SKIPPED));
+      this.logger.warn({
+        event: 'stock_alert',
+        outcome: 'skipped',
+        reason: 'plan_not_allowed',
+      });
+      return { notified: 0, failed: 0 };
+    }
+
     const products = await this.prisma.product.findMany({
       where: { id: { in: claimed.map((row) => row.productId) } },
       select: { id: true, name: true, sku: true, stock: true, minStock: true },
@@ -433,7 +452,6 @@ export class StockAlertsService {
     const allowed = new Set(administrators.map((row) => row.userId));
     return identities.find((row) => allowed.has(row.userId))?.phone ?? null;
   }
-
 
   private logScan(
     outcome: string,

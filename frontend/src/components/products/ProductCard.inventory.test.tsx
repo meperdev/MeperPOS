@@ -19,13 +19,12 @@ const baseProduct = {
 };
 
 describe("ProductCard inventory mode — status chip", () => {
-  it("shows 'Activo' chip with a luminous dot when stock is healthy", () => {
-    render(<ProductCard product={baseProduct} mode="inventory" />);
+  it("prints no status chip, nor an empty chip row, on a healthy product", () => {
+    const { container } = render(<ProductCard product={baseProduct} mode="inventory" />);
 
-    const chip = screen.getByText("Activo");
-    expect(chip).toBeInTheDocument();
-    // single dot, no duplicate bullet char
-    expect(screen.queryByText("•")).toBeNull();
+    expect(screen.queryByText("Activo")).toBeNull();
+    // The overlay host goes with it: a card without marks has no chip row at all.
+    expect(container.querySelector('[class*="left-2"]')).toBeNull();
   });
 
   it("shows 'Stock bajo' chip with alert dot when the server flags low stock", () => {
@@ -51,7 +50,7 @@ describe("ProductCard inventory mode — status chip", () => {
     );
 
     expect(screen.queryByText("Stock bajo")).toBeNull();
-    expect(screen.getByText("Activo")).toBeInTheDocument();
+    expect(screen.queryByTestId("stock-alert-icon")).toBeNull();
   });
 
   it("shows 'Agotado' chip when stock is 0", () => {
@@ -732,6 +731,8 @@ describe("ProductCard — premium layout contract", () => {
       <ProductCard
         product={{
           ...baseProduct,
+          stock: 3,
+          isLowStock: true,
           salePrice: 10000,
           effectiveSalePrice: 8000,
           promotionType: "PERCENTAGE",
@@ -744,7 +745,7 @@ describe("ProductCard — premium layout contract", () => {
     const card = container.firstElementChild as HTMLElement;
     const media = screen.getByTestId("product-media");
     const sheet = screen.getByTestId("product-sheet");
-    const status = screen.getByText("Activo");
+    const status = screen.getByText("Stock bajo");
     const offer = screen.getByText(/Oferta/);
 
     for (const chip of [status, offer]) {
@@ -932,7 +933,6 @@ describe("ProductCard — premium card v2: shape and layers", () => {
 
 describe("ProductCard — premium card v2: chips", () => {
   const chipCases: Array<{ label: string; product: CardProduct }> = [
-    { label: "Activo", product: baseProduct },
     { label: "Inactivo", product: { ...baseProduct, active: false } },
     { label: "Agotado", product: { ...baseProduct, stock: 0, isLowStock: true } },
     { label: "Stock bajo", product: { ...baseProduct, stock: 3, isLowStock: true } },
@@ -958,8 +958,8 @@ describe("ProductCard — premium card v2: chips", () => {
     expect(offer).not.toHaveClass("rounded-full");
   });
 
-  it.each(["pos", "inventory"] as const)("renders the category as a tinted soft-rectangle chip in %s mode", (mode) => {
-    render(<ProductCard product={baseProduct} mode={mode} />);
+  it("renders the category as a tinted soft-rectangle chip in pos mode", () => {
+    render(<ProductCard product={baseProduct} mode="pos" />);
 
     const category = screen.getByText("Ropa");
 
@@ -974,11 +974,7 @@ describe("ProductCard — premium card v2: chips", () => {
     expect(screen.queryByText("Sin categoría")).toBeNull();
   });
 
-  it("shows the healthy 'Activo' chip in inventory mode only", () => {
-    const inventory = render(<ProductCard product={baseProduct} mode="inventory" />);
-    expect(screen.getByText("Activo")).toBeInTheDocument();
-    inventory.unmount();
-
+  it("never prints an 'Activo' chip in POS mode", () => {
     render(<ProductCard product={baseProduct} mode="pos" onClick={vi.fn()} />);
     expect(screen.queryByText("Activo")).toBeNull();
   });
@@ -1020,7 +1016,7 @@ describe("ProductCard — premium card v2: content block", () => {
     const price = screen.getByText("$ 45.000");
 
     expect(name).toHaveClass("line-clamp-2", "break-words", "text-sm", "font-semibold", "text-foreground");
-    expect(sku).toHaveClass("min-w-0", "truncate", "id-text", "text-muted-foreground");
+    expect(sku).toHaveClass("min-w-0", "id-text", "text-muted-foreground");
     expect(price).toHaveClass("text-xl", "font-semibold", "tabular-nums", "whitespace-nowrap", "text-foreground");
     expect(price).not.toHaveClass("truncate");
   });
@@ -1051,7 +1047,7 @@ describe("ProductCard — premium card v2: content block", () => {
   });
 
   it.each([
-    { label: "healthy", product: baseProduct, tone: /(?:^|\s)text-success-text(?=\s|$)/ },
+    { label: "healthy", product: baseProduct, tone: /(?:^|\s)text-muted-foreground(?=\s|$)/ },
     { label: "low", product: { ...baseProduct, stock: 3, isLowStock: true }, tone: /(?:^|\s)text-warning-text(?=\s|$)/ },
     { label: "depleted", product: { ...baseProduct, stock: 0, isLowStock: true }, tone: /(?:^|\s)text-danger-text(?=\s|$)/ },
   ] satisfies Array<{ label: string; product: CardProduct; tone: RegExp }>)(
@@ -1239,16 +1235,17 @@ describe("ProductCard — compact POS card on phones (S3.3)", () => {
 describe("ProductCard — POS tile lines survive the tighter desktop grid", () => {
   const longSku = "CAMISA-LINO-NATURAL-EXTRA-LARGA-SKU-000001";
 
-  it("lets the SKU ellipsize only after the stock pill has taken its whole width", () => {
+  it("keeps a long SKU whole and lets the units drop under it", () => {
     render(<ProductCard product={{ ...baseProduct, sku: longSku, stock: 1240 }} mode="pos" onClick={vi.fn()} />);
 
     const sku = screen.getByTestId("product-sku");
     const stock = screen.getByTestId("product-stock");
 
-    // One flexible identifier, one fixed pill, on the same line: the overflow has
-    // to land on the SKU, never on the count.
+    // Neither is cut: the line wraps, and only an identifier wider than the tile breaks.
     expect(stock.parentElement).toBe(sku.parentElement);
-    expect(sku).toHaveClass("min-w-0", "truncate");
+    expect(sku).toHaveClass("min-w-0", "[overflow-wrap:anywhere]");
+    expect(sku).not.toHaveClass("truncate");
+    expect(sku.parentElement).toHaveClass("flex-wrap");
     expect(sku).not.toHaveClass("shrink-0");
     expect(stock).toHaveClass("shrink-0", "whitespace-nowrap");
     // The pill is the line's right-hand fact: its count sits after the SKU.
@@ -1282,9 +1279,346 @@ describe("ProductCard — POS tile lines survive the tighter desktop grid", () =
   it("keeps the inventory tile's lines exactly as they were", () => {
     render(<ProductCard product={{ ...baseProduct, sku: longSku }} mode="inventory" />);
 
-    expect(screen.getByTestId("product-sku")).toHaveClass("min-w-0", "truncate", "id-text");
+    expect(screen.getByTestId("product-sku")).toHaveClass("min-w-0", "id-text");
     expect(screen.getByTestId("product-stock")).toHaveClass("shrink-0");
     expect(screen.getByTestId("product-category")).toHaveClass("max-w-full", "truncate");
   });
 });
 
+
+describe("ProductCard inventory mode — S24 hierarchy and tones", () => {
+  const COLOUR = /(?:success|warning|danger|info|primary)/;
+
+  it("keeps the price larger than the name on a phone, apart from the category", () => {
+    render(<ProductCard product={baseProduct} mode="inventory" />);
+
+    const price = screen.getByText("$ 45.000");
+    expect(price).toHaveClass("text-xl", "font-semibold");
+    expect(price.className).not.toMatch(/max-sm:text-/);
+    expect(screen.getByTestId("product-price-row")).toHaveClass("mt-1.5");
+    expect(screen.getByTestId("product-price-row").className).not.toMatch(/max-sm:mt-0/);
+  });
+
+  it("writes the category as neutral text that may truncate, with its whole name as title", () => {
+    render(<ProductCard product={baseProduct} mode="inventory" />);
+
+    const category = screen.getByTestId("product-category");
+    expect(category).toHaveClass("truncate", "text-muted-foreground");
+    expect(category).toHaveAttribute("title", "Ropa");
+    expect(category.className).not.toMatch(COLOUR);
+    expect(category.className).not.toMatch(/(?:^|\s)(?:border|bg-|rounded)/);
+  });
+
+  it("writes normal units without a coloured plate", () => {
+    render(<ProductCard product={baseProduct} mode="inventory" />);
+
+    const stock = screen.getByTestId("product-stock");
+    expect(stock.className).not.toMatch(COLOUR);
+    expect(stock.className).not.toMatch(/(?:^|\s)bg-/);
+  });
+
+  it.each([
+    { testId: "service-chip", product: { ...baseProduct, type: "SERVICE", stock: 0 } },
+    { testId: "untracked-chip", product: { ...baseProduct, tracksStock: false, stock: 0 } },
+  ])("paints the $testId neutral: a kind of product is not a status", ({ testId, product }) => {
+    render(<ProductCard product={product} mode="inventory" />);
+
+    const chip = screen.getByTestId(testId);
+    expect(chip).toHaveClass("border-border", "text-muted-foreground");
+    expect(chip.className).not.toMatch(COLOUR);
+  });
+
+  it("never cuts the SKU", () => {
+    render(<ProductCard product={baseProduct} mode="inventory" />);
+
+    const sku = screen.getByTestId("product-sku");
+    expect(sku).not.toHaveClass("truncate");
+    expect(sku).toHaveClass("[overflow-wrap:anywhere]");
+  });
+
+  it("marks a missing photo with a muted icon alone", () => {
+    render(<ProductCard product={baseProduct} mode="inventory" />);
+
+    const icon = screen.getByTestId("product-media").querySelector("svg") as SVGElement;
+    expect(icon).toHaveClass("text-muted-foreground");
+    expect((icon.parentElement as HTMLElement).className).not.toMatch(/(?:^|\s)(?:border|bg-|rounded)/);
+  });
+});
+
+describe("ProductCard POS mode — S34 narrow tile", () => {
+  it("writes normal units as quiet text", () => {
+    render(<ProductCard product={baseProduct} mode="pos" />);
+
+    const stock = screen.getByTestId("product-stock");
+    expect(stock).toHaveClass("border-transparent", "px-0", "text-muted-foreground");
+    expect(stock.className).not.toMatch(/(?:success|warning|danger)|(?:^|\s)bg-/);
+  });
+
+  it.each([
+    { label: "low", stock: 3, tone: "text-warning-text" },
+    { label: "depleted", stock: 0, tone: "text-danger-text" },
+  ])("keeps the colour of $label stock", ({ stock, tone }) => {
+    render(<ProductCard product={{ ...baseProduct, stock, isLowStock: true }} mode="pos" />);
+
+    expect(screen.getByTestId("product-stock")).toHaveClass(tone, "px-2");
+  });
+
+  it("holds the marks inside their chips and short of the favorite button", () => {
+    render(
+      <ProductCard
+        product={{ ...promoProduct, stock: 3, isLowStock: true }}
+        mode="pos"
+        onToggleFavorite={vi.fn()}
+      />,
+    );
+
+    const status = screen.getByTestId("stock-alert-icon");
+    // 0.375rem of inset plus the chips stops where the 44px button (and its 0.375rem) starts.
+    expect(status.parentElement).toHaveClass("left-1.5", "max-w-[calc(100%-3.5rem)]");
+    for (const chip of [status, screen.getByText(/Oferta -/)]) {
+      // A label wider than the tile wraps inside the chip instead of running out of it.
+      expect(chip).toHaveClass("max-w-full", "whitespace-normal", "px-1.5", "sm:text-xs");
+      expect(chip).not.toHaveClass("whitespace-nowrap", "sm:text-[13px]");
+    }
+  });
+
+  it("leaves the inventory chips as they were", () => {
+    render(<ProductCard product={{ ...promoProduct, stock: 3, isLowStock: true }} mode="inventory" />);
+
+    const status = screen.getByTestId("stock-alert-icon");
+    expect(status.parentElement).toHaveClass("left-2", "max-w-[calc(100%-3.75rem)]");
+    for (const chip of [status, screen.getByText(/Oferta -/)]) {
+      expect(chip).toHaveClass("whitespace-nowrap", "px-2", "sm:text-[13px]");
+    }
+  });
+});
+
+// /pos draws this same component and S24 is inventory-only, so these pin its whole markup.
+describe("ProductCard — POS markup is pinned", () => {
+  const posMarkup = (product: CardProduct) =>
+    render(
+      <ProductCard product={product} mode="pos" onClick={vi.fn()} onToggleFavorite={vi.fn()} />,
+    ).container.innerHTML.replace(/></g, ">\n<");
+
+  it("pins a normal product", () => {
+    expect(posMarkup(baseProduct)).toMatchInlineSnapshot(`
+      "<div class="group relative isolate flex w-full max-w-[22rem] aspect-[4/5] max-h-[22rem] min-w-0 flex-col overflow-hidden rounded-2xl border border-border/60 bg-muted shadow-2xs transition-colors duration-150 hover:border-primary/40 min-h-[15.5rem] max-sm:min-h-[7rem] max-sm:max-h-none max-sm:aspect-auto max-sm:max-w-none max-sm:rounded-xl max-sm:bg-card">
+      <div data-testid="product-media" class="absolute inset-0 overflow-hidden rounded-[inherit] bg-muted max-sm:hidden">
+      <div class="absolute inset-0 rounded-[inherit] bg-muted" aria-hidden="true">
+      </div>
+      <div class="absolute inset-x-0 top-0 bottom-[8.25rem] flex items-center justify-center">
+      <div class="flex h-11 w-11 items-center justify-center rounded-lg border border-border bg-card/60">
+      <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-package h-5 w-5 stroke-[1.5] text-muted-foreground" aria-hidden="true">
+      <path d="M11 21.73a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73z">
+      </path>
+      <path d="M12 22V12">
+      </path>
+      <polyline points="3.29 7 12 12 20.71 7">
+      </polyline>
+      <path d="m7.5 4.27 9 5.15">
+      </path>
+      </svg>
+      </div>
+      </div>
+      </div>
+      <button type="button" aria-label="Agregar al carrito: Camisa de lino natural" aria-disabled="false" class="absolute inset-0 z-10 rounded-[inherit] transition-colors duration-150 active:bg-muted/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary/40">
+      </button>
+      <div class="absolute right-1.5 top-1.5 z-20 flex flex-col items-center max-sm:top-auto max-sm:bottom-1.5 max-sm:right-1">
+      <button type="button" title="Agregar a favoritos" aria-label="Agregar a favoritos" class="group/rail flex h-11 w-11 shrink-0 items-center justify-center rounded-full transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 focus-visible:ring-offset-1 focus-visible:ring-offset-background disabled:cursor-not-allowed disabled:opacity-40">
+      <span class="flex h-7 w-7 items-center justify-center rounded-full border border-border bg-card/90 text-muted-foreground transition-colors max-sm:h-6 max-sm:w-6 group-hover/rail:text-foreground">
+      <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-star h-3.5 w-3.5 max-sm:h-3 max-sm:w-3" aria-hidden="true">
+      <path d="M11.525 2.295a.53.53 0 0 1 .95 0l2.31 4.679a2.123 2.123 0 0 0 1.595 1.16l5.166.756a.53.53 0 0 1 .294.904l-3.736 3.638a2.123 2.123 0 0 0-.611 1.878l.882 5.14a.53.53 0 0 1-.771.56l-4.618-2.428a2.122 2.122 0 0 0-1.973 0L6.396 21.01a.53.53 0 0 1-.77-.56l.881-5.139a2.122 2.122 0 0 0-.611-1.879L2.16 9.795a.53.53 0 0 1 .294-.906l5.165-.755a2.122 2.122 0 0 0 1.597-1.16z">
+      </path>
+      </svg>
+      </span>
+      </button>
+      </div>
+      <div data-testid="product-sheet" class="relative mt-auto flex w-full min-w-0 flex-col border-t border-border bg-card px-3 text-foreground pb-3 pt-3 max-sm:px-2 max-sm:pb-1.5 max-sm:pt-1.5 max-sm:mt-0 max-sm:h-full max-sm:justify-between max-sm:border-t-0">
+      <h3 class="line-clamp-2 min-h-[2.25rem] min-w-0 break-words text-sm font-semibold leading-snug text-foreground sm:text-[15px] max-sm:min-h-0 max-sm:text-[13px]">Camisa de lino natural</h3>
+      <div class="mt-1 flex min-w-0 items-center justify-between gap-2 max-sm:mt-0.5 max-sm:flex-wrap flex-wrap gap-y-0.5">
+      <span data-testid="product-sku" class="min-w-0 [overflow-wrap:anywhere] id-text text-xs text-muted-foreground max-sm:hidden">SKU-0001</span>
+      <span data-testid="product-stock" class="ml-auto shrink-0 whitespace-nowrap rounded-md border py-0.5 text-xs font-medium leading-none tabular-nums max-sm:ml-0 border-transparent px-0 text-muted-foreground">20 uds.</span>
+      </div>
+      <div data-testid="product-price-panel" class="min-w-0 mt-2 max-sm:mt-1">
+      <span data-testid="product-category" class="block w-fit max-w-full truncate rounded-md border border-primary/40 bg-primary/15 px-2 py-1 text-xs font-semibold leading-none text-primary-text max-sm:hidden">Ropa</span>
+      <div data-testid="product-price-row" class="mt-1.5 flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0.5 max-sm:mt-0 max-sm:min-h-11 max-sm:items-center max-sm:pr-8">
+      <span class="whitespace-nowrap text-xl font-semibold leading-none tabular-nums tracking-tight text-foreground max-sm:text-[13px]">$&nbsp;45.000</span>
+      </div>
+      </div>
+      </div>
+      </div>"
+    `);
+  });
+
+  it("pins a low stock product", () => {
+    expect(posMarkup({ ...baseProduct, stock: 3, isLowStock: true })).toMatchInlineSnapshot(`
+      "<div class="group relative isolate flex w-full max-w-[22rem] aspect-[4/5] max-h-[22rem] min-w-0 flex-col overflow-hidden rounded-2xl border border-border/60 bg-muted shadow-2xs transition-colors duration-150 hover:border-primary/40 min-h-[15.5rem] max-sm:min-h-[7rem] max-sm:max-h-none max-sm:aspect-auto max-sm:max-w-none max-sm:rounded-xl max-sm:bg-card">
+      <div data-testid="product-media" class="absolute inset-0 overflow-hidden rounded-[inherit] bg-muted max-sm:hidden">
+      <div class="absolute inset-0 rounded-[inherit] bg-muted" aria-hidden="true">
+      </div>
+      <div class="absolute inset-x-0 top-0 bottom-[8.25rem] flex items-center justify-center">
+      <div class="flex h-11 w-11 items-center justify-center rounded-lg border border-border bg-card/60">
+      <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-package h-5 w-5 stroke-[1.5] text-muted-foreground" aria-hidden="true">
+      <path d="M11 21.73a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73z">
+      </path>
+      <path d="M12 22V12">
+      </path>
+      <polyline points="3.29 7 12 12 20.71 7">
+      </polyline>
+      <path d="m7.5 4.27 9 5.15">
+      </path>
+      </svg>
+      </div>
+      </div>
+      </div>
+      <button type="button" aria-label="Agregar al carrito: Camisa de lino natural" aria-disabled="false" class="absolute inset-0 z-10 rounded-[inherit] transition-colors duration-150 active:bg-muted/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary/40">
+      </button>
+      <div class="pointer-events-none absolute top-2 z-20 flex flex-col items-start gap-1 left-1.5 max-w-[calc(100%-3.5rem)] max-sm:hidden">
+      <span data-testid="stock-alert-icon" class="inline-flex max-w-full items-center gap-1 rounded-md border py-1 text-xs font-medium border-warning/30 bg-card/90 text-warning-text whitespace-normal px-1.5 leading-tight sm:text-xs">
+      <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-triangle-alert h-2.5 w-2.5 shrink-0" aria-hidden="true">
+      <path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3">
+      </path>
+      <path d="M12 9v4">
+      </path>
+      <path d="M12 17h.01">
+      </path>
+      </svg>Stock bajo</span>
+      </div>
+      <div class="absolute right-1.5 top-1.5 z-20 flex flex-col items-center max-sm:top-auto max-sm:bottom-1.5 max-sm:right-1">
+      <button type="button" title="Agregar a favoritos" aria-label="Agregar a favoritos" class="group/rail flex h-11 w-11 shrink-0 items-center justify-center rounded-full transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 focus-visible:ring-offset-1 focus-visible:ring-offset-background disabled:cursor-not-allowed disabled:opacity-40">
+      <span class="flex h-7 w-7 items-center justify-center rounded-full border border-border bg-card/90 text-muted-foreground transition-colors max-sm:h-6 max-sm:w-6 group-hover/rail:text-foreground">
+      <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-star h-3.5 w-3.5 max-sm:h-3 max-sm:w-3" aria-hidden="true">
+      <path d="M11.525 2.295a.53.53 0 0 1 .95 0l2.31 4.679a2.123 2.123 0 0 0 1.595 1.16l5.166.756a.53.53 0 0 1 .294.904l-3.736 3.638a2.123 2.123 0 0 0-.611 1.878l.882 5.14a.53.53 0 0 1-.771.56l-4.618-2.428a2.122 2.122 0 0 0-1.973 0L6.396 21.01a.53.53 0 0 1-.77-.56l.881-5.139a2.122 2.122 0 0 0-.611-1.879L2.16 9.795a.53.53 0 0 1 .294-.906l5.165-.755a2.122 2.122 0 0 0 1.597-1.16z">
+      </path>
+      </svg>
+      </span>
+      </button>
+      </div>
+      <div data-testid="product-sheet" class="relative mt-auto flex w-full min-w-0 flex-col border-t border-border bg-card px-3 text-foreground pb-3 pt-3 max-sm:px-2 max-sm:pb-1.5 max-sm:pt-1.5 max-sm:mt-0 max-sm:h-full max-sm:justify-between max-sm:border-t-0">
+      <h3 class="line-clamp-2 min-h-[2.25rem] min-w-0 break-words text-sm font-semibold leading-snug text-foreground sm:text-[15px] max-sm:min-h-0 max-sm:text-[13px]">Camisa de lino natural</h3>
+      <div class="mt-1 flex min-w-0 items-center justify-between gap-2 max-sm:mt-0.5 max-sm:flex-wrap flex-wrap gap-y-0.5">
+      <span data-testid="product-sku" class="min-w-0 [overflow-wrap:anywhere] id-text text-xs text-muted-foreground max-sm:hidden">SKU-0001</span>
+      <span data-testid="product-stock" class="ml-auto shrink-0 whitespace-nowrap rounded-md border px-2 py-0.5 text-xs font-medium leading-none tabular-nums max-sm:ml-0 border-warning/35 bg-warning/15 text-warning-text">3 uds.</span>
+      </div>
+      <div data-testid="product-price-panel" class="min-w-0 mt-2 max-sm:mt-1">
+      <span data-testid="product-category" class="block w-fit max-w-full truncate rounded-md border border-primary/40 bg-primary/15 px-2 py-1 text-xs font-semibold leading-none text-primary-text max-sm:hidden">Ropa</span>
+      <div data-testid="product-price-row" class="mt-1.5 flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0.5 max-sm:mt-0 max-sm:min-h-11 max-sm:items-center max-sm:pr-8">
+      <span class="whitespace-nowrap text-xl font-semibold leading-none tabular-nums tracking-tight text-foreground max-sm:text-[13px]">$&nbsp;45.000</span>
+      </div>
+      </div>
+      </div>
+      </div>"
+    `);
+  });
+
+  it("pins a service", () => {
+    expect(posMarkup({ ...baseProduct, type: "SERVICE", stock: 0 })).toMatchInlineSnapshot(`
+      "<div class="group relative isolate flex w-full max-w-[22rem] aspect-[4/5] max-h-[22rem] min-w-0 flex-col overflow-hidden rounded-2xl border border-border/60 bg-muted shadow-2xs transition-colors duration-150 hover:border-primary/40 min-h-[15.5rem] max-sm:min-h-[7rem] max-sm:max-h-none max-sm:aspect-auto max-sm:max-w-none max-sm:rounded-xl max-sm:bg-card">
+      <div data-testid="product-media" class="absolute inset-0 overflow-hidden rounded-[inherit] bg-muted max-sm:hidden">
+      <div class="absolute inset-0 rounded-[inherit] bg-muted" aria-hidden="true">
+      </div>
+      <div class="absolute inset-x-0 top-0 bottom-[8.25rem] flex items-center justify-center">
+      <div class="flex h-11 w-11 items-center justify-center rounded-lg border border-border bg-card/60">
+      <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-package h-5 w-5 stroke-[1.5] text-muted-foreground" aria-hidden="true">
+      <path d="M11 21.73a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73z">
+      </path>
+      <path d="M12 22V12">
+      </path>
+      <polyline points="3.29 7 12 12 20.71 7">
+      </polyline>
+      <path d="m7.5 4.27 9 5.15">
+      </path>
+      </svg>
+      </div>
+      </div>
+      </div>
+      <button type="button" aria-label="Agregar al carrito: Camisa de lino natural" aria-disabled="false" class="absolute inset-0 z-10 rounded-[inherit] transition-colors duration-150 active:bg-muted/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary/40">
+      </button>
+      <div class="pointer-events-none absolute top-2 z-20 flex flex-col items-start gap-1 left-1.5 max-w-[calc(100%-3.5rem)] max-sm:hidden">
+      <span data-testid="service-chip" class="inline-flex max-w-full items-center gap-1 rounded-md border py-1 text-xs font-medium border-info/30 bg-card/90 text-info-text whitespace-normal px-1.5 leading-tight sm:text-xs">
+      <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-wrench h-2.5 w-2.5 shrink-0" aria-hidden="true">
+      <path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.106-3.105c.32-.322.863-.22.983.218a6 6 0 0 1-8.259 7.057l-7.91 7.91a1 1 0 0 1-2.999-3l7.91-7.91a6 6 0 0 1 7.057-8.259c.438.12.54.662.219.984z">
+      </path>
+      </svg>Servicio</span>
+      </div>
+      <div class="absolute right-1.5 top-1.5 z-20 flex flex-col items-center max-sm:top-auto max-sm:bottom-1.5 max-sm:right-1">
+      <button type="button" title="Agregar a favoritos" aria-label="Agregar a favoritos" class="group/rail flex h-11 w-11 shrink-0 items-center justify-center rounded-full transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 focus-visible:ring-offset-1 focus-visible:ring-offset-background disabled:cursor-not-allowed disabled:opacity-40">
+      <span class="flex h-7 w-7 items-center justify-center rounded-full border border-border bg-card/90 text-muted-foreground transition-colors max-sm:h-6 max-sm:w-6 group-hover/rail:text-foreground">
+      <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-star h-3.5 w-3.5 max-sm:h-3 max-sm:w-3" aria-hidden="true">
+      <path d="M11.525 2.295a.53.53 0 0 1 .95 0l2.31 4.679a2.123 2.123 0 0 0 1.595 1.16l5.166.756a.53.53 0 0 1 .294.904l-3.736 3.638a2.123 2.123 0 0 0-.611 1.878l.882 5.14a.53.53 0 0 1-.771.56l-4.618-2.428a2.122 2.122 0 0 0-1.973 0L6.396 21.01a.53.53 0 0 1-.77-.56l.881-5.139a2.122 2.122 0 0 0-.611-1.879L2.16 9.795a.53.53 0 0 1 .294-.906l5.165-.755a2.122 2.122 0 0 0 1.597-1.16z">
+      </path>
+      </svg>
+      </span>
+      </button>
+      </div>
+      <div data-testid="product-sheet" class="relative mt-auto flex w-full min-w-0 flex-col border-t border-border bg-card px-3 text-foreground pb-3 pt-3 max-sm:px-2 max-sm:pb-1.5 max-sm:pt-1.5 max-sm:mt-0 max-sm:h-full max-sm:justify-between max-sm:border-t-0">
+      <h3 class="line-clamp-2 min-h-[2.25rem] min-w-0 break-words text-sm font-semibold leading-snug text-foreground sm:text-[15px] max-sm:min-h-0 max-sm:text-[13px]">Camisa de lino natural</h3>
+      <div class="mt-1 flex min-w-0 items-center justify-between gap-2 max-sm:mt-0.5 max-sm:flex-wrap flex-wrap gap-y-0.5">
+      <span data-testid="product-sku" class="min-w-0 [overflow-wrap:anywhere] id-text text-xs text-muted-foreground max-sm:hidden">SKU-0001</span>
+      </div>
+      <div data-testid="product-price-panel" class="min-w-0 mt-2 max-sm:mt-1">
+      <span data-testid="product-category" class="block w-fit max-w-full truncate rounded-md border border-primary/40 bg-primary/15 px-2 py-1 text-xs font-semibold leading-none text-primary-text max-sm:hidden">Ropa</span>
+      <div data-testid="product-price-row" class="mt-1.5 flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0.5 max-sm:mt-0 max-sm:min-h-11 max-sm:items-center max-sm:pr-8">
+      <span class="whitespace-nowrap text-xl font-semibold leading-none tabular-nums tracking-tight text-foreground max-sm:text-[13px]">$&nbsp;45.000</span>
+      </div>
+      </div>
+      </div>
+      </div>"
+    `);
+  });
+
+  it("pins an offer product", () => {
+    expect(posMarkup(promoProduct)).toMatchInlineSnapshot(`
+      "<div class="group relative isolate flex w-full max-w-[22rem] aspect-[4/5] max-h-[22rem] min-w-0 flex-col overflow-hidden rounded-2xl border border-border/60 bg-muted shadow-2xs transition-colors duration-150 hover:border-primary/40 min-h-[15.5rem] max-sm:min-h-[7rem] max-sm:max-h-none max-sm:aspect-auto max-sm:max-w-none max-sm:rounded-xl max-sm:bg-card">
+      <div data-testid="product-media" class="absolute inset-0 overflow-hidden rounded-[inherit] bg-muted max-sm:hidden">
+      <div class="absolute inset-0 rounded-[inherit] bg-muted" aria-hidden="true">
+      </div>
+      <div class="absolute inset-x-0 top-0 bottom-[8.25rem] flex items-center justify-center">
+      <div class="flex h-11 w-11 items-center justify-center rounded-lg border border-border bg-card/60">
+      <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-package h-5 w-5 stroke-[1.5] text-muted-foreground" aria-hidden="true">
+      <path d="M11 21.73a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73z">
+      </path>
+      <path d="M12 22V12">
+      </path>
+      <polyline points="3.29 7 12 12 20.71 7">
+      </polyline>
+      <path d="m7.5 4.27 9 5.15">
+      </path>
+      </svg>
+      </div>
+      </div>
+      </div>
+      <button type="button" aria-label="Agregar al carrito: Camisa de lino natural" aria-disabled="false" class="absolute inset-0 z-10 rounded-[inherit] transition-colors duration-150 active:bg-muted/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary/40">
+      </button>
+      <div class="pointer-events-none absolute top-2 z-20 flex flex-col items-start gap-1 left-1.5 max-w-[calc(100%-3.5rem)] max-sm:hidden">
+      <span class="inline-flex max-w-full items-center rounded-md border border-danger/30 bg-card/90 py-1 text-xs font-medium tabular-nums text-danger-text whitespace-normal px-1.5 leading-tight sm:text-xs">Oferta -20%</span>
+      </div>
+      <div class="absolute right-1.5 top-1.5 z-20 flex flex-col items-center max-sm:top-auto max-sm:bottom-1.5 max-sm:right-1">
+      <button type="button" title="Agregar a favoritos" aria-label="Agregar a favoritos" class="group/rail flex h-11 w-11 shrink-0 items-center justify-center rounded-full transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 focus-visible:ring-offset-1 focus-visible:ring-offset-background disabled:cursor-not-allowed disabled:opacity-40">
+      <span class="flex h-7 w-7 items-center justify-center rounded-full border border-border bg-card/90 text-muted-foreground transition-colors max-sm:h-6 max-sm:w-6 group-hover/rail:text-foreground">
+      <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-star h-3.5 w-3.5 max-sm:h-3 max-sm:w-3" aria-hidden="true">
+      <path d="M11.525 2.295a.53.53 0 0 1 .95 0l2.31 4.679a2.123 2.123 0 0 0 1.595 1.16l5.166.756a.53.53 0 0 1 .294.904l-3.736 3.638a2.123 2.123 0 0 0-.611 1.878l.882 5.14a.53.53 0 0 1-.771.56l-4.618-2.428a2.122 2.122 0 0 0-1.973 0L6.396 21.01a.53.53 0 0 1-.77-.56l.881-5.139a2.122 2.122 0 0 0-.611-1.879L2.16 9.795a.53.53 0 0 1 .294-.906l5.165-.755a2.122 2.122 0 0 0 1.597-1.16z">
+      </path>
+      </svg>
+      </span>
+      </button>
+      </div>
+      <div data-testid="product-sheet" class="relative mt-auto flex w-full min-w-0 flex-col border-t border-border bg-card px-3 text-foreground pb-3 pt-3 max-sm:px-2 max-sm:pb-1.5 max-sm:pt-1.5 max-sm:mt-0 max-sm:h-full max-sm:justify-between max-sm:border-t-0">
+      <h3 class="line-clamp-2 min-h-[2.25rem] min-w-0 break-words text-sm font-semibold leading-snug text-foreground sm:text-[15px] max-sm:min-h-0 max-sm:text-[13px]">Camisa de lino natural</h3>
+      <div class="mt-1 flex min-w-0 items-center justify-between gap-2 max-sm:mt-0.5 max-sm:flex-wrap flex-wrap gap-y-0.5">
+      <span data-testid="product-sku" class="min-w-0 [overflow-wrap:anywhere] id-text text-xs text-muted-foreground max-sm:hidden">SKU-0001</span>
+      <span data-testid="product-stock" class="ml-auto shrink-0 whitespace-nowrap rounded-md border py-0.5 text-xs font-medium leading-none tabular-nums max-sm:ml-0 border-transparent px-0 text-muted-foreground">20 uds.</span>
+      <span data-testid="offer-compact" class="ml-auto hidden shrink-0 items-center rounded-md border border-danger/30 bg-danger/10 px-1.5 py-0.5 text-xs font-semibold leading-none tabular-nums text-danger-text max-sm:inline-flex">-20%</span>
+      </div>
+      <div data-testid="product-price-panel" class="min-w-0 mt-2 max-sm:mt-1">
+      <span data-testid="product-category" class="block w-fit max-w-full truncate rounded-md border border-primary/40 bg-primary/15 px-2 py-1 text-xs font-semibold leading-none text-primary-text max-sm:hidden">Ropa</span>
+      <div data-testid="product-price-row" class="mt-1.5 flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0.5 max-sm:mt-0 max-sm:min-h-11 max-sm:items-center max-sm:pr-8">
+      <span data-testid="offer-effective-price" class="whitespace-nowrap text-xl font-semibold leading-none tabular-nums tracking-tight text-foreground max-sm:text-[13px]">$&nbsp;8.000</span>
+      <s data-testid="offer-list-price" class="whitespace-nowrap text-[13px] tabular-nums text-muted-foreground line-through">$&nbsp;10.000</s>
+      </div>
+      </div>
+      </div>
+      </div>"
+    `);
+  });
+});

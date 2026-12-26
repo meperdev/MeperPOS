@@ -19,15 +19,15 @@ export function PeriodFilter({
   presets,
   startDate,
   endDate,
-  appliedLabel,
+  adjustedLabel,
   onChange,
   siteFilter,
 }: {
   presets: ReportPeriodPreset[];
   startDate: string;
   endDate: string;
-  /** Server-confirmed range, so the label never promises a window it did not get. */
-  appliedLabel: ReactNode;
+  /** The window the server applied, only when it is not the one requested. */
+  adjustedLabel?: ReactNode;
   onChange: (range: { startDate: string; endDate: string }) => void;
   /** The site selector, when the organization reads more than one site. */
   siteFilter?: ReactNode;
@@ -94,10 +94,12 @@ export function PeriodFilter({
           </div>
         </div>
 
-        <span className="ml-auto inline-flex items-center gap-1.5 rounded-md border border-border/60 bg-muted/40 px-2 py-1 text-xs font-medium text-muted-foreground">
-          <Calendar className="h-3 w-3 shrink-0" aria-hidden="true" />
-          {appliedLabel}
-        </span>
+        {adjustedLabel && (
+          <span className="ml-auto inline-flex items-center gap-1.5 rounded-md border border-border/60 bg-muted/40 px-2 py-1 text-xs font-medium text-muted-foreground">
+            <Calendar className="h-3 w-3 shrink-0" aria-hidden="true" />
+            Período aplicado: {adjustedLabel}
+          </span>
+        )}
       </div>
     </section>
   );

@@ -67,6 +67,23 @@ describe("ImageUpload", () => {
     const dropzone = screen.getByRole("button", { name: /Seleccionar imagen/ });
     expect(dropzone).toHaveClass("aspect-square");
     expect(dropzone.className).not.toContain("aspect-[4/3]");
+    expect(dropzone).not.toHaveClass("flex-1");
+  });
+
+  it("fills the room it is given in the fill variant, empty and with the picture whole", () => {
+    const empty = render(<ImageUpload variant="fill" onChange={vi.fn()} />);
+    const dropzone = screen.getByRole("button", { name: /Seleccionar imagen/ });
+    expect(empty.container.firstElementChild).toHaveClass("flex", "flex-1", "flex-col");
+    expect(dropzone).toHaveClass("w-full", "flex-1", "min-h-48");
+    expect(dropzone).not.toHaveClass("aspect-square");
+    empty.unmount();
+
+    render(<ImageUpload variant="fill" value="/images/old.jpg" onChange={vi.fn()} />);
+    const image = screen.getByRole("img", { name: "Preview" });
+    expect(image).toHaveClass("object-contain");
+    expect(image.parentElement).toHaveClass("w-full", "flex-1", "min-h-48");
+    expect(image.parentElement).not.toHaveClass("aspect-square");
+    expect(screen.getByRole("button", { name: "Cambiar" })).toHaveTextContent("Cambiar");
   });
 
   describe("hero variant", () => {

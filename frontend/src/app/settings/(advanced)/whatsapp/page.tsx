@@ -35,9 +35,10 @@ import {
   useWhatsAppStatus,
   useWhatsAppStop,
 } from "@/hooks/useWhatsApp";
+import { useBillingStatus } from "@/hooks/useBilling";
 import { getApiErrorMessage } from "@/lib/api";
 import { hasAnyRole } from "@/lib/auth";
-import { formatDateShort, formatDateTime } from "@/lib/utils";
+import { formatCalendarDayShort, formatDateTime } from "@/lib/utils";
 import type {
   WhatsAppDeliveryFailure,
   WhatsAppDeliveryKind,
@@ -186,6 +187,11 @@ function RestrictedNotice() {
 
 function WhatsAppSettings() {
   const toast = useToast();
+  const { data: billingStatus } = useBillingStatus();
+  // Spec S10: WhatsApp (daily report and assistant) is PRO-only. On BASIC
+  // every activation control below is disabled and the plan notice shows;
+  // the backend enforces the gate, this is display only.
+  const planLocked = billingStatus?.plan === "BASIC";
 
   const statusQuery = useWhatsAppStatus();
   const connectSession = useWhatsAppConnect();
@@ -224,6 +230,11 @@ function WhatsAppSettings() {
   const qrQuery = useWhatsAppQr(qrRequested);
 
   const identities = identitiesQuery.data ?? [];
+  // One primary action: a code while nobody can receive the report, then the
+  // report itself.
+  const needsNumber =
+    identitiesQuery.data !== undefined &&
+    !identities.some((identity) => identity.status === "VERIFIED");
   const deliveries = deliveriesQuery.data ?? [];
 
   const sessionStatus = statusQuery.data?.status;
@@ -336,6 +347,22 @@ function WhatsAppSettings() {
     <div className="@container space-y-4">
       <PageIntro />
 
+      {planLocked && (
+        <SettingsCard
+          title="Funciones de WhatsApp"
+          description="Reporte diario y asistente administrativo"
+          icon={<MessageCircle className="h-4 w-4" aria-hidden="true" />}
+        >
+          <p className="text-[13px] font-medium text-foreground">
+            Disponible en el plan Profesional
+          </p>
+          <p className="mt-0.5 text-[13px] text-muted-foreground">
+            WhatsApp no está incluido en tu plan actual: el canal comercial,
+            los números vinculados y el reporte diario no se pueden activar.
+          </p>
+        </SettingsCard>
+      )}
+
       <div className="grid gap-4 @4xl:grid-cols-2 @4xl:items-stretch">
         <SettingsCard
           className="h-full @container"
@@ -395,9 +422,10 @@ function WhatsAppSettings() {
               <div className="flex flex-wrap items-center gap-2">
                 <Button
                   size="sm"
+                  variant="outline"
                   onClick={handleConnect}
                   loading={connectSession.isPending}
-                  disabled={!canStart}
+                  disabled={!canStart || planLocked}
                 >
                   <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
                   Conectar sesión
@@ -435,6 +463,7 @@ function WhatsAppSettings() {
                 className="shrink-0 whitespace-nowrap"
                 onClick={toggleQr}
                 loading={qrRequested && qrQuery.isFetching}
+                disabled={planLocked}
               >
                 <QrCode className="h-3.5 w-3.5" aria-hidden="true" />
                 {qrRequested ? "Actualizar QR" : "Mostrar QR"}
@@ -498,8 +527,10 @@ function WhatsAppSettings() {
             <div className="flex flex-wrap items-center gap-2">
               <Button
                 size="sm"
+                variant={needsNumber ? "primary" : "outline"}
                 onClick={handleRequestCode}
                 loading={requestChallenge.isPending}
+                disabled={planLocked}
               >
                 <Link2 className="h-3.5 w-3.5" aria-hidden="true" />
                 Solicitar código
@@ -636,6 +667,7 @@ function WhatsAppSettings() {
             onResume={handleSendReport}
             linking={requestChallenge.isPending}
             resuming={sendReport.isPending}
+            planLocked={planLocked}
           />
 
           <div className="flex flex-wrap items-center justify-between gap-2">
@@ -644,8 +676,10 @@ function WhatsAppSettings() {
             </p>
             <Button
               size="sm"
+              variant={needsNumber ? "outline" : "primary"}
               onClick={handleSendReport}
               loading={sendReport.isPending}
+              disabled={planLocked}
             >
               <Send className="h-3.5 w-3.5" aria-hidden="true" />
               Enviar reporte ahora
@@ -672,7 +706,7 @@ function WhatsAppSettings() {
                   Último envío
                 </dt>
                 <dd className="mt-0.5 text-[13px] text-foreground">
-                  {lastDelivery ? formatDateShort(lastDelivery.reportDate) : "—"}
+                  {lastDelivery ? formatCalendarDayShort(lastDelivery.reportDate) : "—"}
                 </dd>
               </div>
               {/* Failures are the quiet figure: the history below already says why. */}
@@ -743,7 +777,7 @@ function WhatsAppSettings() {
                               <TableCell className="text-foreground">
                                 {single ? (
                                   <span>
-                                    {formatDateShort(attempt.reportDate)}
+                                    {formatCalendarDayShort(attempt.reportDate)}
                                   </span>
                                 ) : (
                                   <button

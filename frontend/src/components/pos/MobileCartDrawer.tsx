@@ -1,10 +1,10 @@
 "use client";
 
-import { ShoppingCart, Pause, Play, User, HandCoins } from "lucide-react";
+import { ShoppingCart, Pause, Play, User } from "lucide-react";
 import { BottomSheet } from "@/components/ui/BottomSheet";
 import { Button } from "@/components/ui/Button";
 import { CartLine } from "@/components/pos/CartLine";
-import { PaymentMethodCards } from "@/components/pos/PaymentMethodCards";
+import { FinanceRow, PaymentMethodCards } from "@/components/pos/PaymentMethodCards";
 import { formatCurrency, cn } from "@/lib/utils";
 import type { CartItem } from "@/types";
 
@@ -132,69 +132,70 @@ export function MobileCartDrawer({
         )}
       </div>
 
-      {/* Customer & Finance compact row */}
-      <div className="grid grid-cols-[1fr_auto] gap-2">
-        <button
-          type="button"
-          onClick={onOpenCustomerModal}
-          className={cn(
-            "flex h-10 min-w-0 items-center gap-2 rounded-lg border px-3 text-[13px] font-medium transition-colors duration-150",
-            "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 focus-visible:ring-offset-1 focus-visible:ring-offset-background",
-            selectedCustomerName
-              ? "border-primary/40 bg-primary/10 text-foreground"
-              : "border-border/70 bg-background/80 text-foreground hover:border-foreground/25",
-          )}
+      {/* Who pays and how, beside the bill; the checkout button stays in the footer. */}
+      <div className="@container">
+        <div
+          data-testid="pos-checkout-block"
+          className="grid gap-3 @[20rem]:grid-cols-2 @[20rem]:gap-0"
         >
-          <User
-            className={cn(
-              "w-3.5 h-3.5 shrink-0",
-              selectedCustomerName ? "text-primary-text" : "text-muted-foreground",
-            )}
-          />
-          <span className="min-w-0 truncate">
-            {selectedCustomerName || "Sin cliente"}
-          </span>
-        </button>
-
-        {/* Financed sale: quiet secondary action, far from the checkout bar */}
-        <button
-          type="button"
-          onClick={onFinance}
-          disabled={cart.length === 0 || !canFinance || isFinancing}
-          title={
-            !canFinance && cart.length > 0 ? "Selecciona un cliente para financiar" : undefined
-          }
-          className="flex h-10 shrink-0 items-center justify-center gap-1.5 rounded-lg border border-dashed border-border/70 px-3 text-[13px] font-medium text-muted-foreground transition-colors duration-150 hover:border-primary/50 hover:text-foreground disabled:pointer-events-none disabled:opacity-40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 focus-visible:ring-offset-1 focus-visible:ring-offset-background"
-        >
-          <HandCoins className="w-3.5 h-3.5" aria-hidden="true" />
-          <span className="whitespace-nowrap">
-            {isFinancing ? "Iniciando…" : "Financiar"}
-          </span>
-        </button>
-      </div>
-
-      {/* Payment Method Selector */}
-      <div>
-        <p className="text-[13px] font-medium text-muted-foreground mb-2">Método de pago</p>
-        <PaymentMethodCards
-          selectedMethod={selectedPaymentMethod}
-          onMethodChange={onPaymentMethodChange}
-        />
-      </div>
-
-      {/* Totals Breakdown */}
-      <div className="rounded-lg bg-muted/25 px-3.5 py-2.5 border border-border/60">
-        {discountAmount > 0 && (
-          <div className="flex justify-between text-[13px] text-success-text mb-1.5 pb-1.5 border-b border-border/40 tabular-nums">
-            <span>Descuento</span>
-            <span className="font-medium">-{formatCurrency(discountAmount)}</span>
+          <div
+            data-testid="pos-payer"
+            className="min-w-0 space-y-2 @[20rem]:border-r @[20rem]:border-border/60 @[20rem]:pr-3"
+          >
+            <button
+              type="button"
+              onClick={onOpenCustomerModal}
+              className={cn(
+                "flex h-11 w-full min-w-0 items-center gap-2 rounded-lg border px-3 text-[13px] font-medium transition-colors duration-150",
+                "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 focus-visible:ring-offset-1 focus-visible:ring-offset-background",
+                selectedCustomerName
+                  ? "border-primary/40 bg-primary/10 text-foreground"
+                  : "border-border/70 bg-background/80 text-foreground hover:border-foreground/25",
+              )}
+            >
+              <User
+                className={cn(
+                  "w-3.5 h-3.5 shrink-0",
+                  selectedCustomerName ? "text-primary-text" : "text-muted-foreground",
+                )}
+              />
+              <span className="min-w-0 truncate">
+                {selectedCustomerName || "Sin cliente"}
+              </span>
+            </button>
+            <div className="grid grid-cols-2 [&>button]:h-11 [&_[role=group]>button]:h-11 @[20rem]:grid-cols-1">
+              <PaymentMethodCards
+                selectedMethod={selectedPaymentMethod}
+                onMethodChange={onPaymentMethodChange}
+              />
+              <FinanceRow
+                label={isFinancing ? "Iniciando…" : "Financiar"}
+                onClick={onFinance}
+                disabled={cart.length === 0 || !canFinance || isFinancing}
+                title={
+                  !canFinance && cart.length > 0 ? "Selecciona un cliente para financiar" : undefined
+                }
+              />
+            </div>
           </div>
-        )}
-        <div className="flex justify-between items-center">
-          <span className="text-[13px] font-medium text-muted-foreground">Total</span>
-          <span className="stat-number text-lg font-semibold text-primary-text tabular-nums">
-            {formatCurrency(total)}
-          </span>
+
+          <div
+            data-testid="pos-summary"
+            className="flex min-w-0 flex-col justify-end gap-2.5 tabular-nums @[20rem]:pb-2.5 @[20rem]:pl-3"
+          >
+            {discountAmount > 0 && (
+              <div className="flex flex-wrap justify-between gap-x-2 border-b border-border/60 pb-2.5 text-[13px] text-success-text">
+                <span>Descuento</span>
+                <span className="ml-auto font-medium">-{formatCurrency(discountAmount)}</span>
+              </div>
+            )}
+            <div className="flex flex-wrap items-baseline justify-between gap-x-2">
+              <span className="text-[13px] font-medium text-foreground">Total</span>
+              <span className="stat-number ml-auto whitespace-nowrap text-xl font-semibold tracking-tight text-foreground">
+                {formatCurrency(total)}
+              </span>
+            </div>
+          </div>
         </div>
       </div>
     </BottomSheet>

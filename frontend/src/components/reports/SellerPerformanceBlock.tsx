@@ -38,14 +38,14 @@ export function SellerPerformanceBlock({
       bodyClassName="p-0"
     >
       <div className="overflow-x-auto">
-        <Table className="min-w-[520px]">
+        <Table>
           <TableHeader>
             <TableRow>
               <TableCell as="th" className="px-4 py-2">Vendedor</TableCell>
-              <TableCell as="th" numeric className="px-4 py-2">
+              <TableCell as="th" numeric className="hidden px-4 py-2 sm:table-cell">
                 Ventas
               </TableCell>
-              <TableCell as="th" numeric className="px-4 py-2">
+              <TableCell as="th" numeric className="hidden px-4 py-2 sm:table-cell">
                 Ticket promedio
               </TableCell>
               <TableCell as="th" numeric className="px-4 py-2">
@@ -56,18 +56,38 @@ export function SellerPerformanceBlock({
           <tbody>
             {visible.map((seller) => (
               <TableRow key={seller.userId}>
-                <TableCell className="px-4 py-2">
-                  <span className="truncate text-sm font-medium text-foreground">
+                <TableCell className="w-full max-w-0 px-4 py-2">
+                  <span
+                    className="block truncate text-sm font-medium text-foreground"
+                    title={seller.userName}
+                  >
                     {seller.userName}
                   </span>
+                  <span className="flex flex-wrap gap-x-2 text-[13px] text-muted-foreground tabular-nums sm:hidden">
+                    <span>
+                      {seller.salesCount} {seller.salesCount === 1 ? "venta" : "ventas"}
+                    </span>
+                    <span className="whitespace-nowrap">
+                      Ticket {formatCurrency(seller.avgTicket)}
+                    </span>
+                  </span>
                 </TableCell>
-                <TableCell numeric className="px-4 py-2 text-sm text-muted-foreground">
+                <TableCell
+                  numeric
+                  className="hidden px-4 py-2 text-sm text-muted-foreground sm:table-cell"
+                >
                   {seller.salesCount}
                 </TableCell>
-                <TableCell numeric className="px-4 py-2 text-sm text-muted-foreground">
+                <TableCell
+                  numeric
+                  className="hidden whitespace-nowrap px-4 py-2 text-sm text-muted-foreground sm:table-cell"
+                >
                   {formatCurrency(seller.avgTicket)}
                 </TableCell>
-                <TableCell numeric className="px-4 py-2 text-sm font-semibold text-foreground">
+                <TableCell
+                  numeric
+                  className="whitespace-nowrap px-4 py-2 text-sm font-semibold text-foreground"
+                >
                   {formatCurrency(seller.revenue)}
                 </TableCell>
               </TableRow>

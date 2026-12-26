@@ -25,14 +25,28 @@ function fakeProvider(): WhatsAppProvider {
   };
 }
 
-function fakeConnections() {
+function fakeConnections(plans: Record<string, string> = {}) {
   return {
+    // Spec S10: every organization is PRO unless the test says otherwise.
+    organizationPlan: jest
+      .fn()
+      .mockImplementation((organizationId: string) =>
+        Promise.resolve(plans[organizationId] ?? 'PRO'),
+      ),
     getOrCreateCommercial: jest
       .fn()
       .mockImplementation((organizationId: string) =>
         Promise.resolve({ id: `row-${organizationId}` }),
       ),
     getOrCreateIntelligence: jest.fn().mockResolvedValue({ id: 'central-row' }),
+    findById: jest.fn().mockImplementation((connectionId: string) =>
+      Promise.resolve({
+        id: connectionId,
+        accountId: '57300@c.us',
+        sessionName: commercialSessionName('org-a'),
+        statusUpdatedAt: new Date('2026-12-01T10:00:00.000Z'),
+      }),
+    ),
     recordStatus: jest.fn().mockResolvedValue({ id: 'row' }),
   };
 }
@@ -42,6 +56,7 @@ function statefulConnections(accountId: string | null) {
   const state = { accountId };
   return {
     state,
+    organizationPlan: jest.fn().mockResolvedValue('PRO'),
     getOrCreateCommercial: jest
       .fn()
       .mockImplementation((organizationId: string) =>
@@ -81,6 +96,87 @@ const commercial = (organizationId: string | undefined) =>
   ({ channel: 'COMMERCIAL', organizationId }) as const;
 
 describe('WhatsAppSessionService', () => {
+  // Spec S10: the commercial channel is PRO-only. Linking it on a BASIC
+  // organization is rejected before the provider or the registry is touched.
+  it('rejects connecting the commercial session of a BASIC organization (S10)', async () => {
+    const provider = fakeProvider();
+    const connections = fakeConnections({ 'org-a': 'BASIC' });
+    const { service } = build(MASTER, provider, connections);
+
+    let error: unknown;
+    try {
+      await service.connect(commercial('org-a'));
+    } catch (caught) {
+      error = caught;
+    }
+
+    expect(error).toBeInstanceOf(ForbiddenException);
+    expect((error as ForbiddenException).getResponse()).toMatchObject({
+      feature: 'whatsapp',
+      plan: 'BASIC',
+      exceeded: true,
+    });
+    expect(provider.ensureStarted).not.toHaveBeenCalled();
+    expect(connections.getOrCreateCommercial).not.toHaveBeenCalled();
+  });
+
+  it('rejects the QR of a BASIC organization without asking the provider (S10)', async () => {
+    const provider = fakeProvider();
+    const connections = fakeConnections({ 'org-a': 'BASIC' });
+    const { service } = build(MASTER, provider, connections);
+
+    await expect(service.qr(commercial('org-a'))).rejects.toBeInstanceOf(
+      ForbiddenException,
+    );
+    expect(provider.qr).not.toHaveBeenCalled();
+  });
+
+  it('rejects restarting the commercial session of a BASIC organization (S10)', async () => {
+    const provider = fakeProvider();
+    const connections = fakeConnections({ 'org-a': 'BASIC' });
+    const { service } = build(MASTER, provider, connections);
+
+    await expect(service.restart(commercial('org-a'))).rejects.toBeInstanceOf(
+      ForbiddenException,
+    );
+    expect(provider.restart).not.toHaveBeenCalled();
+    expect(connections.getOrCreateCommercial).not.toHaveBeenCalled();
+  });
+
+  it('reports the commercial session as stopped on BASIC without creating its row (S10)', async () => {
+    const provider = fakeProvider();
+    const connections = fakeConnections({ 'org-a': 'BASIC' });
+    const { service } = build(MASTER, provider, connections);
+
+    await expect(service.status(commercial('org-a'))).resolves.toEqual({
+      status: 'STOPPED',
+    });
+    await expect(service.describe(commercial('org-a'))).resolves.toEqual({
+      status: 'STOPPED',
+      accountId: null,
+      sessionName: commercialSessionName('org-a'),
+      lastObservedAt: null,
+    });
+
+    // A read must not create the registry row it merely reports on, and must
+    // not reach the provider for a feature the plan does not include.
+    expect(connections.getOrCreateCommercial).not.toHaveBeenCalled();
+    expect(provider.status).not.toHaveBeenCalled();
+    expect(connections.recordStatus).not.toHaveBeenCalled();
+  });
+
+  it('describes the commercial session of a PRO organization from its row', async () => {
+    const { service, connections } = build(MASTER);
+
+    await expect(service.describe(commercial('org-a'))).resolves.toEqual({
+      status: 'WORKING',
+      accountId: '57300@c.us',
+      sessionName: commercialSessionName('org-a'),
+      lastObservedAt: new Date('2026-12-01T10:00:00.000Z'),
+    });
+    expect(connections.getOrCreateCommercial).toHaveBeenCalledWith('org-a');
+  });
+
   it('drives the commercial session derived from the organization, never a supplied name', async () => {
     const { service, provider, connections } = build(MASTER);
 
@@ -296,6 +392,9 @@ describe('WhatsAppSessionService persistence boundary', () => {
         upsert: jest.fn(),
         update: jest.fn(),
         create: jest.fn(),
+      },
+      organization: {
+        findUnique: jest.fn().mockResolvedValue({ plan: 'PRO' }),
       },
     };
     prisma.whatsAppConnection.upsert.mockResolvedValue({ id: 'row-org-a' });

@@ -20,6 +20,7 @@ import { Select } from "@/components/ui/Select";
 import { Pagination } from "@/components/ui/Pagination";
 import { CollectionSkeleton } from "@/components/ui/CollectionSkeleton";
 import { EmptyState } from "@/components/ui/EmptyState";
+import { ErrorState } from "@/components/ui/ErrorState";
 import {
   FilterBar,
   FilterGroup,
@@ -71,6 +72,11 @@ import { hasAnyRole } from "@/lib/auth";
 
 /** Table view: a dense list keeps the page it always had. */
 const TABLE_PAGE_SIZE = 10;
+
+const ACCOUNT_TYPE_LABELS = { SAVINGS: "Ahorros", CHECKING: "Corriente" };
+
+/** Table cells give up gutter below `2xl` so the row fits beside the sidebar. */
+const CELL = "px-3";
 
 function SupplierAvatar({ name }: { name: string }) {
   const initials = name
@@ -170,7 +176,15 @@ export default function SuppliersPage() {
     }
   };
 
-  const { data, isLoading, isFetching } = useSuppliers({
+  const {
+    data,
+    isLoading,
+    isFetching,
+    isPlaceholderData,
+    isError: suppliersFailed,
+    error: suppliersError,
+    refetch: refetchSuppliers,
+  } = useSuppliers({
     page,
     limit: pageSize,
     search: search || undefined,
@@ -276,7 +290,33 @@ export default function SuppliersPage() {
     }
   };
 
-  const hasActiveFilters = search !== "" || statusFilter !== "active";
+  // "Activos" is the default, so an empty answer under it alone does not prove
+  // that nothing is registered: inactive suppliers may exist.
+  const emptyState = search
+    ? {
+        title: "Sin resultados para tu búsqueda",
+        subtitle: "Prueba con otro término o limpia los filtros activos.",
+        action: "Limpiar filtros",
+        status: "active" as const,
+      }
+    : statusFilter === "inactive"
+      ? {
+          title: "No hay proveedores inactivos",
+          subtitle: "Limpia el filtro para volver a los proveedores activos.",
+          action: "Limpiar filtros",
+          status: "active" as const,
+        }
+      : statusFilter === "active"
+        ? {
+            title: "No hay proveedores activos",
+            subtitle: "Puede que haya proveedores inactivos.",
+            action: "Ver todos",
+            status: "all" as const,
+          }
+        : {
+            title: "No hay proveedores registrados",
+            subtitle: "Agrega tu primer proveedor para registrar órdenes de compra.",
+          };
 
   return (
     <DashboardLayout>
@@ -341,27 +381,42 @@ export default function SuppliersPage() {
         />
 
         {/* Content */}
-        {showSkeleton ? (
+        {suppliersFailed && !data ? (
+          <ErrorState
+            message={getApiErrorMessage(suppliersError, "No se pudieron cargar los proveedores.")}
+            retryLabel="Reintentar"
+            onRetry={() => void refetchSuppliers()}
+          />
+        ) : showSkeleton ? (
           <CollectionSkeleton
             viewMode={viewMode}
             columns={6}
             rows={6}
             label="Cargando proveedores…"
           />
-        ) : isLoading ? null : suppliers.length === 0 ? (
-          <EmptyState
-            icon={<Truck className="w-5 h-5 text-muted-foreground" />}
-            title={
-              hasActiveFilters
-                ? "Sin resultados para tu búsqueda"
-                : "No hay proveedores registrados"
-            }
-            subtitle={
-              hasActiveFilters
-                ? "Prueba con otro término o limpia los filtros activos."
-                : "Agrega tu primer proveedor para registrar órdenes de compra."
-            }
-          />
+        ) : // An empty answer kept from the previous filter proves nothing yet.
+        isLoading || (isPlaceholderData && !search && suppliers.length === 0) ? null : suppliers.length === 0 ? (
+          <div className="flex min-h-[200px] flex-col items-center justify-center gap-3">
+            <EmptyState
+              icon={<Truck className="w-5 h-5 text-muted-foreground" />}
+              title={emptyState.title}
+              subtitle={emptyState.subtitle}
+              className="min-h-0"
+            />
+            {emptyState.status && (
+              <Button
+                variant="secondary"
+                size="sm"
+                onClick={() => {
+                  setPage(1);
+                  setSearch("");
+                  setStatusFilter(emptyState.status);
+                }}
+              >
+                {emptyState.action}
+              </Button>
+            )}
+          </div>
         ) : (
           <>
             {viewMode === "grid" ? (
@@ -416,22 +471,20 @@ export default function SuppliersPage() {
                               <h3 className="text-sm font-semibold text-foreground truncate leading-snug">
                                 {supplier.name}
                               </h3>
-                              <div className="mt-0.5 flex items-center gap-1.5 text-[13px] text-muted-foreground id-text tabular-nums">
+                              <div className="mt-0.5 flex flex-wrap items-center gap-x-1.5 text-[13px] text-muted-foreground id-text tabular-nums">
                                 <span>NIT</span>
                                 <span>·</span>
-                                <span className="text-foreground/90 font-medium truncate">
+                                <span className="text-foreground/90 font-medium whitespace-nowrap">
                                   {supplier.documentNumber}
                                 </span>
                               </div>
                             </div>
                           </div>
-                          <Badge
-                            variant={supplier.active ? "success" : "danger"}
-                            dot
-                            className="shrink-0"
-                          >
-                            {supplier.active ? "Activo" : "Inactivo"}
-                          </Badge>
+                          {!supplier.active && (
+                            <Badge variant="danger" dot className="shrink-0">
+                              Inactivo
+                            </Badge>
+                          )}
                         </div>
 
                         {/* Contact Details */}
@@ -488,29 +541,18 @@ export default function SuppliersPage() {
                         <div className="flex items-center justify-between gap-2">
                           <div className="flex min-w-0 flex-1 items-center gap-1.5 text-[13px]">
                             <CreditCard className="w-3.5 h-3.5 text-muted-foreground shrink-0" />
-                            {hasBankInfo ? (
-                              <>
-                                {supplier.bank && (
-                                  <span
-                                    className={cn(
-                                      "block max-w-[9rem] shrink-0 truncate rounded-md border px-2 py-0.5 text-xs font-medium",
-                                      getBankChipStyle(supplier.bank),
-                                    )}
-                                  >
-                                    {supplier.bank}
-                                  </span>
+                            {supplier.bank ? (
+                              <span
+                                className={cn(
+                                  "block max-w-[9rem] shrink-0 truncate rounded-md border px-2 py-0.5 text-xs font-medium",
+                                  getBankChipStyle(supplier.bank),
                                 )}
-                                <span className="min-w-0 truncate text-[13px] text-muted-foreground">
-                                  {supplier.accountType === "SAVINGS"
-                                    ? "Ahorros"
-                                    : supplier.accountType === "CHECKING"
-                                      ? "Corriente"
-                                      : "Cuenta"}
-                                </span>
-                              </>
+                              >
+                                {supplier.bank}
+                              </span>
                             ) : (
                               <span className="text-[13px] text-muted-foreground/50">
-                                Sin cuenta bancaria
+                                {hasBankInfo ? "Sin banco" : "Sin cuenta bancaria"}
                               </span>
                             )}
                           </div>
@@ -548,26 +590,35 @@ export default function SuppliersPage() {
                           )}
                         </div>
 
-                        {hasBankInfo && supplier.accountNumber && (
+                        {(supplier.accountType || supplier.accountNumber) && (
                           <div className="mt-1 flex min-w-0 items-center gap-1 pl-5">
-                            {/* The account number gets its own line, indented to the bank chip,
-                                with the copy action hugging it instead of the card's edge. */}
-                            <span className="min-w-0 wrap-anywhere text-sm tabular-nums text-foreground/90">
-                              {supplier.accountNumber}
+                            {/* Type, number and copy share one line under the bank chip, indented to it,
+                                with the copy action hugging the number instead of the card's edge. */}
+                            <span className="shrink-0 text-[13px] text-muted-foreground">
+                              {supplier.accountType
+                                ? ACCOUNT_TYPE_LABELS[supplier.accountType]
+                                : "Cuenta"}
                             </span>
-                            <button
-                              type="button"
-                              onClick={(e) => handleCopyAccount(e, supplier)}
-                              className="relative z-10 -my-1.5 inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-transparent text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 focus-visible:ring-offset-1 focus-visible:ring-offset-background"
-                              title="Copiar número de cuenta"
-                              aria-label={`Copiar cuenta de ${supplier.name}`}
-                            >
-                              {copiedSupplierId === supplier.id ? (
-                                <Check className="w-3.5 h-3.5 text-success-text" />
-                              ) : (
-                                <Copy className="w-3.5 h-3.5" />
-                              )}
-                            </button>
+                            {supplier.accountNumber && (
+                              <>
+                                <span className="min-w-0 wrap-anywhere text-sm tabular-nums text-foreground/90">
+                                  {supplier.accountNumber}
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={(e) => handleCopyAccount(e, supplier)}
+                                  className="relative z-10 -my-1.5 inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-transparent text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 focus-visible:ring-offset-1 focus-visible:ring-offset-background"
+                                  title="Copiar número de cuenta"
+                                  aria-label={`Copiar cuenta de ${supplier.name}`}
+                                >
+                                  {copiedSupplierId === supplier.id ? (
+                                    <Check className="w-3.5 h-3.5 text-success-text" />
+                                  ) : (
+                                    <Copy className="w-3.5 h-3.5" />
+                                  )}
+                                </button>
+                              </>
+                            )}
                           </div>
                         )}
                       </div>
@@ -578,23 +629,23 @@ export default function SuppliersPage() {
             ) : (
               <div
                 className={cn(
-                  "w-full rounded-xl border border-border/70 bg-card shadow-2xs overflow-hidden flex-1",
+                  "w-full rounded-xl border border-border/70 bg-card shadow-2xs overflow-hidden",
                   COLLECTION_CONTENT_ENTER_CLASSES,
                   COLLECTION_PENDING_CLASSES,
                   isFetching && COLLECTION_PENDING_OPACITY_CLASS,
                 )}
               >
                 <div ref={tableRef} className="overflow-x-auto">
-                  <Table className="min-w-[720px]">
+                  <Table>
                     <TableHeader>
                       <TableRow>
-                        <TableCell as="th">Proveedor</TableCell>
-                        <TableCell as="th">Contacto</TableCell>
-                        <TableCell as="th">Ubicación</TableCell>
-                        <TableCell as="th">Cuenta bancaria</TableCell>
-                        <TableCell as="th">Estado</TableCell>
+                        <TableCell as="th" className={CELL}>Proveedor</TableCell>
+                        <TableCell as="th" className={CELL}>Contacto</TableCell>
+                        <TableCell as="th" className={cn(CELL, "hidden xl:table-cell")}>Ubicación</TableCell>
+                        <TableCell as="th" className={CELL}>Cuenta bancaria</TableCell>
+                        <TableCell as="th" className={CELL}>Estado</TableCell>
                         {canManage && (
-                          <TableCell as="th" className="text-right">
+                          <TableCell as="th" className={cn(CELL, "text-right")}>
                             Acciones
                           </TableCell>
                         )}
@@ -618,11 +669,13 @@ export default function SuppliersPage() {
                           canManage ? () => handleEdit(supplier) : undefined
                         }
                       >
-                        <TableCell>
+                        <TableCell className={CELL}>
                           <div className="flex items-center gap-2 min-w-0">
-                            <SupplierAvatar name={supplier.name} />
+                            <div className="hidden xl:block">
+                              <SupplierAvatar name={supplier.name} />
+                            </div>
                             <div className="min-w-0">
-                              <p className="text-sm font-semibold text-foreground truncate">
+                              <p className="text-sm font-semibold text-foreground">
                                 {canManage ? (
                                   <button
                                     type="button"
@@ -631,7 +684,7 @@ export default function SuppliersPage() {
                                       e.stopPropagation();
                                       handleEdit(supplier);
                                     }}
-                                    className="max-w-full truncate text-left hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 focus-visible:ring-offset-1 focus-visible:ring-offset-background rounded-sm"
+                                    className="text-left hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 focus-visible:ring-offset-1 focus-visible:ring-offset-background rounded-sm"
                                   >
                                     {supplier.name}
                                   </button>
@@ -639,13 +692,13 @@ export default function SuppliersPage() {
                                   supplier.name
                                 )}
                               </p>
-                              <p className="id-text text-[13px] text-muted-foreground tabular-nums">
+                              <p className="id-text whitespace-nowrap text-[13px] text-muted-foreground tabular-nums">
                                 NIT · {supplier.documentNumber}
                               </p>
                             </div>
                           </div>
                         </TableCell>
-                        <TableCell>
+                        <TableCell className={CELL}>
                           {supplier.contactName ||
                           supplier.phone ||
                           supplier.email ? (
@@ -655,18 +708,19 @@ export default function SuppliersPage() {
                                   {supplier.contactName}
                                 </p>
                               )}
-                              <div className="flex flex-wrap items-center gap-2 text-muted-foreground">
-                                {supplier.phone && (
-                                  <span className="id-text tabular-nums">
-                                    {supplier.phone}
-                                  </span>
-                                )}
-                                {supplier.email && (
-                                  <span className="truncate max-w-[180px]">
-                                    {supplier.email}
-                                  </span>
-                                )}
-                              </div>
+                              {supplier.phone && (
+                                <p className="id-text whitespace-nowrap text-muted-foreground tabular-nums">
+                                  {supplier.phone}
+                                </p>
+                              )}
+                              {supplier.email && (
+                                <p
+                                  title={supplier.email}
+                                  className="max-w-[8rem] truncate text-muted-foreground xl:max-w-[11rem] 2xl:max-w-[16rem]"
+                                >
+                                  {supplier.email}
+                                </p>
+                              )}
                             </div>
                           ) : (
                             <span className="text-[13px] text-muted-foreground/45">
@@ -674,7 +728,7 @@ export default function SuppliersPage() {
                             </span>
                           )}
                         </TableCell>
-                        <TableCell className="max-w-[220px]">
+                        <TableCell className={cn(CELL, "hidden max-w-[220px] xl:table-cell")}>
                           {supplier.address ? (
                             <span className="text-[13px] text-muted-foreground line-clamp-1">
                               {supplier.address}
@@ -685,9 +739,9 @@ export default function SuppliersPage() {
                             </span>
                           )}
                         </TableCell>
-                        <TableCell>
+                        <TableCell className={CELL}>
                           {hasBankInfo ? (
-                            <div className="flex flex-wrap items-center gap-1.5">
+                            <div className="flex flex-col items-start gap-1">
                               {supplier.bank && (
                                 <span
                                   className={cn(
@@ -698,32 +752,44 @@ export default function SuppliersPage() {
                                   {supplier.bank}
                                 </span>
                               )}
-                              <span className="text-muted-foreground id-text text-[13px] tabular-nums">
-                                {supplier.accountType === "SAVINGS"
-                                  ? "Ahorros"
-                                  : supplier.accountType === "CHECKING"
-                                    ? "Corriente"
-                                    : "Cuenta"}
-                                {supplier.accountNumber
-                                  ? `: ${supplier.accountNumber}`
-                                  : ""}
-                              </span>
-                              {supplier.accountNumber && (
-                                <button
-                                  type="button"
-                                  onClick={(e) =>
-                                    handleCopyAccount(e, supplier)
-                                  }
-                                  className="relative z-10 inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-md border border-transparent text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 focus-visible:ring-offset-1 focus-visible:ring-offset-background"
-                                  title="Copiar número de cuenta"
-                                  aria-label={`Copiar cuenta de ${supplier.name}`}
-                                >
-                                  {copiedSupplierId === supplier.id ? (
-                                    <Check className="w-3.5 h-3.5 text-success-text" />
-                                  ) : (
-                                    <Copy className="w-3.5 h-3.5" />
+                              {(supplier.accountType || supplier.accountNumber) && (
+                                <div className="flex items-center gap-1 text-[13px] text-muted-foreground">
+                                  <span>
+                                    {supplier.accountType
+                                      ? ACCOUNT_TYPE_LABELS[supplier.accountType]
+                                      : "Cuenta"}
+                                  </span>
+                                  {supplier.accountNumber && (
+                                    <>
+                                      <span
+                                        className={cn(
+                                          "id-text tabular-nums",
+                                          // A long key (Bre-B email) wraps: nowrap would widen the table past 704px.
+                                          supplier.accountNumber.length > 12
+                                            ? "w-[11ch] wrap-anywhere 2xl:w-auto"
+                                            : "whitespace-nowrap",
+                                        )}
+                                      >
+                                        {supplier.accountNumber}
+                                      </span>
+                                      <button
+                                        type="button"
+                                        onClick={(e) =>
+                                          handleCopyAccount(e, supplier)
+                                        }
+                                        className="relative z-10 inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-md border border-transparent text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 focus-visible:ring-offset-1 focus-visible:ring-offset-background"
+                                        title="Copiar número de cuenta"
+                                        aria-label={`Copiar cuenta de ${supplier.name}`}
+                                      >
+                                        {copiedSupplierId === supplier.id ? (
+                                          <Check className="w-3.5 h-3.5 text-success-text" />
+                                        ) : (
+                                          <Copy className="w-3.5 h-3.5" />
+                                        )}
+                                      </button>
+                                    </>
                                   )}
-                                </button>
+                                </div>
                               )}
                             </div>
                           ) : (
@@ -732,7 +798,7 @@ export default function SuppliersPage() {
                             </span>
                           )}
                         </TableCell>
-                        <TableCell>
+                        <TableCell className={CELL}>
                           <Badge
                             variant={supplier.active ? "success" : "danger"}
                             dot
@@ -741,7 +807,7 @@ export default function SuppliersPage() {
                           </Badge>
                         </TableCell>
                         {canManage && (
-                          <TableCell className="text-right">
+                          <TableCell className={cn(CELL, "text-right")}>
                             <div
                               className="inline-flex items-center justify-end gap-1"
                               onClick={(e) => e.stopPropagation()}
@@ -764,9 +830,11 @@ export default function SuppliersPage() {
                                   variant="outline"
                                   size="sm"
                                   onClick={() => handleReactivate(supplier.id)}
-                                  className="text-success-text"
+                                  className="h-9 w-9 px-0 text-success-text xl:h-8 xl:w-auto xl:px-3"
+                                  title="Reactivar"
                                 >
-                                  <Power className="w-3 h-3" /> Reactivar
+                                  <Power className="w-3 h-3" />
+                                  <span className="sr-only xl:not-sr-only">Reactivar</span>
                                 </Button>
                               )}
                             </div>

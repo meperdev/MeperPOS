@@ -33,8 +33,13 @@ vi.mock("next/image", () => ({
   ),
 }));
 
+const settingsQuery = vi.hoisted(() => ({ failed: false, refetch: vi.fn() }));
+
 vi.mock("@/hooks/useSettings", () => ({
-  useSettings: () => ({ data: settingsData, isLoading: false }),
+  useSettings: () =>
+    settingsQuery.failed
+      ? { data: undefined, isLoading: false, isError: true, refetch: settingsQuery.refetch }
+      : { data: settingsData, isLoading: false },
   useUploadLogo: () => ({
     mutateAsync: uploadLogoMutateAsyncMock,
     isPending: false,
@@ -62,6 +67,7 @@ import GeneralSettingsPage from "./page";
 describe("General settings page", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    settingsQuery.failed = false;
     settingsData.organization.logoUrl = null;
     uploadLogoMutateAsyncMock.mockResolvedValue({ logoUrl: "https://cdn/logo.png" });
     updateOrganizationNameMutateAsyncMock.mockResolvedValue(settingsData);
@@ -236,5 +242,20 @@ describe("General settings page", () => {
     const group = screen.getByRole("radiogroup", { name: "Tema de la interfaz" });
     const radios = within(group).getAllByRole("radio");
     expect(radios.map((item) => item.textContent)).toEqual(["Claro", "Oscuro"]);
+  });
+
+  it("says the settings request failed and retries, instead of loading forever", async () => {
+    const user = userEvent.setup();
+    settingsQuery.failed = true;
+
+    render(<GeneralSettingsPage />);
+
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "No se pudo cargar la configuración.",
+    );
+    expect(screen.queryByText("Cargando configuración…")).toBeNull();
+
+    await user.click(screen.getByRole("button", { name: "Reintentar" }));
+    expect(settingsQuery.refetch).toHaveBeenCalledTimes(1);
   });
 });
