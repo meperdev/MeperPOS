@@ -87,20 +87,6 @@ export function useWhatsAppStop() {
   });
 }
 
-export function useWhatsAppRestart() {
-  const queryClient = useQueryClient();
-
-  return useMutation({
-    mutationFn: () =>
-      api
-        .post("/whatsapp/commercial/session/restart")
-        .then((res) => res.data),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: [WHATSAPP_KEY] });
-    },
-  });
-}
-
 /**
  * The numbers the calling user linked inside their own organization. An optional
  * interval lets a screen watch for a link that is being completed from a phone.

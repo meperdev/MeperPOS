@@ -38,26 +38,6 @@ export function useCustomers(params?: {
   });
 }
 
-export function useCustomer(id: string) {
-  return useQuery({
-    queryKey: ["customer", id],
-    queryFn: () =>
-      api.get<Customer>(`/customers/${id}`).then((res) => res.data),
-    enabled: !!id,
-  });
-}
-
-export function useCustomerByDocument(documentNumber: string) {
-  return useQuery({
-    queryKey: ["customer", "document", documentNumber],
-    queryFn: () =>
-      api
-        .get<Customer>(`/customers/document/${documentNumber}`)
-        .then((res) => res.data),
-    enabled: documentNumber.length > 0,
-  });
-}
-
 export function useCreateCustomer() {
   const queryClient = useQueryClient();
 

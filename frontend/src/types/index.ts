@@ -127,31 +127,6 @@ export interface SaleItem {
   total: number;
 }
 
-export interface InventoryMovement {
-  id: string;
-  productId: string;
-  product?: Product;
-  type:
-    | "PURCHASE"
-    | "SALE"
-    | "ADJUSTMENT_IN"
-    | "ADJUSTMENT_OUT"
-    | "DAMAGE"
-    | "RETURN"
-    | "LOAN_DELIVERY"
-    | "LOAN_RETURN"
-    | "TRANSFER_OUT"
-    | "TRANSFER_IN";
-  quantity: number;
-  previousStock: number;
-  newStock: number;
-  reason: string;
-  userId: string;
-  saleId: string | null;
-  inventoryLoanEventId: string | null;
-  createdAt: string;
-}
-
 export interface PurchaseOrderTemplate {
   deliveryAddress: string;
   paymentTerms: string;

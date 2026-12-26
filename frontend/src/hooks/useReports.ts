@@ -262,19 +262,3 @@ export function useDailySales(
     enabled: !!startDate && !!endDate,
   });
 }
-
-export function useExportData(
-  type: "sales" | "products" | "customers" | "inventory",
-  format: "pdf" | "excel" | "csv",
-  data?: {
-    startDate?: string;
-    endDate?: string;
-    limit?: number;
-  }
-) {
-  return api.exportData(`/exports/${type}`, {
-    format,
-    type,
-    ...data,
-  });
-}

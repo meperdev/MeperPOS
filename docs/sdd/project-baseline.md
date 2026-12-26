@@ -302,11 +302,11 @@ Nota [FACT]: **`products-search.controller.ts` es código muerto no registrado**
 
 | Recurso | Endpoints (método y path bajo /api) | Hook frontend |
 |---|---|---|
-| Productos | GET `/products`, `/products/{id}`, `/products/low-stock`, `/products/search`, `/products/quick-search`; POST `/products`, `/products/upload`, `/products/{id}/upload`; PUT `/products/{id}` (+`/deactivate`, `/reactivate`); DELETE `/products/{id}` | useProducts |
-| Categorías | CRUD `/categories` | useCategories |
-| Clientes | CRUD `/customers`; GET `/customers/document/{doc}` | useCustomers |
-| Proveedores | CRUD `/suppliers` | useSuppliers |
-| Ventas | GET `/sales`, `/sales/{id}`, `/sales/number/{n}`; POST `/sales`; PUT `/sales/{id}`; POST `/sales/{id}/receipt` | useSales, useReceipt |
+| Productos | GET `/products`, `/products/{id}`, `/products/search`, `/products/quick-search`; POST `/products`, `/products/upload`; PUT `/products/{id}` (+`/deactivate`, `/reactivate`); DELETE `/products/{id}` | useProducts |
+| Categorías | GET/POST `/categories`; PUT/DELETE `/categories/{id}` | useCategories |
+| Clientes | GET/POST `/customers`; PUT/DELETE `/customers/{id}` | useCustomers |
+| Proveedores | GET/POST `/suppliers`; PATCH/DELETE `/suppliers/{id}`; POST `/suppliers/{id}/reactivate` | useSuppliers |
+| Ventas | GET `/sales`, `/sales/{id}`; POST `/sales`; PUT `/sales/{id}`; POST `/sales/{id}/receipt` | useSales, useReceipt |
 | Reportes | GET `/reports/dashboard`, `/reports/economic`, `/reports/economic/cash`, `/reports/economic/inventory`, `/reports/sales/payment-method`, `/reports/sales/category`, `/reports/sales/category-daily`, `/reports/products/top-selling`, `/reports/customers/statistics`, `/reports/sales/daily` | useReports |
 | Órdenes de compra | CRUD `/purchase-orders`; POST `/{id}/confirm|receive|cancel` | usePurchaseOrders |
 | Gastos | `/expenses` list/detail/summary/monthly/history + create/patch/delete/payments/duplicate/upload; `/expense-categories` CRUD | useExpenses |
@@ -316,7 +316,7 @@ Nota [FACT]: **`products-search.controller.ts` es código muerto no registrado**
 | Admin | `/admin/metrics`; `/admin/organizations` + `/{id}` + status/plan/members | useAdmin |
 | Billing/Plan | GET `/billing/status`, `/billing/payments`; POST `/billing/payments`; GET `/plan-limits/status` | useBilling, usePlanLimits |
 | Import | POST `/imports/full|products`; GET `/imports/{jobId}/status`; POST `/imports/{jobId}/retry-row`; GET `/imports/*-template` | useImport |
-| Export | POST `/exports/{type}`; GET `/exports/inventory?format=json` | useExportData/useSettings |
+| Export | POST `/exports/{type}` | `api.exportData` desde las páginas (sin hook) |
 | Auth | POST `/auth/login`, `/auth/refresh`, `/auth/logout`, `/auth/select-organization`, `/auth/select-org`, `/auth/change-password`; GET/PUT `/auth/profile` | AuthContext, useProfile |
 
 ### 10.2 Contratos y serialización

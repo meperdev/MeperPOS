@@ -9,7 +9,7 @@ S3. «Optimizar el dashboard sin romper el contrato de la API.»
 S4. «Ejecutar la validación integral antes de preparar la entrega.»
 
 ## Tasks
-- [ ] T1 S1 — inline: remove duplicate test bodies and stale inventory/WhatsApp mocks. Commit pending.
+- [x] T1 S1 — inline: remove duplicate test bodies and stale inventory/WhatsApp mocks. Commit a076af1f.
 - [ ] T2 S2 — frontend worker: confirm unused hooks, remove only orphans and update live references in docs. Commit pending.
 - [ ] T3 S2 — backend worker: confirm orphan DTOs and export interfaces, preserve live request user type. Commit pending.
 - [ ] T4 S3 — inline: measure and reduce dashboard query work with the existing API contract intact. Commit pending.
@@ -18,3 +18,4 @@ S4. «Ejecutar la validación integral antes de preparar la entrega.»
 ## Log
 L1. Perfecto si, arranca
 L2. Accepted the four recommendations above after the static audit of 48f9d73. Do not delete deferred features or conditional suites. Keep local commits separate; existing branch already exceeds 400 lines.
+L3. Three identical bodies removed, including retention of [#15]. Isolated Jest 86 → 83 passing; 149/149 inventory and WhatsApp checks both times. No runtime changes.
