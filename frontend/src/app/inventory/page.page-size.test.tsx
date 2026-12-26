@@ -28,6 +28,8 @@ let productsResponse: {
   };
   isLoading: boolean;
   isFetching: boolean;
+  isPlaceholderData?: boolean;
+  isError?: boolean;
 };
 
 const mutationMock = () => ({ mutateAsync: vi.fn(), isPending: false });
@@ -349,6 +351,48 @@ describe("Inventory page — page size follows the viewport (card view)", () => 
     rerender(<InventoryPage />);
 
     expect(lastQuery()).toEqual(expect.objectContaining({ page: 1, limit: 40 }));
+  });
+
+  /** Page 3 of three at 20 per page, then 10 per page: item 41 opens page 5. */
+  function shrinkFromPageThree() {
+    setResponse(50, 3);
+    settleGridSize(20, 4, 5);
+    const view = render(<InventoryPage />);
+    fireEvent.click(screen.getByRole("button", { name: "Siguiente" }));
+    fireEvent.click(screen.getByRole("button", { name: "Siguiente" }));
+    expect(lastQuery()).toEqual(expect.objectContaining({ page: 3, limit: 20 }));
+    settleGridSize(10, 2, 5);
+    return view;
+  }
+
+  it.each([
+    ["a placeholder in flight", { isFetching: true, isPlaceholderData: true }],
+    ["a paused placeholder", { isPlaceholderData: true }],
+    ["a background refetch", { isFetching: true }],
+    ["a failed request", { isError: true }],
+  ])("keeps the re-anchored page while the old page count comes from %s", (_, state) => {
+    const { rerender } = shrinkFromPageThree();
+    productsResponse = { ...productsResponse, ...state };
+    rerender(<InventoryPage />);
+
+    expect(lastQuery()).toEqual(expect.objectContaining({ page: 5, limit: 10 }));
+
+    setResponse(50, 5);
+    rerender(<InventoryPage />);
+
+    expect(lastQuery()).toEqual(expect.objectContaining({ page: 5, limit: 10 }));
+  });
+
+  it("returns to page 1 once a settled response has fewer pages than the current one", () => {
+    const { rerender } = shrinkFromPageThree();
+    productsResponse = { ...productsResponse, isFetching: true, isPlaceholderData: true };
+    rerender(<InventoryPage />);
+
+    // The catalog shrank meanwhile: page 5 no longer exists.
+    setResponse(40, 4);
+    rerender(<InventoryPage />);
+
+    expect(lastQuery()).toEqual(expect.objectContaining({ page: 1, limit: 10 }));
   });
 
   it("issues one request per settled size, not one per render", () => {

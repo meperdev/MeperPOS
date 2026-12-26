@@ -254,6 +254,7 @@ function InventoryContent() {
     data,
     isLoading,
     isFetching,
+    isPlaceholderData,
     isError: productsFailed,
     error: productsError,
     refetch: refetchProducts,
@@ -285,24 +286,26 @@ function InventoryContent() {
   const meta = data?.meta;
   const categories = categoriesData?.data ?? [];
 
-  useEffect(() => {
-    if (meta && meta.totalPages > 0 && page > meta.totalPages) {
-      setPage(1);
-    }
-  }, [meta, page]);
-
   // A resize changes how many cards a page holds. Re-anchor on the item the user
   // was already looking at instead of leaving them on a page that now starts
   // somewhere else. One settle, one request: the debounced hook reports each
   // size once.
-  const previousPageSize = useRef(pageSize);
-  useEffect(() => {
-    const previous = previousPageSize.current;
-    if (previous === pageSize) return;
-    previousPageSize.current = pageSize;
-    const nextPage = remapPageForPageSize({ page, previousSize: previous, nextSize: pageSize });
-    if (nextPage !== page) setPage(nextPage);
-  }, [pageSize, page]);
+  const [previousPageSize, setPreviousPageSize] = useState(pageSize);
+  if (previousPageSize !== pageSize) {
+    setPreviousPageSize(pageSize);
+    // Functional: a URL transition in this same render has already asked for page 1.
+    setPage((current) =>
+      remapPageForPageSize({ page: current, previousSize: previousPageSize, nextSize: pageSize }),
+    );
+  } else if (
+    // `else`: the re-anchor wins over the old page read at the new size. Only a
+    // settled answer may say the page is out of range; a placeholder still
+    // carries the previous page count.
+    !isFetching && !isPlaceholderData && !productsFailed &&
+    meta && meta.totalPages > 0 && page > meta.totalPages
+  ) {
+    setPage(1);
+  }
 
   // The low-stock decision is the server's (findAll also filters in the database), so the
   // badge count reads the server-computed flag instead of re-deriving the rule here.
