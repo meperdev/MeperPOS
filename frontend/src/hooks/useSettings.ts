@@ -2,12 +2,7 @@
 
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
-import type {
-  Settings,
-  InventoryMovement,
-  PaginatedResponse,
-  PurchaseOrderTemplate,
-} from "@/types";
+import type { Settings, PurchaseOrderTemplate } from "@/types";
 
 export interface UpdateSettingsInput {
   printHeader?: string;
@@ -77,20 +72,5 @@ export function useUpdateReceiptPrefix() {
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["settings"] });
     },
-  });
-}
-
-export function useInventoryMovements(params?: {
-  page?: number;
-  limit?: number;
-  productId?: string;
-}) {
-  return useQuery({
-    queryKey: ["inventory-movements", params],
-    queryFn: () =>
-      api.get<PaginatedResponse<InventoryMovement>>("/exports/inventory", {
-        ...params,
-        format: "json",
-      }).then((res) => res.data),
   });
 }

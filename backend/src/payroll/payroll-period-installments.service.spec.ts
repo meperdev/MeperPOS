@@ -1,6 +1,8 @@
 import { ConflictException, ForbiddenException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import type { RequestUser } from '../common/interfaces/request-user.interface';
+import { CacheService } from '../common/services/cache.service';
+import { testPayrollFinancialCache } from '../../test/payroll-financial-cache';
 import type { PrismaService } from '../prisma/prisma.service';
 import { PayrollPeriodInstallmentsService } from './payroll-period-installments.service';
 
@@ -18,6 +20,7 @@ const input = {
 };
 
 function setup() {
+  const cache = new CacheService();
   const period = {
     id: 'period',
     kind: 'FIXED_PERIOD',
@@ -92,11 +95,14 @@ function setup() {
     fn(tx),
   );
   return {
+    cache,
+    period,
     tx,
     transaction,
-    service: new PayrollPeriodInstallmentsService({
-      $transaction: transaction,
-    } as unknown as PrismaService),
+    service: new PayrollPeriodInstallmentsService(
+      { $transaction: transaction } as unknown as PrismaService,
+      cache,
+    ),
   };
 }
 
@@ -695,4 +701,21 @@ describe('PayrollPeriodInstallmentsService (mock transaction only)', () => {
       },
     );
   });
+});
+
+testPayrollFinancialCache((expenseEnabled) => {
+  const { cache, period, service, transaction, tx } = setup();
+  period.expenseEnabled = expenseEnabled;
+  return {
+    cache,
+    transaction,
+    createExpense: tx.expense.create,
+    responseKeys: ['balance', 'installment', 'outflow', 'paid', 'status'],
+    write: (partial) =>
+      service.create(
+        { ...input, amount: partial ? '40.00' : '70' },
+        'org',
+        actor,
+      ),
+  };
 });

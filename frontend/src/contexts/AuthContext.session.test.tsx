@@ -1,9 +1,10 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { act, render, screen, waitFor } from "@testing-library/react";
+import { act, render, renderHook, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { AxiosHeaders } from "axios";
 import { AuthProvider, useAuth } from "./AuthContext";
+import { ImportProvider, useFullImport } from "./ImportContext";
 import { api } from "@/lib/api";
 import { guardOrganizationScopeChange } from "@/lib/organizationScope";
 import { ToastProvider } from "./ToastContext";
@@ -23,6 +24,7 @@ vi.mock("@/lib/api", () => ({
   api: {
     get: vi.fn(),
     post: vi.fn(),
+    postWithFormData: vi.fn(),
   },
   getApiErrorMessage: (error: unknown, fallback: string) =>
     error instanceof Error ? error.message : fallback,
@@ -627,6 +629,53 @@ describe("AuthContext - in-memory session migration (issue #48 slice C2)", () =>
   });
 
   describe("query cache across the session boundary", () => {
+    it.each(["logout", "switchOrganization"] as const)(
+      "retires the active import without another status request on %s",
+      async (transition) => {
+        const client = new QueryClient();
+        const statusUrl = "/imports/job-a/status";
+        routePostBy(async (url) => {
+          if (url === "/auth/refresh") return { data: { accessToken: "restore-token" } };
+          if (url === "/auth/logout") return { data: {} };
+          if (url === "/auth/select-org") return { data: { accessToken: "new-token", user: testUser } };
+          throw new Error(`Unexpected POST ${url}`);
+        });
+        vi.mocked(api.get).mockImplementation(async (url) => {
+          if (url === "/auth/profile") return { data: { ...testUser, organizationId: "org-a" } } as never;
+          if (url === statusUrl) return { data: { status: "PROCESSING" } } as never;
+          throw new Error(`Unexpected GET ${url}`);
+        });
+        vi.mocked(api.postWithFormData).mockResolvedValue({ data: { jobId: "job-a" } } as never);
+        const { result } = renderHook(() => ({ auth: useAuth(), job: useFullImport() }), {
+          wrapper: ({ children }) => (
+            <QueryClientProvider client={client}>
+              <ToastProvider>
+                <AuthProvider>
+                  <ImportProvider>{children}</ImportProvider>
+                </AuthProvider>
+              </ToastProvider>
+            </QueryClientProvider>
+          ),
+        });
+        await waitFor(() => expect(result.current.auth.user?.organizationId).toBe("org-a"));
+        await act(async () => {
+          await result.current.job.startImport.mutateAsync(new File([], "data.xlsx"));
+        });
+        await waitFor(() => expect(result.current.job.statusQuery.data?.status).toBe("PROCESSING"));
+        const statusReads = () => vi.mocked(api.get).mock.calls.filter(([url]) => url === statusUrl);
+        expect(statusReads()).toHaveLength(1);
+
+        await act(async () => {
+          if (transition === "logout") result.current.auth.logout();
+          else await result.current.auth.switchOrganization("org-b");
+        });
+        await waitFor(() => expect(result.current.job.jobId).toBeNull());
+        expect(result.current.auth.user?.organizationId).toBe(transition === "logout" ? undefined : "org-b");
+        expect(client.getQueryState(["imports", "full", "job-a"])).toBeUndefined();
+        expect(statusReads()).toHaveLength(1);
+      },
+    );
+
     it("drops every cached query when the user logs out", async () => {
       routePostBy(async (url) => {
         if (url === "/auth/refresh") {

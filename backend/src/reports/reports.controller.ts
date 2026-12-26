@@ -92,6 +92,13 @@ export class ReportsController {
 
   @Get('dashboard')
   @ApiOperation({ summary: 'Get dashboard KPIs' })
+  @ApiQuery({
+    name: 'view',
+    required: false,
+    enum: ['summary'],
+    description:
+      'Only return sales, product, customer and low-stock counts. Omit for the full report.',
+  })
   @ApiQuery({ name: 'startDate', required: false })
   @ApiQuery({ name: 'endDate', required: false })
   @ApiQuery({
@@ -104,13 +111,16 @@ export class ReportsController {
     @Query('startDate') startDate?: string,
     @Query('endDate') endDate?: string,
     @Query('locationId') locationId?: string,
-  ) {
-    return this.reportsService.getDashboardKPIs(
-      user.organizationId,
-      startDate,
-      endDate,
-      await this.resolveSiteId(user, locationId),
-    );
+    @Query('view') view?: string,
+  ): Promise<
+    | Awaited<ReturnType<ReportsService['getDashboardKPIs']>>
+    | Awaited<ReturnType<ReportsService['getDashboardSummary']>>
+  > {
+    const siteId = await this.resolveSiteId(user, locationId);
+    const args = [user.organizationId, startDate, endDate, siteId] as const;
+    return view === 'summary'
+      ? this.reportsService.getDashboardSummary(...args)
+      : this.reportsService.getDashboardKPIs(...args);
   }
 
   @Get('economic')

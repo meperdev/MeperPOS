@@ -1,8 +1,10 @@
 import { ForbiddenException, NotFoundException } from '@nestjs/common';
 import { PrismaClient } from '@prisma/client';
+import { plainToInstance } from 'class-transformer';
 import { BusinessModulesService } from '../business-modules/business-modules.service';
 import { CustomerVehiclesService } from './customer-vehicles.service';
 import { CustomersService } from './customers.service';
+import { UpdateCustomerDto } from './dto/customer.dto';
 import { createAlwaysAllowPlanLimitStub } from '../testing/plan-limit-stub';
 
 describe('Customer vehicles tenant isolation (integration)', () => {
@@ -77,7 +79,16 @@ describe('Customer vehicles tenant isolation (integration)', () => {
       (await prisma.customer.findUniqueOrThrow({ where: { id: customer.id } }))
         .placaMoto,
     ).toBe('CCC123');
-    await customers.update(customer.id, { placaMoto: null }, orgA);
+    // The request pipe lets a JSON null through to clear the plate.
+    await customers.update(
+      customer.id,
+      plainToInstance(
+        UpdateCustomerDto,
+        { placaMoto: null },
+        { enableImplicitConversion: true },
+      ),
+      orgA,
+    );
     expect(
       (await prisma.customer.findUniqueOrThrow({ where: { id: customer.id } }))
         .placaMoto,

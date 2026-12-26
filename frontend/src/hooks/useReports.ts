@@ -3,7 +3,6 @@
 import { useQuery, type QueryFilters } from "@tanstack/react-query";
 import { api } from "@/lib/api";
 import type {
-  AppliedRange,
   DashboardData,
   SaleByPaymentMethod,
   SaleByCategory,
@@ -18,10 +17,10 @@ import type {
   UserPerformanceReport,
 } from "@/types";
 
-type DashboardResponse = DashboardData & {
-  appliedRange: AppliedRange;
-  comparisonRange?: AppliedRange;
-};
+type DashboardSummary = Pick<
+  DashboardData,
+  "totalSales" | "totalProducts" | "totalCustomers" | "lowStockProducts"
+>;
 
 function buildDateRangeParams(startDate?: string, endDate?: string) {
   const params: Record<string, string> = {};
@@ -63,10 +62,10 @@ export function useDashboard(
     queryKey: ["dashboard", startDate, endDate, locationId],
     queryFn: () =>
       api
-        .get<DashboardResponse>(
-          "/reports/dashboard",
-          buildReportParams(startDate, endDate, locationId),
-        )
+        .get<DashboardSummary>("/reports/dashboard", {
+          ...buildReportParams(startDate, endDate, locationId),
+          view: "summary",
+        })
         .then((res) => res.data),
   });
 }
@@ -260,21 +259,5 @@ export function useDailySales(
         )
         .then((res) => res.data),
     enabled: !!startDate && !!endDate,
-  });
-}
-
-export function useExportData(
-  type: "sales" | "products" | "customers" | "inventory",
-  format: "pdf" | "excel" | "csv",
-  data?: {
-    startDate?: string;
-    endDate?: string;
-    limit?: number;
-  }
-) {
-  return api.exportData(`/exports/${type}`, {
-    format,
-    type,
-    ...data,
   });
 }

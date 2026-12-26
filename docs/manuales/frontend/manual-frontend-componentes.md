@@ -98,10 +98,10 @@ Regla operativa: cuando abras un ticket/cambio, referencia siempre el ID primero
 |---|---|---|---|
 | `FE-HOOK-PRODUCTS` | `useProducts`, `useProduct`, `useCreateProduct`, `useUpdateProduct`, etc. | `frontend/src/hooks/useProducts.ts` | inventario y productos |
 | `FE-HOOK-SALES` | `useSales`, `useSale`, `useCreateSale`, `useUpdateSaleStatus` | `frontend/src/hooks/useSales.ts` | ventas |
-| `FE-HOOK-CUSTOMERS` | `useCustomers`, `useCustomer`, `useCreateCustomer`, etc. | `frontend/src/hooks/useCustomers.ts` | clientes |
+| `FE-HOOK-CUSTOMERS` | `useCustomers`, `useCreateCustomer`, etc. | `frontend/src/hooks/useCustomers.ts` | clientes |
 | `FE-HOOK-CATEGORIES` | `useCategories`, `useCreateCategory`, etc. | `frontend/src/hooks/useCategories.ts` | categorias |
 | `FE-HOOK-REPORTS` | `useDashboard`, `useSalesByPaymentMethod`, etc. | `frontend/src/hooks/useReports.ts` | reportes |
-| `FE-HOOK-SETTINGS` | `useSettings`, `useUpdateSettings`, `useInventoryMovements` | `frontend/src/hooks/useSettings.ts` | configuracion |
+| `FE-HOOK-SETTINGS` | `useSettings`, `useUpdateSettings` | `frontend/src/hooks/useSettings.ts` | configuracion |
 | `FE-HOOK-USERS` | `useUsers`, `useCreateUser` | `frontend/src/hooks/useUsers.ts` | usuarios (admin) |
 | `FE-HOOK-PROFILE` | `useProfile`, `useUpdateProfile`, `useChangePassword` | `frontend/src/hooks/useProfile.ts` | perfil propio |
 | `FE-HOOK-PAUSED-SALES` | `usePausedSales` | `frontend/src/hooks/usePausedSales.ts` | ventas pausadas en localStorage |

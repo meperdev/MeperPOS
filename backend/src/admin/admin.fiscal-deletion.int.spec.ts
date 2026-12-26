@@ -23,13 +23,15 @@
  *     src/admin/admin.fiscal-deletion.int.spec.ts
  */
 import { ConflictException } from '@nestjs/common';
-import { PlanType, PrismaClient } from '@prisma/client';
+import { PlanType } from '@prisma/client';
+import { BusinessModulesService } from '../business-modules/business-modules.service';
+import { PrismaService } from '../prisma/prisma.service';
 import { AdminService } from './admin.service';
 
 const databaseUrl = process.env.DATABASE_URL;
 
 describe('admin organization deletion and fiscal documents (PostgreSQL)', () => {
-  let prisma: PrismaClient;
+  let prisma: PrismaService;
   const createdOrganizationIds: string[] = [];
   const createdSaleIds: string[] = [];
   const createdFiscalDocumentIds: string[] = [];
@@ -42,7 +44,8 @@ describe('admin organization deletion and fiscal documents (PostgreSQL)', () => 
         'This suite needs DATABASE_URL pointing at a freshly migrated isolated database',
       );
     }
-    prisma = new PrismaClient({ datasources: { db: { url: databaseUrl } } });
+    // Reads the DATABASE_URL checked above.
+    prisma = new PrismaService();
 
     // The migrated schema still carries `Sale.userId` as NOT NULL, so the sale a
     // fiscal document points at needs an author even though the datamodel marks
@@ -116,7 +119,12 @@ describe('admin organization deletion and fiscal documents (PostgreSQL)', () => 
   }
 
   const adminService = () =>
-    new AdminService(prisma as never, {} as never, {} as never);
+    new AdminService(
+      prisma,
+      {} as never,
+      {} as never,
+      new BusinessModulesService(prisma),
+    );
 
   it('lets the admin path delete an organization that holds only sales', async () => {
     const { organization, sale } =
@@ -175,6 +183,7 @@ describe('admin organization deletion and fiscal documents (PostgreSQL)', () => 
       staleCountPrisma as never,
       {} as never,
       {} as never,
+      new BusinessModulesService(prisma),
     );
 
     const refusal: unknown = await service

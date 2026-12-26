@@ -15,6 +15,10 @@ import { plainToInstance } from 'class-transformer';
 import { validateSync } from 'class-validator';
 import type { RequestUser } from '../common/interfaces/request-user.interface';
 import { formatDateInBogota } from '../common/utils/bogota-date';
+import {
+  CacheService,
+  reportCachePrefix,
+} from '../common/services/cache.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { writePayrollCompletionExpense } from './payroll-completed-expense-writer';
 import { resolvePayrollExpenseCategoryWithin } from './payroll-expense-category.service';
@@ -49,7 +53,10 @@ import { hasEffectiveRole } from '../common/guards/role-hierarchy';
  */
 @Injectable()
 export class PayrollPeriodInstallmentCorrectionService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly cache: CacheService,
+  ) {}
 
   async correct(
     input: unknown,
@@ -80,6 +87,7 @@ export class PayrollPeriodInstallmentCorrectionService {
       throw new BadRequestException('Datos de corrección inválidos');
     const amount = new Prisma.Decimal(dto.amount);
 
+    let expenseCreated = false;
     const transaction = this.prisma.$transaction(async (tx) => {
       // S5/S6: a correction introduces no new cash date, so the day this correction
       // is made is the completion day of the payment it may complete. It is read
@@ -272,7 +280,7 @@ export class PayrollPeriodInstallmentCorrectionService {
       // over-limit rule, so an over-limit completion fails here with no cash,
       // revision, status or expense write requested at all.
       if (completes)
-        await this.writeCompletionExpense(
+        expenseCreated = await this.writeCompletionExpense(
           tx,
           {
             organizationId,
@@ -357,7 +365,11 @@ export class PayrollPeriodInstallmentCorrectionService {
         status,
       };
     });
-    return transaction.catch(throwPayrollTransactionError);
+    const response = await transaction.catch(throwPayrollTransactionError);
+    // Only a committed expense changes the financial overview.
+    if (expenseCreated)
+      this.cache.clear(reportCachePrefix('financial', organizationId));
+    return response;
   }
 
   /**
@@ -385,7 +397,7 @@ export class PayrollPeriodInstallmentCorrectionService {
       obligationId: string;
     },
     facts: PayrollObligationCompletionFacts,
-  ): Promise<void> {
+  ): Promise<boolean> {
     let writesExpense: boolean;
     try {
       writesExpense =
@@ -402,6 +414,11 @@ export class PayrollPeriodInstallmentCorrectionService {
           scope.actor,
         )
       : undefined;
-    await writePayrollCompletionExpense(tx, { ...scope, category, facts });
+    const outcome = await writePayrollCompletionExpense(tx, {
+      ...scope,
+      category,
+      facts,
+    });
+    return outcome.kind === 'created';
   }
 }

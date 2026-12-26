@@ -38,15 +38,6 @@ export function useSuppliers(params?: {
   });
 }
 
-export function useSupplier(id: string) {
-  return useQuery({
-    queryKey: ["supplier", id],
-    queryFn: () =>
-      api.get<Supplier>(`/suppliers/${id}`).then((res) => res.data),
-    enabled: !!id,
-  });
-}
-
 export function useCreateSupplier() {
   const queryClient = useQueryClient();
   return useMutation({

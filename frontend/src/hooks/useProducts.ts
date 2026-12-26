@@ -72,16 +72,6 @@ export function useProduct(id: string) {
   });
 }
 
-export function useLowStockProducts(options?: { enabled?: boolean }) {
-  return useQuery({
-    queryKey: ["products", "low-stock"],
-    queryFn: () =>
-      api.get<Product[]>("/products/low-stock").then((res) => res.data),
-    enabled: options?.enabled ?? true,
-    staleTime: 60_000,
-  });
-}
-
 export function useSearchProducts(
   query: string,
   limit = 20,
@@ -98,17 +88,6 @@ export function useSearchProducts(
         })
         .then((res) => res.data),
     enabled: query.length > 2,
-  });
-}
-
-export function useQuickSearch(code: string) {
-  return useQuery({
-    queryKey: ["products", "quick-search", code],
-    queryFn: () =>
-      api.get<Product | null>("/products/quick-search", { code }).then(
-        (res) => res.data
-      ),
-    enabled: code.length > 0,
   });
 }
 
@@ -200,20 +179,5 @@ export function useUploadProductImage() {
       api.upload<{ imageUrl: string }>("/products/upload", file).then(
         (res) => res.data
       ),
-  });
-}
-
-export function useUploadProductImageById(productId: string) {
-  const queryClient = useQueryClient();
-
-  return useMutation({
-    mutationFn: (file: File) =>
-      api.upload<Product>(`/products/${productId}/upload`, file).then(
-        (res) => res.data
-      ),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["products"] });
-      queryClient.invalidateQueries({ queryKey: ["product", productId] });
-    },
   });
 }

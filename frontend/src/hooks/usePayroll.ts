@@ -1,7 +1,15 @@
 "use client";
 
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  useMutation,
+  useQuery,
+  useQueryClient,
+  type QueryClient,
+} from "@tanstack/react-query";
 import { api } from "@/lib/api";
+import { invalidateAfterWrite } from "./invalidateAfterWrite";
+import { invalidateExpenseData } from "./useExpenses";
+import { CASH_FLOW_FILTERS } from "./useReports";
 
 export type PayrollObligationKind = "FIXED_PERIOD" | "SHIFT_GROUP";
 export type PayrollObligationStatus = "PENDING" | "COMPLETED";
@@ -143,17 +151,44 @@ export function usePayrollObligations(enabled: boolean) {
   });
 }
 
-// Every payment and installment changes the obligation list, its cash history
-// and the derived summary, so the read route is always refreshed on success.
-// The routes answer with different shapes (an obligation for a new payment, the
-// written installment facts for an abono) and this screen only needs the list
-// refresh, so the response stays untyped rather than claiming one shape.
-function usePayrollMutation<TInput>(path: string) {
+// Every payroll write changes the obligation list, its cash history and the
+// derived summary, so the read route is always refreshed on success. The routes
+// answer with different shapes and only the payment status is read from them;
+// `refresh` names the money views a route moves besides the list.
+function usePayrollMutation<TInput, TResult = unknown>(
+  path: string,
+  refresh?: (client: QueryClient, result: TResult) => void,
+) {
   const client = useQueryClient();
   return useMutation({
-    mutationFn: (data: TInput) => api.post<unknown>(path, data).then((r) => r.data),
-    onSuccess: () => client.invalidateQueries({ queryKey: OBLIGATIONS_KEY }),
+    mutationFn: (data: TInput) => api.post<TResult>(path, data).then((r) => r.data),
+    onSuccess: (result) => {
+      refresh?.(client, result);
+      // Not `invalidateAfterWrite`: the mutation waits for the new list.
+      void client.cancelQueries({ queryKey: OBLIGATIONS_KEY });
+      return client.invalidateQueries({ queryKey: OBLIGATIONS_KEY });
+    },
   });
+}
+
+/** What installments and period corrections answer about the payment. */
+interface PayrollPaymentResult {
+  status: PayrollObligationStatus;
+}
+
+/** Payroll cash paid or returned, with no expense written. */
+function refreshCash(client: QueryClient) {
+  invalidateAfterWrite(client, CASH_FLOW_FILTERS);
+}
+
+/**
+ * A completing payment may also write its expense, which the expense views, the
+ * overview and the daily report add up. A partial one only moves cash.
+ */
+function refreshPayment(client: QueryClient, { status }: PayrollPaymentResult) {
+  if (status !== "COMPLETED") return refreshCash(client);
+  invalidateExpenseData(client, "create");
+  invalidateAfterWrite(client, { queryKey: ["reports", "daily-report"] });
 }
 
 export function useCreatePayrollPeriod() {
@@ -165,19 +200,28 @@ export function useCreatePayrollGroup() {
 }
 
 export function useCreatePayrollPeriodInstallment() {
-  return usePayrollMutation<CreatePayrollInstallmentInput>("/payroll/period-installments");
+  return usePayrollMutation<CreatePayrollInstallmentInput, PayrollPaymentResult>(
+    "/payroll/period-installments",
+    refreshPayment,
+  );
 }
 
 export function useCreatePayrollGroupInstallment() {
-  return usePayrollMutation<CreatePayrollInstallmentInput>("/payroll/group-installments");
+  return usePayrollMutation<CreatePayrollInstallmentInput, PayrollPaymentResult>(
+    "/payroll/group-installments",
+    refreshPayment,
+  );
 }
 
 export function useCorrectPayrollPeriodInstallment() {
-  return usePayrollMutation<CorrectPayrollInstallmentInput>("/payroll/period-installments/correct");
+  return usePayrollMutation<CorrectPayrollInstallmentInput, PayrollPaymentResult>(
+    "/payroll/period-installments/correct",
+    refreshPayment,
+  );
 }
 
 export function useCreatePayrollCashReturn() {
-  return usePayrollMutation<CreatePayrollCashReturnInput>("/payroll/cash-returns");
+  return usePayrollMutation<CreatePayrollCashReturnInput>("/payroll/cash-returns", refreshCash);
 }
 
 export function useCreatePayrollReplacementPayment() {

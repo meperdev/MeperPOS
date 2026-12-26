@@ -1105,6 +1105,59 @@ export class ReportsService {
     }));
   }
 
+  private dashboardCacheKey(
+    orgId: string,
+    startDate?: string,
+    endDate?: string,
+    locationId?: string,
+    view?: 'summary',
+  ) {
+    validateDateRange(startDate, endDate);
+    const prefix = reportCachePrefix('dashboard', orgId);
+    if (view === 'summary') {
+      // Full keys always contain a colon after the org prefix. Keep the
+      // summary suffix colon-free even when a date itself contains one.
+      const filters = JSON.stringify([startDate, endDate, locationId]);
+      return `${prefix}summary|${encodeURIComponent(filters)}`;
+    }
+    const range = `${startDate || ''}:${endDate || ''}`;
+    const site = locationId ? `:${locationId}` : '';
+    return `${prefix}${range}${site}`;
+  }
+
+  private dashboardFilters(
+    orgId: string,
+    startDate?: string,
+    endDate?: string,
+    locationId?: string,
+  ) {
+    const dateFilter = buildDateFilter(startDate, endDate);
+    const salesWhere: SaleWhereInput = {
+      organizationId: orgId,
+      ...(dateFilter && { createdAt: dateFilter }),
+      ...saleOriginFilter(locationId),
+      status: 'COMPLETED',
+    };
+    // Both views enforce the duration limit for an open-ended start date.
+    const comparisonPeriod = buildComparisonPeriod(startDate, endDate);
+    return { salesWhere, comparisonPeriod };
+  }
+
+  async getDashboardSummary(
+    organizationId: string | undefined,
+    startDate?: string,
+    endDate?: string,
+    locationId?: string,
+  ) {
+    const orgId = this.requireOrganizationId(organizationId);
+    const args = [orgId, startDate, endDate, locationId] as const;
+    const cacheKey = this.dashboardCacheKey(...args, 'summary');
+    return this.cache.getOrLoad(cacheKey, () => {
+      const { salesWhere } = this.dashboardFilters(...args);
+      return this.loadDashboardCounts(salesWhere);
+    });
+  }
+
   async getDashboardKPIs(
     organizationId: string | undefined,
     startDate?: string,
@@ -1112,54 +1165,57 @@ export class ReportsService {
     locationId?: string,
   ) {
     const orgId = this.requireOrganizationId(organizationId);
-    validateDateRange(startDate, endDate);
+    const args = [orgId, startDate, endDate, locationId] as const;
+    return this.cache.getOrLoad(this.dashboardCacheKey(...args), () => {
+      const { salesWhere, comparisonPeriod } = this.dashboardFilters(...args);
+      return this.loadDashboardKPIs(
+        salesWhere,
+        comparisonPeriod,
+        startDate,
+        endDate,
+      );
+    });
+  }
 
-    // One cache entry per site, and the organization key stays exactly what it
-    // was for every caller that never passes one.
-    const cacheKey = `${reportCachePrefix('dashboard', orgId)}${startDate || ''}:${endDate || ''}${
-      locationId ? `:${locationId}` : ''
-    }`;
-    return this.cache.getOrLoad(cacheKey, () =>
-      this.loadDashboardKPIs(orgId, startDate, endDate, locationId),
-    );
+  private async loadDashboardCounts(salesWhere: SaleWhereInput) {
+    // Only sales follow the site filter; the catalog is organization-wide.
+    const orgId = salesWhere.organizationId;
+    const [totalSales, totalProducts, totalCustomers, lowStockProducts] =
+      await Promise.all([
+        this.prisma.sale.count({ where: salesWhere }),
+        this.prisma.product.count({
+          where: { organizationId: orgId, active: true },
+        }),
+        this.prisma.customer.count({
+          where: { organizationId: orgId, active: true },
+        }),
+        this.prisma.$queryRaw<[{ count: bigint }]>`
+            SELECT COUNT(*)::bigint as count FROM "Product"
+            WHERE "organizationId" = ${orgId} AND active = true AND stock <= "minStock" AND "type" = 'PRODUCT' AND "tracksStock" = true
+          `.then((r) => Number(r[0].count)),
+      ]);
+    return { totalSales, totalProducts, totalCustomers, lowStockProducts };
   }
 
   private async loadDashboardKPIs(
-    orgId: string,
+    salesWhere: SaleWhereInput,
+    comparisonPeriod: ComparisonPeriod,
     startDate?: string,
     endDate?: string,
-    locationId?: string,
   ) {
-    const dateFilter = buildDateFilter(startDate, endDate);
-    const comparisonPeriod = buildComparisonPeriod(startDate, endDate);
-    // The catalog counters below (products, customers, low stock) describe the
-    // organization, not a site: only the sales figures follow the requested site.
-    const originFilter = saleOriginFilter(locationId);
-    const baseWhere: SaleWhereInput = {
-      organizationId: orgId,
-      ...(dateFilter && { createdAt: dateFilter }),
-      ...originFilter,
-    };
-    const salesWhere = { ...baseWhere, status: 'COMPLETED' as const };
+    const orgId = salesWhere.organizationId;
     const currentPeriodSalesWhere = {
-      organizationId: orgId,
-      status: 'COMPLETED' as const,
+      ...salesWhere,
       createdAt: comparisonPeriod.current,
-      ...originFilter,
     };
     const previousPeriodSalesWhere = {
-      organizationId: orgId,
-      status: 'COMPLETED' as const,
+      ...salesWhere,
       createdAt: comparisonPeriod.previous,
-      ...originFilter,
     };
 
     const [
-      totalSales,
+      { totalSales, totalProducts, totalCustomers, lowStockProducts },
       totalRevenue,
-      totalProducts,
-      totalCustomers,
-      lowStockProducts,
       recentSales,
       currentPeriodSales,
       previousPeriodSales,
@@ -1168,21 +1224,11 @@ export class ReportsService {
       currentPeriodCustomers,
       previousPeriodCustomers,
     ] = await Promise.all([
-      this.prisma.sale.count({ where: salesWhere }),
+      this.loadDashboardCounts(salesWhere),
       this.prisma.sale.aggregate({
         where: salesWhere,
         _sum: { total: true },
       }),
-      this.prisma.product.count({
-        where: { organizationId: orgId, active: true },
-      }),
-      this.prisma.customer.count({
-        where: { organizationId: orgId, active: true },
-      }),
-      this.prisma.$queryRaw<[{ count: bigint }]>`
-            SELECT COUNT(*)::bigint as count FROM "Product"
-            WHERE "organizationId" = ${orgId} AND active = true AND stock <= "minStock" AND "type" = 'PRODUCT' AND "tracksStock" = true
-          `.then((r) => Number(r[0].count)),
       this.prisma.sale.findMany({
         where: salesWhere,
         take: 5,

@@ -6,6 +6,8 @@ import {
 } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import type { RequestUser } from '../common/interfaces/request-user.interface';
+import { CacheService } from '../common/services/cache.service';
+import { testPayrollFinancialCache } from '../../test/payroll-financial-cache';
 import type { PrismaService } from '../prisma/prisma.service';
 import { PayrollPeriodInstallmentCorrectionService } from './payroll-period-installment-correction.service';
 
@@ -23,6 +25,7 @@ const input = {
 const date = new Date('2024-02-29T00:00:00.000Z');
 
 function setup() {
+  const cache = new CacheService();
   const installment = {
     id: 'inst',
     organizationId: 'org',
@@ -133,13 +136,15 @@ function setup() {
     fn(tx),
   );
   return {
+    cache,
     tx,
     period,
     installment,
     transaction,
-    service: new PayrollPeriodInstallmentCorrectionService({
-      $transaction: transaction,
-    } as unknown as PrismaService),
+    service: new PayrollPeriodInstallmentCorrectionService(
+      { $transaction: transaction } as unknown as PrismaService,
+      cache,
+    ),
   };
 }
 
@@ -948,4 +953,21 @@ describe('pending fixed-period cash correction (mock transactions only)', () => 
       });
     });
   });
+});
+
+testPayrollFinancialCache((expenseEnabled) => {
+  const { cache, period, service, transaction, tx } = setup();
+  period.expenseEnabled = expenseEnabled;
+  return {
+    cache,
+    transaction,
+    createExpense: tx.expense.create,
+    responseKeys: ['balance', 'paid', 'revision', 'status'],
+    write: (partial) =>
+      service.correct(
+        { ...input, amount: partial ? '40.00' : '100.00' },
+        'org',
+        actor,
+      ),
+  };
 });

@@ -307,8 +307,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         safeSetItem(USER_DISPLAY_CACHE_KEY, JSON.stringify(switchedUser));
         setUser(switchedUser);
 
+        // React still observes the previous import here. Its owner will
+        // retire it on the identity change, not refetch it under the new user.
+        const identityChanged =
+          switchedUser.id !== user?.id || switchedUser.organizationId !== user?.organizationId;
         queryClient.invalidateQueries({
-          predicate: (query) => !query.queryKey.includes("admin"),
+          predicate: (query) =>
+            !query.queryKey.includes("admin") &&
+            !(identityChanged && query.queryKey[0] === "imports" && query.queryKey[1] === "full"),
         });
 
         router.push("/dashboard");
@@ -322,7 +328,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         throw error;
       }
     },
-    [queryClient, router, showError, user?.organizationId]
+    [queryClient, router, showError, user]
   );
 
   const logout = useCallback(() => {

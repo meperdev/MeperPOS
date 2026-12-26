@@ -23,7 +23,6 @@ const mocks = vi.hoisted(() => ({
   deliveries: vi.fn(),
   connect: vi.fn(),
   stop: vi.fn(),
-  restart: vi.fn(),
   challenge: vi.fn(),
   revoke: vi.fn(),
   sendReport: vi.fn(),
@@ -57,7 +56,6 @@ vi.mock("@/hooks/useWhatsApp", () => ({
   useWhatsAppAutomaticSend: () => mocks.automatic(),
   useWhatsAppConnect: () => ({ mutateAsync: mocks.connect, isPending: false }),
   useWhatsAppStop: () => ({ mutateAsync: mocks.stop, isPending: false }),
-  useWhatsAppRestart: () => ({ mutateAsync: mocks.restart, isPending: false }),
   useWhatsAppChallenge: () => ({
     mutateAsync: mocks.challenge,
     isPending: false,

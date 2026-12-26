@@ -656,20 +656,25 @@ describePostgres(
       );
       cashFlowObligationId = cashFlowObligation.id;
 
-      periodInstallments = new PayrollPeriodInstallmentsService(prisma);
+      const cache = new CacheService();
+      periodInstallments = new PayrollPeriodInstallmentsService(prisma, cache);
       periodInstallmentsSecond = new PayrollPeriodInstallmentsService(
         prismaSecond,
+        cache,
       );
-      groupInstallments = new PayrollGroupInstallmentsService(prisma);
-      correction = new PayrollPeriodInstallmentCorrectionService(prisma);
-      groupCorrection = new PayrollGroupInstallmentCorrectionService(prisma);
+      groupInstallments = new PayrollGroupInstallmentsService(prisma, cache);
+      correction = new PayrollPeriodInstallmentCorrectionService(prisma, cache);
+      groupCorrection = new PayrollGroupInstallmentCorrectionService(
+        prisma,
+        cache,
+      );
       groupCorrectionSecond = new PayrollGroupInstallmentCorrectionService(
         prismaSecond,
+        cache,
       );
       replacement = new PayrollReplacementPaymentService(prisma);
       replacementSecond = new PayrollReplacementPaymentService(prismaSecond);
       obligations = new PayrollObligationsService(prisma);
-      const cache = new CacheService();
       expenses = new ExpensesService(prisma, {} as never, cache);
       reports = new ReportsService(prisma, cache);
 

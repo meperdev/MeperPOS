@@ -2,6 +2,7 @@ import 'reflect-metadata';
 import {
   ExecutionContext,
   ForbiddenException,
+  Type,
   ValidationPipe,
 } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
@@ -24,7 +25,7 @@ const pipe = new ValidationPipe({
   transformOptions: { enableImplicitConversion: true },
 });
 const valid = { requestKey: 'retry-1', amount: 0.01, method: 'CASH' };
-const validate = (value: unknown, metatype = CollectLoanDto) =>
+const validate = (value: unknown, metatype: Type<unknown> = CollectLoanDto) =>
   pipe.transform(value, { type: 'body', metatype });
 
 describe('Money lifecycle request boundary', () => {

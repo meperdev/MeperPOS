@@ -5,6 +5,8 @@ import {
 } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import type { RequestUser } from '../common/interfaces/request-user.interface';
+import { CacheService } from '../common/services/cache.service';
+import { testPayrollFinancialCache } from '../../test/payroll-financial-cache';
 import type { PrismaService } from '../prisma/prisma.service';
 import { PayrollGroupInstallmentsService } from './payroll-group-installments.service';
 
@@ -22,6 +24,7 @@ const input = {
 };
 const decimal = (s: string) => new Prisma.Decimal(s);
 function setup() {
+  const cache = new CacheService();
   const memberships = [
     {
       id: 'm2',
@@ -140,10 +143,11 @@ function setup() {
   const transaction = jest.fn(
     async (fn: (value: typeof tx) => Promise<unknown>) => fn(tx),
   );
-  const service = new PayrollGroupInstallmentsService({
-    $transaction: transaction,
-  } as unknown as PrismaService);
-  return { service, tx, group, memberships, transaction };
+  const service = new PayrollGroupInstallmentsService(
+    { $transaction: transaction } as unknown as PrismaService,
+    cache,
+  );
+  return { cache, service, tx, group, memberships, transaction };
 }
 
 // Number of `$queryRaw` lock statements issued so far: employee, obligation,
@@ -846,4 +850,21 @@ describe('group installment (mock transaction, not database locks or rollback)',
       expect(tx.payrollAllocation.createMany).toHaveBeenCalledTimes(1);
     });
   });
+});
+
+testPayrollFinancialCache((expenseEnabled) => {
+  const { cache, group, service, transaction, tx } = setup();
+  group.expenseEnabled = expenseEnabled;
+  return {
+    cache,
+    transaction,
+    createExpense: tx.expense.create,
+    responseKeys: ['balance', 'installment', 'outflow', 'paid', 'status'],
+    write: (partial) =>
+      service.create(
+        { ...input, amount: partial ? '12.00' : '25' },
+        'org',
+        actor,
+      ),
+  };
 });

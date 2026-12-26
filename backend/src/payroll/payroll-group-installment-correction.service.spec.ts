@@ -6,6 +6,8 @@ import {
 } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import type { RequestUser } from '../common/interfaces/request-user.interface';
+import { CacheService } from '../common/services/cache.service';
+import { testPayrollFinancialCache } from '../../test/payroll-financial-cache';
 import type { PrismaService } from '../prisma/prisma.service';
 import { PayrollGroupInstallmentCorrectionService } from './payroll-group-installment-correction.service';
 
@@ -61,6 +63,7 @@ type MembershipRow = {
 // s1 = 100.00, s2 = 100.00; 120.00 of 200.00 already recorded.
 // first: s1 40 | target: s1 40 | later: s1 20 + s2 20.
 function setup() {
+  const cache = new CacheService();
   const memberships: MembershipRow[] = [
     {
       id: 'm1',
@@ -239,10 +242,11 @@ function setup() {
   const transaction = jest.fn(
     async (fn: (client: typeof tx) => Promise<unknown>) => fn(tx),
   );
-  const service = new PayrollGroupInstallmentCorrectionService({
-    $transaction: transaction,
-  } as unknown as PrismaService);
-  return { service, tx, group, memberships, revisions, transaction };
+  const service = new PayrollGroupInstallmentCorrectionService(
+    { $transaction: transaction } as unknown as PrismaService,
+    cache,
+  );
+  return { cache, service, tx, group, memberships, revisions, transaction };
 }
 
 // Every rejection must leave the persisted facts untouched: no void, no
@@ -1072,4 +1076,21 @@ describe('grouped installment correction (mock transactions only)', () => {
       expect(tx.payrollObligation.updateMany).not.toHaveBeenCalled();
     });
   });
+});
+
+testPayrollFinancialCache((expenseEnabled) => {
+  const { cache, group, service, transaction, tx } = setup();
+  group.expenseEnabled = expenseEnabled;
+  return {
+    cache,
+    transaction,
+    createExpense: tx.expense.create,
+    responseKeys: ['balance', 'installmentId', 'paid', 'status'],
+    write: (partial) =>
+      service.correct(
+        { ...input, amount: partial ? '20.00' : '120.00' },
+        'org',
+        actor,
+      ),
+  };
 });

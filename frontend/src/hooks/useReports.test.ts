@@ -4,7 +4,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createElement, type ReactNode } from "react";
 import { api } from "@/lib/api";
 import type { UserPerformanceReport } from "@/types";
-import { useUserPerformance } from "./useReports";
+import { useDashboard, useUserPerformance } from "./useReports";
 
 vi.mock("@/lib/api", () => ({
   api: { get: vi.fn() },
@@ -30,6 +30,24 @@ function wrapper({ children }: { children: ReactNode }) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return createElement(QueryClientProvider, { client }, children);
 }
+
+describe("useDashboard", () => {
+  it("requests only the four dashboard counters with the active filters", async () => {
+    const data = { totalSales: 8, totalProducts: 5, totalCustomers: 3, lowStockProducts: 2 };
+    apiMock.get.mockResolvedValue({ data });
+    const { result } = renderHook(() => useDashboard("2026-03-01", "2026-03-15", "site-a"), {
+      wrapper,
+    });
+
+    await waitFor(() => expect(result.current.data).toEqual(data));
+    expect(apiMock.get).toHaveBeenCalledWith("/reports/dashboard", {
+      startDate: "2026-03-01",
+      endDate: "2026-03-15",
+      locationId: "site-a",
+      view: "summary",
+    });
+  });
+});
 
 describe("useUserPerformance", () => {
   beforeEach(() => {

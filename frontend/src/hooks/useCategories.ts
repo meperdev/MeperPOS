@@ -33,15 +33,6 @@ export function useCategories(params?: {
   });
 }
 
-export function useCategory(id: string) {
-  return useQuery({
-    queryKey: ["category", id],
-    queryFn: () =>
-      api.get<Category>(`/categories/${id}`).then((res) => res.data),
-    enabled: !!id,
-  });
-}
-
 export function useCreateCategory() {
   const queryClient = useQueryClient();
 

@@ -44,24 +44,6 @@ export class ExportQueryDto {
   limit?: number;
 }
 
-export class CsvExportDto {
-  @ApiProperty({ example: ',' })
-  @IsOptional()
-  delimiter?: string;
-
-  @ApiProperty({ example: 'utf-8' })
-  @IsOptional()
-  encoding?: string;
-
-  @ApiProperty({ example: 'false' })
-  @IsOptional()
-  includeHeaders?: boolean;
-
-  @ApiProperty({ example: 'true' })
-  @IsOptional()
-  bom?: boolean;
-}
-
 export class InventoryMovementsQueryDto {
   @ApiPropertyOptional({ example: 1, default: 1 })
   @IsOptional()

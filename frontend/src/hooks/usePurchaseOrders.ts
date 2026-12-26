@@ -92,9 +92,13 @@ export function usePurchaseOrder(id: string) {
   });
 }
 
-function invalidateAll(queryClient: ReturnType<typeof useQueryClient>, id?: string) {
+function invalidateOrders(queryClient: ReturnType<typeof useQueryClient>, id?: string) {
   queryClient.invalidateQueries({ queryKey: ["purchase-orders"] });
   if (id) queryClient.invalidateQueries({ queryKey: ["purchase-order", id] });
+}
+
+function invalidateAll(queryClient: ReturnType<typeof useQueryClient>, id?: string) {
+  invalidateOrders(queryClient, id);
   queryClient.invalidateQueries({ queryKey: ["products"] });
 }
 
@@ -216,7 +220,8 @@ export function useReceivePurchaseOrder() {
         })
         .then((res) => res.data),
     onSuccess: (_data, vars) => {
-      invalidateAll(queryClient, vars.id);
+      invalidateOrders(queryClient, vars.id);
+      invalidateAfterWrite(queryClient, { queryKey: ["products"] });
       invalidateAfterWrite(queryClient, { queryKey: PRODUCT_STOCK_QUERY_KEY });
     },
   });

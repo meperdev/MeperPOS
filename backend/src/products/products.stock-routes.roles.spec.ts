@@ -8,7 +8,7 @@ import { ProductsController } from './products.controller';
 const guard = new RolesGuard(new Reflector());
 
 const context = (
-  handler: () => unknown,
+  handler: ProductsController['stockBySite' | 'adjustStock'],
   role: OrgRole | 'SUPER_ADMIN',
 ): ExecutionContext =>
   ({

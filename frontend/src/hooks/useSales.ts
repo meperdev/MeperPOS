@@ -34,15 +34,6 @@ export function useSale(id: string) {
   });
 }
 
-export function useSaleByNumber(saleNumber: number) {
-  return useQuery({
-    queryKey: ["sale", "number", saleNumber],
-    queryFn: () =>
-      api.get<Sale>(`/sales/number/${saleNumber}`).then((res) => res.data),
-    enabled: !!saleNumber,
-  });
-}
-
 /** Where the till is charging: the site, and the register of that site. */
 export interface CreateSaleCheckout {
   /**

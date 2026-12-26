@@ -332,7 +332,7 @@ Note: `GET /api/products/search` and `GET /api/products/quick-search` are served
 |---|---|---|---|---|
 | /api/reports/daily-report | GET | ADMIN | org-scoped | backend/src/reports/daily-report.http.spec.ts |
 | /api/reports/daily-report/pdf | GET | ADMIN | org-scoped | backend/src/reports/daily-report.http.spec.ts |
-| /api/reports/dashboard | GET | ADMIN | org-scoped; optional `locationId` must be a site the caller can read (404 otherwise) and filters by the stored sale origin (site balances for inventory) | backend/src/reports/reports.service.spec.ts |
+| /api/reports/dashboard | GET | ADMIN | Full report by default; `view=summary` returns `totalSales`, `totalProducts`, `totalCustomers` and `lowStockProducts`. In both views, optional `locationId` must be readable (404 otherwise) and filters sales by stored origin; catalog counts remain org-wide. | backend/src/reports/reports.site-filter.spec.ts |
 | /api/reports/economic | GET | ADMIN | org-scoped | backend/src/reports/financial-reports.service.int.spec.ts |
 | /api/reports/economic/cash | GET | ADMIN | org-scoped | backend/src/reports/financial-reports.service.int.spec.ts |
 | /api/reports/economic/inventory | GET | ADMIN | org-scoped; optional `locationId` must be a site the caller can read (404 otherwise) and filters by the stored sale origin (site balances for inventory) | backend/src/reports/financial-reports.service.int.spec.ts |

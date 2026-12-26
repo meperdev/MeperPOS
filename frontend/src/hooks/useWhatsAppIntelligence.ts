@@ -82,7 +82,3 @@ export function useCentralStop() {
 export function useCentralRestart() {
   return useCentralMutation<void>(`${SESSION_PATH}/restart`, "post");
 }
-
-export function useCentralLogout() {
-  return useCentralMutation<void>(`${SESSION_PATH}/logout`, "post");
-}

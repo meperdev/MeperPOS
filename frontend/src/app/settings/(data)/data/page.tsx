@@ -177,7 +177,7 @@ export default function ImportDataSettingsPage() {
   const isProcessing = status?.status === "PARSING" || status?.status === "PROCESSING";
   const isFinished = status?.status === "COMPLETED" || status?.status === "FAILED";
   // Nothing is known about the job: no counters, status or sheets to claim.
-  const statusUnavailable = statusQuery.isError && !status;
+  const statusUnavailable = jobMissing || (statusQuery.isError && !status);
 
   const onFileSelected = (file: File) => {
     if (!file.name.toLowerCase().endsWith(".xlsx")) {
@@ -273,9 +273,13 @@ export default function ImportDataSettingsPage() {
 
           {statusUnavailable && (
             <ErrorState
-              message="No se pudo consultar el estado de la importación."
+              message={
+                jobMissing
+                  ? "Importación no encontrada"
+                  : "No se pudo consultar el estado de la importación."
+              }
               retryLabel="Reintentar"
-              onRetry={() => void statusQuery.refetch()}
+              onRetry={jobMissing ? undefined : () => void statusQuery.refetch()}
             />
           )}
 
@@ -294,7 +298,7 @@ export default function ImportDataSettingsPage() {
 
                   <Badge
                     variant={
-                      jobMissing || status?.status === "FAILED"
+                      status?.status === "FAILED"
                         ? "danger"
                         : isProcessing
                           ? "warning"
@@ -304,9 +308,7 @@ export default function ImportDataSettingsPage() {
                     }
                     dot
                   >
-                    {jobMissing
-                      ? "Importación no encontrada"
-                      : STATUS_LABELS[status?.status ?? "PARSING"] ?? status?.status}
+                    {STATUS_LABELS[status?.status ?? "PARSING"] ?? status?.status}
                   </Badge>
                 </div>
 
@@ -345,26 +347,26 @@ export default function ImportDataSettingsPage() {
                 retryPending={retryRow.isPending}
                 onRetry={handleRetryRow}
               />
+            </>
+          )}
 
-              {(isFinished || jobMissing) && (
-                <div className="flex items-center justify-end gap-2">
-                  <div className="flex-1" />
-                  {status?.status === "COMPLETED" && (
-                    <div className="flex items-center gap-1.5 text-[13px] text-success-text">
-                      <CheckCircle2 className="w-4 h-4" />
-                      Importación finalizada
-                    </div>
-                  )}
-                  <TemplateDownloadButton
-                    onDownload={handleDownloadTemplate}
-                    loading={downloadTemplate.isPending}
-                  />
-                  <Button variant="primary" onClick={handleReset} disabled={retryRow.isPending}>
-                    <RefreshCcw className="w-4 h-4" /> Nueva importación
-                  </Button>
+          {hasStarted && (isFinished || jobMissing) && (
+            <div className="flex items-center justify-end gap-2">
+              <div className="flex-1" />
+              {status?.status === "COMPLETED" && (
+                <div className="flex items-center gap-1.5 text-[13px] text-success-text">
+                  <CheckCircle2 className="w-4 h-4" />
+                  Importación finalizada
                 </div>
               )}
-            </>
+              <TemplateDownloadButton
+                onDownload={handleDownloadTemplate}
+                loading={downloadTemplate.isPending}
+              />
+              <Button variant="primary" onClick={handleReset} disabled={retryRow.isPending}>
+                <RefreshCcw className="w-4 h-4" /> Nueva importación
+              </Button>
+            </div>
           )}
 
           <div className="flex items-start gap-2 rounded-lg bg-muted/40 px-3 py-2.5 text-[13px] text-muted-foreground">

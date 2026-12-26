@@ -6,6 +6,7 @@ import { AuthService } from './auth.service';
 import { ACCESS_TOKEN_TTL_MS } from './auth.constants';
 import { ACCESS_TOKEN_COOKIE, buildAuthCookies } from './cookies.helper';
 import { PrismaService } from '../prisma/prisma.service';
+import { asSessionPair } from '../testing/auth-session';
 
 jest.mock('bcryptjs');
 
@@ -80,10 +81,12 @@ describe('Access token TTL — 30-minute ceiling (spec 3.R1)', () => {
     ]);
     mockPrisma.refreshToken.create.mockResolvedValue({});
 
-    return service.login({
-      email: 'ttl@example.com',
-      password: 'password123',
-    });
+    return asSessionPair(
+      await service.login({
+        email: 'ttl@example.com',
+        password: 'password123',
+      }),
+    );
   }
 
   it('signs access tokens with exp−iat ≤ 1800 seconds (30-minute ceiling)', async () => {

@@ -1686,6 +1686,8 @@ describe('ProductsService — Opt-in tax resolution', () => {
           categoryWithDefault(null),
         );
         prismaMock.product.create.mockResolvedValue(row);
+        // The SKU is free for the create path.
+        prismaMock.product.findUnique.mockResolvedValue(null);
         prismaMock.product.findFirst.mockResolvedValue(row);
         prismaMock.product.findMany.mockResolvedValue([row]);
         prismaMock.product.count.mockResolvedValue(1);
@@ -1695,6 +1697,7 @@ describe('ProductsService — Opt-in tax resolution', () => {
         ]);
         const dto = {
           name: row.name,
+          sku: row.sku,
           costPrice: 100,
           salePrice: 150,
           stock: 10,

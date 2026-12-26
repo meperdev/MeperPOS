@@ -4,6 +4,7 @@ import { JwtService } from '@nestjs/jwt';
 import { OrgRole, PrismaClient } from '@prisma/client';
 import * as bcrypt from 'bcryptjs';
 import { AuthService } from '../auth/auth.service';
+import { PrismaService } from '../prisma/prisma.service';
 import { setupTwoOrgFixture, type TwoOrgFixture } from '../testing/two-org-fixture';
 import { UsersService } from './users.service';
 
@@ -25,6 +26,7 @@ import { UsersService } from './users.service';
 describe('UsersService multi-org privacy — Integration (real DB)', () => {
   let fixture: TwoOrgFixture;
   let prisma: PrismaClient;
+  let servicePrisma: PrismaService;
   let usersService: UsersService;
   let targetCounter = 0;
   const targetIds: string[] = [];
@@ -97,9 +99,10 @@ describe('UsersService multi-org privacy — Integration (real DB)', () => {
       assertCanCreateWithinTx: jest.fn().mockResolvedValue(undefined),
       invalidateCache: jest.fn(),
     };
-    const realAuthService = new AuthService(prisma, {} as JwtService);
+    servicePrisma = new PrismaService();
+    const realAuthService = new AuthService(servicePrisma, {} as JwtService);
     usersService = new UsersService(
-      prisma as never,
+      servicePrisma,
       planLimitServiceStub as never,
       realAuthService,
     );
@@ -115,6 +118,10 @@ describe('UsersService multi-org privacy — Integration (real DB)', () => {
       });
       await prisma.user.deleteMany({ where: { id: { in: targetIds } } });
     });
+  });
+
+  afterAll(async () => {
+    await servicePrisma?.$disconnect();
   });
 
   describe('multi-org target — amendment 3 denial semantics', () => {

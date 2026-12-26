@@ -14,6 +14,10 @@ import {
 import { plainToInstance } from 'class-transformer';
 import { validateSync } from 'class-validator';
 import type { RequestUser } from '../common/interfaces/request-user.interface';
+import {
+  CacheService,
+  reportCachePrefix,
+} from '../common/services/cache.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { allocateShiftInstallment } from './payroll-allocation';
 import { writePayrollCompletionExpense } from './payroll-completed-expense-writer';
@@ -27,7 +31,10 @@ import { hasEffectiveRole } from '../common/guards/role-hierarchy';
 
 @Injectable()
 export class PayrollGroupInstallmentsService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly cache: CacheService,
+  ) {}
 
   async create(
     input: unknown,
@@ -57,6 +64,7 @@ export class PayrollGroupInstallmentsService {
     )
       throw new BadRequestException('Datos de abono inválidos');
 
+    let expenseCreated = false;
     const transaction = this.prisma.$transaction(async (tx) => {
       // Every current and future payroll writer must use employee -> sorted
       // obligations -> sorted shifts; inactive employees may receive payments.
@@ -208,7 +216,7 @@ export class PayrollGroupInstallmentsService {
       // status and no expense. The expense is written before the status it
       // belongs to, while this transaction still holds the obligation lock.
       if (result.status === 'completed')
-        await this.writeCompletionExpense(
+        expenseCreated = await this.writeCompletionExpense(
           tx,
           {
             organizationId,
@@ -267,7 +275,7 @@ export class PayrollGroupInstallmentsService {
         status,
       };
     });
-    return transaction.catch((error: unknown) => {
+    const response = await transaction.catch((error: unknown): never => {
       // The scoped unique index is the concurrency backstop for a writer that did
       // not take the obligation lock; report it as a conflict, but never hide a
       // uniqueness failure from another origin.
@@ -275,6 +283,10 @@ export class PayrollGroupInstallmentsService {
         throw new ConflictException('Conflicto al registrar el abono');
       throwPayrollTransactionError(error);
     });
+    // Only a committed expense changes the financial overview.
+    if (expenseCreated)
+      this.cache.clear(reportCachePrefix('financial', organizationId));
+    return response;
   }
 
   /**
@@ -325,7 +337,7 @@ export class PayrollGroupInstallmentsService {
       obligationId: string;
     },
     facts: PayrollObligationCompletionFacts,
-  ): Promise<void> {
+  ): Promise<boolean> {
     let writesExpense: boolean;
     try {
       writesExpense =
@@ -342,7 +354,12 @@ export class PayrollGroupInstallmentsService {
           scope.actor,
         )
       : undefined;
-    await writePayrollCompletionExpense(tx, { ...scope, category, facts });
+    const outcome = await writePayrollCompletionExpense(tx, {
+      ...scope,
+      category,
+      facts,
+    });
+    return outcome.kind === 'created';
   }
 }
 

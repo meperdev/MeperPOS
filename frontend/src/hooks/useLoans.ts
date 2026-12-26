@@ -81,7 +81,7 @@ export function useCreatePosLoan(
       // loan list, the product catalogue, the site balances and the dashboard
       // aggregates all drift.
       queryClient.invalidateQueries({ queryKey: ["loans"] });
-      queryClient.invalidateQueries({ queryKey: ["products"] });
+      invalidateAfterWrite(queryClient, { queryKey: ["products"] });
       queryClient.invalidateQueries({ queryKey: ["dashboard"] });
       invalidateAfterWrite(queryClient, { queryKey: PRODUCT_STOCK_QUERY_KEY });
     },
@@ -169,7 +169,7 @@ function invalidateLoanData(
   queryClient.invalidateQueries({ queryKey: ["loan-history", id] });
   queryClient.invalidateQueries({ queryKey: ["dashboard"] });
   if (options.stockChanged) {
-    queryClient.invalidateQueries({ queryKey: ["products"] });
+    invalidateAfterWrite(queryClient, { queryKey: ["products"] });
     invalidateAfterWrite(queryClient, { queryKey: PRODUCT_STOCK_QUERY_KEY });
   }
 }

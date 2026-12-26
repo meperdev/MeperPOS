@@ -11,6 +11,7 @@ describe('TasksController', () => {
     create: jest.fn(),
     updateStatus: jest.fn(),
     getTimeline: jest.fn(),
+    getAssignees: jest.fn(),
   };
 
   const createContext = (
@@ -53,7 +54,7 @@ describe('TasksController', () => {
         role: OrgRole.CASHIER,
       },
     ];
-    tasksServiceMock.getAssignees = jest.fn().mockResolvedValue(assignees);
+    tasksServiceMock.getAssignees.mockResolvedValue(assignees);
 
     await expect(controller.getAssignees(user)).resolves.toEqual(assignees);
     expect(tasksServiceMock.getAssignees).toHaveBeenCalledWith(user);

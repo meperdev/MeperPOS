@@ -38,7 +38,6 @@ vi.mock("@/hooks/useProducts", () => ({
   useDeleteProduct: () => mutationMock(),
   useReactivateProduct: () => mutationMock(),
   useUploadProductImage: () => mutationMock(),
-  useUploadProductImageById: () => mutationMock(),
 }));
 
 vi.mock("@/hooks/useLocations", () => ({
