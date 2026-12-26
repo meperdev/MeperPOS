@@ -185,7 +185,7 @@ export class ImportsController {
     }
 
     try {
-      return this.importsService.retryImportRow(jobId, userId, dto);
+      return await this.importsService.retryImportRow(jobId, userId, dto);
     } catch (error) {
       if (error instanceof NotFoundException) {
         return this.multiSheetImportService.retryImportRow(
