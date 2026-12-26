@@ -62,19 +62,6 @@ vi.mock("@/components/ui/Button", () => ({
   ),
 }));
 
-vi.mock("@/components/ui/ImageUpload", () => ({
-  ImageUpload: ({ onUpload }: { onUpload: (file: File) => Promise<string> }) => (
-    <button
-      type="button"
-      onClick={() =>
-        void onUpload(new File(["receipt"], "comprobante.jpg", { type: "image/jpeg" }))
-      }
-    >
-      Adjuntar comprobante
-    </button>
-  ),
-}));
-
 vi.mock("@/hooks/useExpenses", () => ({
   invalidateExpenseData: (...args: unknown[]) =>
     invalidateExpenseDataMock(...args),
@@ -144,10 +131,25 @@ function renderModal(ui: ReactElement) {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   });
-  return render(
-    <QueryClientProvider client={client}>{ui}</QueryClientProvider>,
-  );
+  function Wrapper({ children }: { children: ReactNode }) {
+    return <QueryClientProvider client={client}>{children}</QueryClientProvider>;
+  }
+  return render(ui, { wrapper: Wrapper });
 }
+
+const createObjectURLMock = vi.fn();
+const revokeObjectURLMock = vi.fn();
+
+/** Picks a receipt through the file input of the real ImageUpload. */
+function selectReceipt(name = "comprobante.jpg") {
+  const file = new File(["receipt"], name, { type: "image/jpeg" });
+  fireEvent.change(document.querySelector<HTMLInputElement>('input[type="file"]')!, {
+    target: { files: [file] },
+  });
+  return file;
+}
+
+const receiptPreview = () => screen.queryByRole("img", { name: "Preview" });
 
 /** Fills the create form to the point where only the submit is missing. */
 async function fillCreateForm(user: ReturnType<typeof userEvent.setup>) {
@@ -237,16 +239,22 @@ describe("ExpenseFormModal", () => {
     useSuppliersMock.mockReturnValue({ data: { data: [] }, isLoading: false });
     usePurchaseOrdersMock.mockReturnValue({ data: { data: [] }, isLoading: false });
     // jsdom has no object URLs; the create form previews the pending receipt.
-    vi.stubGlobal("URL", {
-      ...URL,
-      createObjectURL: vi.fn(() => "blob:comprobante"),
-      revokeObjectURL: vi.fn(),
-    });
+    // A subclass keeps the URL constructor working.
+    let previews = 0;
+    createObjectURLMock.mockImplementation(() => `blob:receipt-${++previews}`);
+    vi.stubGlobal(
+      "URL",
+      class extends URL {
+        static createObjectURL = createObjectURLMock;
+        static revokeObjectURL = revokeObjectURLMock;
+      },
+    );
   });
 
   afterEach(() => {
-    vi.unstubAllGlobals();
+    // Unmounting revokes preview URLs, so it runs while the stub is in place.
     cleanup();
+    vi.unstubAllGlobals();
   });
 
   it("submits a create payload with the inline first payment", async () => {
@@ -498,13 +506,14 @@ describe("ExpenseFormModal", () => {
 
     renderModal(<ExpenseFormModal isOpen onClose={onClose} />);
     await fillCreateForm(user);
-    await user.click(screen.getByRole("button", { name: "Adjuntar comprobante" }));
+    selectReceipt();
     await user.click(screen.getByRole("button", { name: /Registrar gasto/i }));
 
     const uploading = await screen.findByRole("button", {
       name: /Subiendo comprobante/i,
     });
     expect(uploading).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Eliminar" })).toBeDisabled();
     expect(screen.getByRole("button", { name: "Cancelar" })).toBeDisabled();
     // The slow upload is visible, and nothing has been announced or closed yet.
     expect(onClose).not.toHaveBeenCalled();
@@ -532,7 +541,7 @@ describe("ExpenseFormModal", () => {
 
     renderModal(<ExpenseFormModal isOpen onClose={onClose} />);
     await fillCreateForm(user);
-    await user.click(screen.getByRole("button", { name: "Adjuntar comprobante" }));
+    selectReceipt();
     await user.click(screen.getByRole("button", { name: /Registrar gasto/i }));
 
     await waitFor(() =>
@@ -545,6 +554,80 @@ describe("ExpenseFormModal", () => {
     expect(createMutateAsyncMock).toHaveBeenCalledTimes(1);
     expect(onClose).toHaveBeenCalledTimes(1);
     expect(invalidateExpenseDataMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("never uploads a receipt that was selected and then removed", async () => {
+    const user = userEvent.setup();
+    const onClose = vi.fn();
+
+    renderModal(<ExpenseFormModal isOpen onClose={onClose} />);
+    await fillCreateForm(user);
+    selectReceipt();
+    await waitFor(() => expect(receiptPreview()).toBeInTheDocument());
+    await user.click(screen.getByRole("button", { name: "Eliminar" }));
+    expect(receiptPreview()).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: /Registrar gasto/i }));
+
+    await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
+    expect(createMutateAsyncMock).toHaveBeenCalledTimes(1);
+    expect(uploadReceiptMutateAsyncMock).not.toHaveBeenCalled();
+    expect(toastSuccessMock).toHaveBeenCalledWith("Gasto registrado");
+  });
+
+  it("revokes the preview URL of a replaced or removed receipt", async () => {
+    const user = userEvent.setup();
+    renderModal(<ExpenseFormModal isOpen onClose={vi.fn()} />);
+
+    selectReceipt("first.jpg");
+    await waitFor(() =>
+      expect(receiptPreview()).toHaveAttribute("src", "blob:receipt-1"),
+    );
+    selectReceipt("second.jpg");
+    await waitFor(() =>
+      expect(receiptPreview()).toHaveAttribute("src", "blob:receipt-2"),
+    );
+    expect(revokeObjectURLMock).toHaveBeenCalledWith("blob:receipt-1");
+    expect(revokeObjectURLMock).not.toHaveBeenCalledWith("blob:receipt-2");
+
+    await user.click(screen.getByRole("button", { name: "Eliminar" }));
+
+    expect(revokeObjectURLMock).toHaveBeenCalledWith("blob:receipt-2");
+  });
+
+  it.each(["closes", "unmounts"])(
+    "revokes the preview URL when the modal %s",
+    async (exit) => {
+      const view = renderModal(<ExpenseFormModal isOpen onClose={vi.fn()} />);
+      selectReceipt();
+      await waitFor(() => expect(receiptPreview()).toBeInTheDocument());
+
+      if (exit === "closes") {
+        view.rerender(<ExpenseFormModal isOpen={false} onClose={vi.fn()} />);
+      } else {
+        view.unmount();
+      }
+
+      expect(revokeObjectURLMock).toHaveBeenCalledWith("blob:receipt-1");
+    },
+  );
+
+  it("still uploads a receipt as soon as it is selected in edit mode", async () => {
+    uploadReceiptMutateAsyncMock.mockResolvedValue({
+      receiptUrl: "/receipts/new.jpg",
+    });
+    renderModal(
+      <ExpenseFormModal isOpen expense={makeExpense()} onClose={vi.fn()} />,
+    );
+
+    const file = selectReceipt();
+
+    await waitFor(() => expect(receiptPreview()).toBeInTheDocument());
+    expect(uploadReceiptMutateAsyncMock).toHaveBeenCalledWith({
+      id: "exp-1",
+      file,
+    });
+    expect(invalidateExpenseDataMock).toHaveBeenCalledTimes(1);
+    expect(updateMutateAsyncMock).not.toHaveBeenCalled();
   });
 
   it("lists only the chosen supplier's linkable orders and explains the consequence", async () => {

@@ -616,11 +616,10 @@ export function ExpenseFormModal({ isOpen, onClose, expense }: Props) {
                 />
               ) : (
                 <ImageUpload
+                  file={pendingReceiptFile}
+                  onFileChange={setPendingReceiptFile}
+                  disabled={isBusy}
                   onChange={() => {}}
-                  onUpload={(file) => {
-                    setPendingReceiptFile(file);
-                    return Promise.resolve(URL.createObjectURL(file));
-                  }}
                 />
               )}
             </div>
