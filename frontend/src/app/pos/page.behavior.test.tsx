@@ -180,7 +180,7 @@ vi.mock("next/dynamic", () => {
             50,
           );
           return () => clearTimeout(timer);
-        }, [loader]);
+        }, []);
 
         if (state.resolved) {
           const Loaded = state.resolved;
