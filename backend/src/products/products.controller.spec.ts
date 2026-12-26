@@ -451,7 +451,7 @@ describe('ProductsController — CASHIER search access (registered contract)', (
     );
     expect(result).toEqual(enriched);
     expect(Array.isArray(result)).toBe(true);
-    expect((result as Record<string, unknown>).success).toBeUndefined();
+    expect(result).not.toHaveProperty('success');
   });
 });
 

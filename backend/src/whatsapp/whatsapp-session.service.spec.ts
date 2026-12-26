@@ -63,6 +63,14 @@ function statefulConnections(accountId: string | null) {
         Promise.resolve({ id: `row-${organizationId}` }),
       ),
     getOrCreateIntelligence: jest.fn().mockResolvedValue({ id: 'central-row' }),
+    findById: jest.fn().mockImplementation((connectionId: string) =>
+      Promise.resolve({
+        id: connectionId,
+        accountId: state.accountId,
+        sessionName: commercialSessionName('org-a'),
+        statusUpdatedAt: new Date('2026-12-01T10:00:00.000Z'),
+      }),
+    ),
     recordStatus: jest
       .fn()
       .mockImplementation(

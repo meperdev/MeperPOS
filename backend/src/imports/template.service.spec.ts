@@ -22,7 +22,7 @@ function readAllRowsText(worksheet: ExcelJS.Worksheet): string {
 
 function readHeaderRow(worksheet: ExcelJS.Worksheet, count: number): string[] {
   const row = worksheet.getRow(1);
-  const cells = [];
+  const cells: { value: ExcelJS.CellValue }[] = [];
   for (let i = 1; i <= count; i += 1) {
     cells.push({ value: row.getCell(i).value });
   }
@@ -123,10 +123,10 @@ describe('TemplateService', () => {
       const def = buildTemplateDefinitions().find(
         (item) => item.sheetId === 'clientes',
       )!;
-      const exampleRow = clientes.getRow(2).values;
-      const exampleCells = [];
+      const exampleRow = clientes.getRow(2);
+      const exampleCells: { value: ExcelJS.CellValue }[] = [];
       for (let i = 1; i <= def.columns.length; i += 1) {
-        exampleCells.push({ value: exampleRow?.[i] });
+        exampleCells.push({ value: exampleRow.getCell(i).value });
       }
       const example = readRow(exampleCells);
       expect(example[0].length).toBeGreaterThan(0);
