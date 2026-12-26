@@ -221,7 +221,6 @@ graph TB
             subgraph POS_Components["POS Components"]
                 PAYMENT_MODAL[PaymentConfirmationModal.tsx]
                 PAYMENT_CARDS[PaymentMethodCards.tsx]
-                QUICK_AMT[QuickAmountButtons.tsx]
             end
         end
 
@@ -280,7 +279,6 @@ graph TB
     INVENTORY --> BUTTON
     POS --> PAYMENT_MODAL
     POS --> PAYMENT_CARDS
-    POS --> QUICK_AMT
     POS --> BUTTON
     POS --> INPUT
     SALES --> CARD
@@ -398,7 +396,6 @@ graph LR
         subgraph DTOs["DTOs"]
             CREATE_PROD[CreateProductDto]
             UPDATE_PROD[UpdateProductDto]
-            UPLOAD_IMG[UploadImageDto]
         end
     end
 

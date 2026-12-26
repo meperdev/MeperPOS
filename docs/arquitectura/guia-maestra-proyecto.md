@@ -639,8 +639,7 @@ frontend/
 │   │   │
 │   │   └── pos/                     # Componentes específicos del POS
 │   │       ├── PaymentConfirmationModal.tsx
-│   │       ├── PaymentMethodCards.tsx
-│   │       └── QuickAmountButtons.tsx
+│   │       └── PaymentMethodCards.tsx
 │   │
 │   ├── hooks/                        # Hooks personalizados
 │   │   ├── useAuth.ts

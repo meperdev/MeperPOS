@@ -81,7 +81,7 @@ Regla operativa: cuando abras un ticket/cambio, referencia siempre el ID primero
 | `FE-FEAT-PRODUCT-CARD` | `ProductCard` | `frontend/src/components/products/ProductCard.tsx` | tarjeta producto en inventario/POS |
 | `FE-FEAT-POS-PAYMENT-METHODS` | `PaymentMethodCard`, `PaymentMethodCards` | `frontend/src/components/pos/PaymentMethodCards.tsx` | selector visual de metodos de pago |
 | `FE-FEAT-POS-PAYMENT-CONFIRM` | `PaymentConfirmationModal` | `frontend/src/components/pos/PaymentConfirmationModal.tsx` | division de pagos, cambio, resumen checkout |
-| `FE-FEAT-POS-QUICK-AMOUNTS` | `QuickAmountButtons` | `frontend/src/components/pos/QuickAmountButtons.tsx` | botones rapidos de efectivo |
+| `FE-FEAT-POS-QUICK-AMOUNTS` | `PaymentConfirmationModal` | `frontend/src/components/pos/PaymentConfirmationModal.tsx` | botones rápidos de efectivo (`quickCashAmounts`) |
 | `FE-FEAT-REPORTS-IMPORT` | `ImportSection` | `frontend/src/components/reports/ImportSection.tsx` | importacion de inventario con reintentos |
 
 ### 4.5 Contextos globales
