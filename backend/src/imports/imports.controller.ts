@@ -187,7 +187,14 @@ export class ImportsController {
     try {
       return await this.importsService.retryImportRow(jobId, userId, dto);
     } catch (error) {
-      if (error instanceof NotFoundException) {
+      if (!(error instanceof NotFoundException)) throw error;
+
+      // A resolved row also returns 404. Only a missing job belongs on the
+      // multi-sheet path; avoid building the full status on successful retries.
+      try {
+        this.importsService.getImportStatus(jobId, userId);
+      } catch (lookupError) {
+        if (!(lookupError instanceof NotFoundException)) throw lookupError;
         return this.multiSheetImportService.retryImportRow(
           jobId,
           userId,

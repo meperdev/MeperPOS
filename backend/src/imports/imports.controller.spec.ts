@@ -160,6 +160,9 @@ describe('ImportsController', () => {
       importsServiceMock.retryImportRow.mockRejectedValueOnce(
         new NotFoundException(),
       );
+      importsServiceMock.getImportStatus.mockImplementationOnce(() => {
+        throw new NotFoundException();
+      });
       multiSheetImportServiceMock.retryImportRow.mockResolvedValueOnce(status);
 
       await expect(
@@ -179,6 +182,25 @@ describe('ImportsController', () => {
         row,
         OrgRole.CASHIER,
       );
+    });
+
+    it('preserves the missing-row error of an existing product job', async () => {
+      const error = new NotFoundException(
+        'No se encontró un error pendiente para la fila indicada',
+      );
+      importsServiceMock.getImportStatus.mockReturnValueOnce({
+        jobId: 'product-job',
+      });
+      importsServiceMock.retryImportRow.mockRejectedValueOnce(error);
+
+      await expect(
+        controller.retryImportRow(
+          'product-job',
+          { rowIndex: 5, correctedData: { name: 'Pan' } },
+          cashierUser,
+        ),
+      ).rejects.toBe(error);
+      expect(multiSheetImportServiceMock.retryImportRow).not.toHaveBeenCalled();
     });
 
     it('does not retry a product service failure through a second importer', async () => {
