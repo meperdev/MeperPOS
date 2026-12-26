@@ -26,7 +26,6 @@ vi.mock("@/hooks/useProducts", () => ({
   useDeleteProduct: () => ({ mutateAsync: vi.fn(), isPending: false }),
   useReactivateProduct: () => ({ mutateAsync: vi.fn(), isPending: false }),
   useUploadProductImage: () => ({ mutateAsync: vi.fn(), isPending: false }),
-  useUploadProductImageById: () => ({ mutateAsync: vi.fn(), isPending: false }),
 }));
 vi.mock("@/hooks/useCategories", () => ({
   useCategories: () => ({ data: { data: [{ id: "cat-1", name: "General" }] } }),

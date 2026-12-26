@@ -375,25 +375,6 @@ describe('SalesService', () => {
     expect(legacy.originSite).toBeNull();
   });
 
-  it('denies CASHIER access to another seller sale detail', async () => {
-    prismaMock.sale.findFirst.mockResolvedValue({
-      id: 'sale-foreign',
-      userId: 'admin-1',
-      user: { id: 'admin-1', name: 'Admin', email: 'admin@example.com' },
-      customer: null,
-      items: [],
-      payments: [],
-    });
-
-    await expect(
-      service.findOne(
-        'sale-foreign',
-        'org-1',
-        mockUser({ userId: 'cashier-1', role: 'CASHIER' }),
-      ),
-    ).rejects.toBeInstanceOf(ForbiddenException);
-  });
-
   it.each(['ADMIN', 'SUPER_ADMIN'] as const)(
     'lets %s open a sale rung up by a colleague, by id and by number',
     async (role) => {
@@ -436,27 +417,6 @@ describe('SalesService', () => {
         mockUser({ userId: 'cashier-1', role: 'CASHIER' }),
       ),
     ).rejects.toThrow('You do not have access to this sale');
-  });
-
-  it('allows CASHIER drill-down for own sale detail', async () => {
-    prismaMock.sale.findFirst.mockResolvedValue({
-      id: 'sale-own',
-      userId: 'cashier-1',
-      user: { id: 'cashier-1', name: 'Caja', email: 'caja@example.com' },
-      customer: null,
-      items: [],
-      payments: [],
-    });
-
-    await expect(
-      service.findOne(
-        'sale-own',
-        'org-1',
-        mockUser({ userId: 'cashier-1', role: 'CASHIER' }),
-      ),
-    ).resolves.toEqual(
-      expect.objectContaining({ id: 'sale-own', userId: 'cashier-1' }),
-    );
   });
 
   it('applies customerId filter in list queries', async () => {

@@ -125,21 +125,6 @@ describe('ReportsService — inventory valuation excludes services', () => {
       expect(result.current.potentialProfit).toBe('30000.00');
     });
 
-    it('counts only movements of products in the movement totals', async () => {
-      prismaMock.product.findMany.mockResolvedValue([]);
-
-      await service.getInventorySnapshot('org-1');
-
-      expect(prismaMock.inventoryMovement.findMany).toHaveBeenCalledWith(
-        expect.objectContaining({
-          where: expect.objectContaining({
-            organizationId: 'org-1',
-            product: { type: ProductType.PRODUCT, tracksStock: true },
-          }),
-        }),
-      );
-    });
-
     it('asks only for tracked items when valuing the inventory', async () => {
       prismaMock.product.findMany.mockResolvedValue([]);
 

@@ -5,7 +5,6 @@ import { forwardRef, useEffect, type ComponentProps, type InputHTMLAttributes, t
 const create = vi.fn().mockResolvedValue({});
 const update = vi.fn().mockResolvedValue({});
 const uploadImage = vi.fn().mockResolvedValue({ imageUrl: "/images/panela-new.jpg" });
-const uploadImageById = vi.fn().mockResolvedValue({ imageUrl: "/images/panela-new.jpg" });
 const toastError = vi.fn();
 let role = "ADMIN";
 let products: ReturnType<typeof product>[] = [];
@@ -21,7 +20,6 @@ vi.mock("@/hooks/useProducts", () => ({
   useDeleteProduct: () => ({ mutateAsync: vi.fn(), isPending: false }),
   useReactivateProduct: () => ({ mutateAsync: vi.fn(), isPending: false }),
   useUploadProductImage: () => ({ mutateAsync: uploadImage, isPending: false }),
-  useUploadProductImageById: () => ({ mutateAsync: uploadImageById, isPending: false }),
 }));
 vi.mock("@/hooks/useCategories", () => ({
   useCategories: () => ({ data: { data: [{ id: "cat-1", name: "General" }] } }),
@@ -135,7 +133,6 @@ beforeEach(() => {
   create.mockResolvedValue({});
   update.mockResolvedValue({});
   uploadImage.mockResolvedValue({ imageUrl: "/images/panela-new.jpg" });
-  uploadImageById.mockResolvedValue({ imageUrl: "/images/panela-new.jpg" });
   role = "ADMIN";
   products = [];
 });
@@ -222,7 +219,6 @@ describe("inventory product modal", () => {
     const dialog = openEdit();
     const file = selectImage(dialog);
 
-    expect(uploadImageById).not.toHaveBeenCalled();
     expect(uploadImage).not.toHaveBeenCalled();
     expect(update).not.toHaveBeenCalled();
     expect(within(dialog).getByRole("img", { name: "Preview" })).toHaveAttribute("src", "blob:panela-preview");
@@ -234,7 +230,6 @@ describe("inventory product modal", () => {
       data: expect.objectContaining({ imageUrl: "/images/panela-new.jpg" }),
     }));
     expect(uploadImage).toHaveBeenCalledWith(file);
-    expect(uploadImageById).not.toHaveBeenCalled();
   });
 
   it("locks the edited product until its pending image upload and update finish", async () => {
@@ -282,7 +277,6 @@ describe("inventory product modal", () => {
     fireEvent.submit(dialog.querySelector("form")!);
     expect(update).toHaveBeenCalledOnce();
     expect(screen.getByRole("dialog", { name: "Editar producto" })).toBe(dialog);
-    expect(uploadImageById).not.toHaveBeenCalled();
     expect(screen.getByRole("button", { name: "Leche" })).toHaveAttribute("data-image-url", "/images/leche.jpg");
     await act(async () => { resolveUpdate({}); });
     expect(screen.queryByRole("dialog", { name: "Editar producto" })).not.toBeInTheDocument();
@@ -299,7 +293,6 @@ describe("inventory product modal", () => {
     expect(screen.getByRole("button", { name: "Panela" })).toHaveAttribute("data-image-url", "/images/panela-original.jpg");
     expect(update).not.toHaveBeenCalled();
     expect(uploadImage).not.toHaveBeenCalled();
-    expect(uploadImageById).not.toHaveBeenCalled();
 
     const reopened = openEdit();
     expect(within(reopened).getByRole("img", { name: "Preview" })).toHaveAttribute("src", expect.stringContaining("panela-original.jpg"));
@@ -316,14 +309,12 @@ describe("inventory product modal", () => {
     expect(screen.getByRole("button", { name: "Panela" })).toHaveAttribute("data-image-url", "/images/panela-original.jpg");
     expect(update).not.toHaveBeenCalled();
     expect(uploadImage).not.toHaveBeenCalled();
-    expect(uploadImageById).not.toHaveBeenCalled();
 
     fireEvent.click(within(dialog).getByRole("button", { name: "Actualizar" }));
     await waitFor(() => expect(update).toHaveBeenCalledOnce());
     expect(update.mock.calls[0][0].data).toHaveProperty("imageUrl");
     expect(update.mock.calls[0][0].data.imageUrl).toBe("");
     expect(uploadImage).not.toHaveBeenCalled();
-    expect(uploadImageById).not.toHaveBeenCalled();
   });
 
   it("removes a pending replacement without uploading it and clears the saved image on Save", async () => {
