@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, renderHook, waitFor } from "@testing-library/react";
+import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { ReactElement, ReactNode } from "react";
 
@@ -18,7 +18,9 @@ import {
   useProducts,
   useQuickSearchProduct,
   useSearchProducts,
+  useUpdateProduct,
 } from "./useProducts";
+import { useProductStockBySite } from "./useProductStock";
 
 /**
  * T3f — the POS catalogue, its search and its quick search carry the active
@@ -52,6 +54,123 @@ describe("useProducts site scope", () => {
     cleanup();
     client.clear();
   });
+
+  it.each([
+    { stock: 6, tracksStock: true },
+    { stock: 0, tracksStock: false },
+  ])("reopens only the edited product's balance at $stock units", async (data) => {
+    client.setDefaultOptions({ queries: { staleTime: 60_000 } });
+    let stock = 10;
+    vi.mocked(api.get).mockImplementation(async (url) =>
+      respond([{ stock: url === "/products/p1/stock-by-site" ? stock : 12 }]),
+    );
+    vi.mocked(api.put).mockImplementationOnce(async () => {
+      stock = data.stock;
+      return respond({ id: "p1", ...data });
+    });
+    const useBalances = () => ({
+      edited: useProductStockBySite("p1").data?.[0].stock,
+      other: useProductStockBySite("p2").data?.[0].stock,
+    });
+    const before = renderHook(useBalances, { wrapper });
+    await waitFor(() => expect(before.result.current).toEqual({ edited: 10, other: 12 }));
+    before.unmount();
+
+    const edit = renderHook(() => useUpdateProduct(), { wrapper });
+    await act(async () => {
+      await edit.result.current.mutateAsync({ id: "p1", data });
+    });
+    expect(api.put).toHaveBeenCalledWith("/products/p1", data);
+    expect(api.get).toHaveBeenCalledTimes(2);
+    const after = renderHook(useBalances, { wrapper });
+    await waitFor(() =>
+      expect(after.result.current).toEqual({ edited: data.stock, other: 12 }),
+    );
+    expect(api.get).toHaveBeenCalledTimes(3);
+  });
+
+  it("discards a late list after a rename without reloading site balances", async () => {
+    client.setDefaultOptions({ queries: { staleTime: 60_000 } });
+    const original = { id: "p1", name: "Pan" };
+    const renamed = { ...original, name: "Pan integral" };
+    let release!: () => void;
+    vi.mocked(api.get)
+      .mockImplementationOnce(() => new Promise((resolve) => {
+        release = () => resolve(respond(page([original])));
+      }))
+      .mockResolvedValueOnce(respond([{ stock: 10 }]))
+      .mockResolvedValueOnce(respond(page([renamed])));
+    vi.mocked(api.put).mockResolvedValueOnce(respond(renamed));
+    const list = renderHook(() => useProducts(), { wrapper });
+    list.unmount();
+    const { result } = renderHook(() => ({
+      balance: useProductStockBySite("p1").data?.[0].stock,
+      edit: useUpdateProduct(),
+    }), { wrapper });
+    await waitFor(() => expect(result.current.balance).toBe(10));
+    await act(async () => {
+      await result.current.edit.mutateAsync({ id: "p1", data: { name: renamed.name } });
+      release();
+    });
+    const reopened = renderHook(() => useProducts(), { wrapper });
+    await waitFor(() => expect(reopened.result.current.data?.data).toEqual([renamed]));
+    expect(result.current.balance).toBe(10);
+    expect(api.get).toHaveBeenCalledTimes(3);
+  });
+
+  it("keeps the list and site balance on a rejected stock edit", async () => {
+    const row = { id: "p1", stock: 10 };
+    vi.mocked(api.get)
+      .mockResolvedValueOnce(respond(page([row])))
+      .mockResolvedValueOnce(respond([{ stock: 10 }]));
+    const conflict = new Error("Conflict");
+    vi.mocked(api.put).mockRejectedValueOnce(conflict);
+    const { result } = renderHook(() => ({
+      list: useProducts().data?.data,
+      balance: useProductStockBySite("p1").data?.[0].stock,
+      edit: useUpdateProduct(),
+    }), { wrapper });
+    await waitFor(() => expect(result.current.balance).toBe(10));
+    await act(async () => {
+      await expect(result.current.edit.mutateAsync({ id: "p1", data: { stock: 6 } }))
+        .rejects.toBe(conflict);
+    });
+    expect(result.current.list).toEqual([row]);
+    expect(result.current.balance).toBe(10);
+    expect(api.get).toHaveBeenCalledTimes(2);
+  });
+
+  it.each(["first load", "refetch"])(
+    "discards a pending site balance %s after a stock edit",
+    async (phase) => {
+      client.setDefaultOptions({ queries: { staleTime: 60_000 } });
+      let release!: () => void;
+      if (phase === "refetch") {
+        vi.mocked(api.get).mockResolvedValueOnce(respond([{ stock: 10 }]));
+      }
+      vi.mocked(api.get)
+        .mockImplementationOnce(() => new Promise((resolve) => {
+          release = () => resolve(respond([{ stock: 10 }]));
+        }))
+        .mockResolvedValueOnce(respond([{ stock: 0 }]));
+      vi.mocked(api.put).mockResolvedValueOnce(respond({ id: "p1", stock: 0 }));
+      const useBalance = () => useProductStockBySite("p1");
+      const before = renderHook(useBalance, { wrapper });
+      if (phase === "refetch") {
+        await waitFor(() => expect(before.result.current.data?.[0].stock).toBe(10));
+        act(() => { void before.result.current.refetch(); });
+      }
+      before.unmount();
+      const edit = renderHook(() => useUpdateProduct(), { wrapper });
+      await act(async () => {
+        await edit.result.current.mutateAsync({ id: "p1", data: { stock: 0 } });
+        release();
+      });
+      const after = renderHook(useBalance, { wrapper });
+      await waitFor(() => expect(after.result.current.data?.[0].stock).toBe(0));
+      expect(api.get).toHaveBeenCalledTimes(phase === "refetch" ? 3 : 2);
+    },
+  );
 
   it("sends the requested site and keys the query by it", async () => {
     vi.mocked(api.get).mockResolvedValue(respond(page([{ id: "p1" }])));
