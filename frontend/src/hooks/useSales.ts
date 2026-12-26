@@ -95,7 +95,7 @@ export function useCreateSale(
       // It lives here, not in the POS page, so every sale path feels the same.
       haptic("success");
       queryClient.invalidateQueries({ queryKey: ["sales"] });
-      queryClient.invalidateQueries({ queryKey: ["products"] });
+      invalidateAfterWrite(queryClient, { queryKey: ["products"] });
       queryClient.invalidateQueries({ queryKey: ["dashboard"] });
       invalidateAfterWrite(queryClient, { queryKey: PRODUCT_STOCK_QUERY_KEY });
     },
@@ -110,7 +110,7 @@ export function useUpdateSaleStatus() {
       api.put<Sale>(`/sales/${id}`, { status }).then((res) => res.data),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["sales"] });
-      queryClient.invalidateQueries({ queryKey: ["products"] });
+      invalidateAfterWrite(queryClient, { queryKey: ["products"] });
       invalidateAfterWrite(queryClient, { queryKey: PRODUCT_STOCK_QUERY_KEY });
     },
   });

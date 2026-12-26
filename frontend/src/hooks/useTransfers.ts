@@ -88,7 +88,7 @@ function invalidateTransferData(
   if (id) {
     void queryClient.invalidateQueries({ queryKey: transferQueryKey(id) });
   }
-  void queryClient.invalidateQueries({ queryKey: ["products"] });
+  invalidateAfterWrite(queryClient, { queryKey: ["products"] });
   void queryClient.invalidateQueries({ queryKey: ["inventory-movements"] });
   void queryClient.invalidateQueries({ queryKey: ["dashboard"] });
   invalidateAfterWrite(queryClient, { queryKey: PRODUCT_STOCK_QUERY_KEY });
