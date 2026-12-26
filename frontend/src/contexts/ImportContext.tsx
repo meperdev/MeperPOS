@@ -22,13 +22,15 @@ export function ImportProvider({ children }: { children: ReactNode }) {
     readOrganizationScope,
     () => null,
   );
-  const scope = user
-    ? [user.id, user.organizationId, user.role === "SUPER_ADMIN" ? selected : null].join(":")
-    : null;
+  const isSuperAdmin = user?.role === "SUPER_ADMIN";
+  const scopeFor = (selection: string | null) =>
+    user ? [user.id, user.organizationId, isSuperAdmin ? selection : null].join(":") : null;
+  const scope = scopeFor(selected);
   const previous = useRef(scope);
   const job = useImport({
     mode: "full",
-    readScope: user?.role === "SUPER_ADMIN" ? readOrganizationScope : undefined,
+    // Disable the old observer on the first signed-out render, before reset runs.
+    readScope: () => (isSuperAdmin ? scopeFor(readOrganizationScope()) : scope),
   });
 
   useLayoutEffect(() => {
