@@ -6,7 +6,6 @@ import {
   IsEnum,
   IsOptional,
   IsUUID,
-  IsNotEmpty,
   MaxLength,
 } from 'class-validator';
 import {
@@ -104,27 +103,6 @@ export class ChangePasswordDto {
   @IsString()
   @MaxLength(PASSWORD_MAX_LENGTH)
   currentPassword: string;
-
-  @ApiProperty({
-    example: 'correct-horse-battery-staple',
-    description:
-      'New password (min 10 chars, must not be a commonly breached password)',
-    minLength: 10,
-    maxLength: 128,
-  })
-  @IsString()
-  @IsValidPassword()
-  newPassword: string;
-}
-
-export class AdminResetPasswordDto {
-  @ApiProperty({
-    example: '550e8400-e29b-41d4-a716-446655440000',
-    description: 'UUID of the target user whose password will be reset',
-  })
-  @IsString()
-  @IsUUID()
-  userId: string;
 
   @ApiProperty({
     example: 'correct-horse-battery-staple',
