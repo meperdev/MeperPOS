@@ -14,6 +14,10 @@ import {
 import { plainToInstance } from 'class-transformer';
 import { validateSync } from 'class-validator';
 import type { RequestUser } from '../common/interfaces/request-user.interface';
+import {
+  CacheService,
+  reportCachePrefix,
+} from '../common/services/cache.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { allocatePeriodInstallment } from './payroll-allocation';
 import { writePayrollCompletionExpense } from './payroll-completed-expense-writer';
@@ -33,7 +37,10 @@ import { hasEffectiveRole } from '../common/guards/role-hierarchy';
 
 @Injectable()
 export class PayrollPeriodInstallmentsService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly cache: CacheService,
+  ) {}
 
   async create(
     input: unknown,
@@ -63,6 +70,7 @@ export class PayrollPeriodInstallmentsService {
     )
       throw new BadRequestException('Datos de abono inválidos');
 
+    let expenseCreated = false;
     const transaction = this.prisma.$transaction(async (tx) => {
       // All payroll mutations must acquire the employee before the obligation.
       // Inactive employees may still receive payments for existing obligations.
@@ -199,7 +207,7 @@ export class PayrollPeriodInstallmentsService {
       // status and no expense. The expense is written before the status it
       // belongs to, while this transaction still holds the obligation lock.
       if (result.status === 'completed')
-        await this.writeCompletionExpense(
+        expenseCreated = await this.writeCompletionExpense(
           tx,
           {
             organizationId,
@@ -252,7 +260,11 @@ export class PayrollPeriodInstallmentsService {
         status,
       };
     });
-    return transaction.catch(throwPayrollTransactionError);
+    const response = await transaction.catch(throwPayrollTransactionError);
+    // Only a committed expense changes the financial overview.
+    if (expenseCreated)
+      this.cache.clear(reportCachePrefix('financial', organizationId));
+    return response;
   }
 
   /**
@@ -279,7 +291,7 @@ export class PayrollPeriodInstallmentsService {
       obligationId: string;
     },
     facts: PayrollObligationCompletionFacts,
-  ): Promise<void> {
+  ): Promise<boolean> {
     let writesExpense: boolean;
     try {
       writesExpense =
@@ -296,6 +308,11 @@ export class PayrollPeriodInstallmentsService {
           scope.actor,
         )
       : undefined;
-    await writePayrollCompletionExpense(tx, { ...scope, category, facts });
+    const outcome = await writePayrollCompletionExpense(tx, {
+      ...scope,
+      category,
+      facts,
+    });
+    return outcome.kind === 'created';
   }
 }

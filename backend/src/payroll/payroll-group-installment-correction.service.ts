@@ -15,6 +15,10 @@ import { plainToInstance } from 'class-transformer';
 import { validateSync } from 'class-validator';
 import type { RequestUser } from '../common/interfaces/request-user.interface';
 import { formatDateInBogota } from '../common/utils/bogota-date';
+import {
+  CacheService,
+  reportCachePrefix,
+} from '../common/services/cache.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { writePayrollCompletionExpense } from './payroll-completed-expense-writer';
 import { resolvePayrollExpenseCategoryWithin } from './payroll-expense-category.service';
@@ -67,7 +71,10 @@ type EffectiveApplication = {
  */
 @Injectable()
 export class PayrollGroupInstallmentCorrectionService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly cache: CacheService,
+  ) {}
 
   async correct(
     input: unknown,
@@ -103,6 +110,7 @@ export class PayrollGroupInstallmentCorrectionService {
       employeeId: dto.employeeId,
     };
 
+    let expenseCreated = false;
     const transaction = this.prisma.$transaction(async (tx) => {
       // S5: a correction introduces no new cash date, so the day this correction is
       // made is the completion day of a payment it may complete. It is read once, in
@@ -240,7 +248,7 @@ export class PayrollGroupInstallmentCorrectionService {
       // choice is applied inside this transaction before any money write, so an
       // over-limit or inconsistent completion fails with nothing to roll back.
       if (plan.status === 'completed')
-        await this.writeCompletionExpense(
+        expenseCreated = await this.writeCompletionExpense(
           tx,
           { ...scope, actor },
           {
@@ -368,7 +376,11 @@ export class PayrollGroupInstallmentCorrectionService {
         status,
       };
     });
-    return transaction.catch(throwPayrollTransactionError);
+    const response = await transaction.catch(throwPayrollTransactionError);
+    // Only a committed expense changes the financial overview.
+    if (expenseCreated)
+      this.cache.clear(reportCachePrefix('financial', organizationId));
+    return response;
   }
 
   // Employee first: deactivation and every payroll writer take this same row
@@ -597,7 +609,7 @@ export class PayrollGroupInstallmentCorrectionService {
     tx: Prisma.TransactionClient,
     scope: ObligationScope & { actor: RequestUser },
     facts: PayrollObligationCompletionFacts,
-  ): Promise<void> {
+  ): Promise<boolean> {
     let writesExpense: boolean;
     try {
       writesExpense =
@@ -614,7 +626,7 @@ export class PayrollGroupInstallmentCorrectionService {
           scope.actor,
         )
       : undefined;
-    await writePayrollCompletionExpense(tx, {
+    const outcome = await writePayrollCompletionExpense(tx, {
       organizationId: scope.organizationId,
       actor: scope.actor,
       employeeId: scope.employeeId,
@@ -622,6 +634,7 @@ export class PayrollGroupInstallmentCorrectionService {
       category,
       facts,
     });
+    return outcome.kind === 'created';
   }
 }
 

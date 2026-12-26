@@ -1,4 +1,5 @@
 import { Module } from '@nestjs/common';
+import { CacheModule } from '../common/cache.module';
 import { OrganizationRequiredGuard } from '../common/guards/organization-required.guard';
 import { OrganizationStatusGuard } from '../common/guards/organization-status.guard';
 import { PrismaModule } from '../prisma/prisma.module';
@@ -23,7 +24,7 @@ import { PayrollReplacementPaymentService } from './payroll-replacement-payment.
 // reached through the transaction-scoped resolver and the planner through the
 // expense writer. Real PostgreSQL concurrency and rollback proof is still pending.
 @Module({
-  imports: [PrismaModule],
+  imports: [PrismaModule, CacheModule],
   controllers: [EmployeesController, PayrollController],
   providers: [
     EmployeesService,
