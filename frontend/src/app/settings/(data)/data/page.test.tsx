@@ -185,17 +185,24 @@ describe("ImportDataSettingsPage", () => {
     expect(screen.getByText("Documento invalido")).toBeInTheDocument();
   });
 
-  it("allows another import when the tracked job can no longer be found", () => {
-    const result = makeImportResult(makeFullStatus({ status: "PROCESSING" }));
-    useImportMock.mockReturnValue({
-      ...result,
-      jobMissing: true,
-    });
-    render(<ImportDataSettingsPage />);
-    expect(screen.getByText("Importación no encontrada")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: /Nueva importación/i }));
-    expect(result.reset).toHaveBeenCalledOnce();
-  });
+  it.each([undefined, makeFullStatus({ status: "PROCESSING" })])(
+    "allows another import after a 404 with or without an earlier status (%#)",
+    (previous) => {
+      const result = makeImportResult(previous);
+      useImportMock.mockReturnValue({
+        ...result,
+        startData: { jobId: "job-1", totalRows: 20 },
+        jobMissing: true,
+        statusQuery: { data: previous, isLoading: false, isError: true },
+      });
+      render(<ImportDataSettingsPage />);
+      expect(screen.getByText("Importación no encontrada")).toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: "Reintentar" })).toBeNull();
+      expect(screen.queryByText(/Procesados:|Importados:|Ninguna hoja reconocida/)).toBeNull();
+      fireEvent.click(screen.getByRole("button", { name: /Nueva importación/i }));
+      expect(result.reset).toHaveBeenCalledOnce();
+    },
+  );
 
   it("prevents resetting the job during a row retry", () => {
     const result = makeImportResult(makeFullStatus());
@@ -401,8 +408,11 @@ describe("ImportDataSettingsPage", () => {
     expect(screen.queryByText("Analizando archivo")).toBeNull();
     expect(screen.queryByText("Procesados: 0")).toBeNull();
 
+    expect(screen.queryByRole("button", { name: /Nueva importación/i })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Reintentar" }));
     expect(refetch).toHaveBeenCalledTimes(1);
+    expect(result.reset).not.toHaveBeenCalled();
+    expect(result.startImport.mutateAsync).not.toHaveBeenCalled();
   });
 
   it("lists the exports as divided rows, not boxes inside the card", () => {
