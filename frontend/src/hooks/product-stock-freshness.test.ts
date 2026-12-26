@@ -39,16 +39,12 @@ function mutation<V>(
 const items = [{ productId: "p-1", quantity: 3, discountAmount: 0 }];
 const sale = mutation(useCreateSale, { items });
 
-const salesAndTransfers = [
+const stockChanges = [
   ["a sale", sale],
   ["a sale cancellation", mutation(useUpdateSaleStatus, { id: "s-1", status: "CANCELLED" })],
   ["a transfer dispatch", mutation(useCreateTransfer, { fromLocationId: "site-a", toLocationId: "site-b", items })],
   ["a transfer receipt", mutation(useReceiveTransfer, { id: "t-1" })],
   ["a transfer cancellation", mutation(useCancelTransfer, { id: "t-1", reason: "Error" })],
-] as const;
-
-const stockChanges = [
-  ...salesAndTransfers,
   ["a purchase order receipt", mutation(useReceivePurchaseOrder, { id: "po-1", items: [] })],
   ["a loan initiation", mutation(useCreatePosLoan, { customerId: "c-1", reason: "Venta", items })],
   ["a loan completion", mutation(useCompletePosLoan, { id: "l-1" })],
@@ -102,8 +98,8 @@ beforeEach(() => {
 afterEach(cleanup);
 
 describe("product list freshness", () => {
-  it.each(salesAndTransfers)(
-    "discards a pending first load and a closed list's refetch after %s",
+  it.each(stockChanges)(
+    "discards pending first loads and a closed list's refetch after %s",
     async (_name, useRun) => {
       const pending: (() => void)[] = [];
       let hold = false;
@@ -129,19 +125,26 @@ describe("product list freshness", () => {
       act(() => {
         void view.result.current.list.refetch();
       });
+      view.rerender("leche"); // Leave this list before its first response.
       view.rerender("pan");
-      expect(pending).toHaveLength(2);
+      expect(pending).toHaveLength(3);
 
       hold = false;
       await act(() => view.result.current.run());
       await act(async () => pending.forEach((release) => release()));
       await waitFor(() => expect(shown()).toBe(2));
-      expect(api.get).toHaveBeenCalledTimes(4);
+      expect(api.get).toHaveBeenCalledTimes(5);
       expect(api.get).toHaveBeenLastCalledWith("/products", { search: "pan" });
+
+      view.rerender("leche");
+      await waitFor(() => expect(view.result.current.list.isPlaceholderData).toBe(false));
+      expect(shown()).toBe(2);
+      expect(api.get).toHaveBeenCalledTimes(6);
+      expect(api.get).toHaveBeenLastCalledWith("/products", { search: "leche" });
 
       view.rerender("");
       await waitFor(() => expect(shown()).toBe(2));
-      expect(api.get).toHaveBeenCalledTimes(5);
+      expect(api.get).toHaveBeenCalledTimes(7);
       expect(api.get).toHaveBeenLastCalledWith("/products", { search: "" });
     },
   );
