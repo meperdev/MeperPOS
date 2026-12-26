@@ -1,8 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, render, renderHook, waitFor } from "@testing-library/react";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { QueryClient, QueryClientProvider, useMutation, useMutationState } from "@tanstack/react-query";
 import { createElement, type ReactNode } from "react";
 import { api } from "@/lib/api";
+import { applyOrganizationScope, readOrganizationScope } from "@/lib/organizationScope";
 import type {
   ImportFullJobStatus,
   ImportSheetStatus,
@@ -14,7 +15,7 @@ import { useProducts } from "./useProducts";
 import { ImportProvider, useFullImport } from "@/contexts/ImportContext";
 
 const auth = vi.hoisted(() => ({
-  user: { id: "u", organizationId: "a" } as { id: string; organizationId: string } | null,
+  user: { id: "u", organizationId: "a" } as { id: string; organizationId: string; role?: string } | null,
 }));
 vi.mock("@/contexts/AuthContext", () => ({ useAuth: () => auth }));
 
@@ -132,6 +133,7 @@ describe("useImport", () => {
         { wrapper },
       );
       return {
+        client,
         wrapper,
         list,
         products,
@@ -216,6 +218,83 @@ describe("useImport", () => {
         expect(job.result.current.jobMissing).toBe(true);
       } finally {
         vi.useRealTimers();
+      }
+    });
+
+    it("removes the old import from cache when a SuperAdmin switches organizations", async () => {
+      const app = setup();
+      const user = auth.user;
+      const initialScope = readOrganizationScope();
+      auth.user = { id: "admin", organizationId: "home", role: "SUPER_ADMIN" };
+      applyOrganizationScope(app.client, "a");
+      const job = renderHook(() => useFullImport(), { wrapper: app.session });
+      try {
+        app.setStatus(makeFullStatus({ status: "PROCESSING" }));
+        await act(async () => {
+          await job.result.current.startImport.mutateAsync(new File([], "data.xlsx"));
+        });
+        await waitFor(() => expect(job.result.current.statusQuery.data?.status).toBe("PROCESSING"));
+        const key = ["imports", "full", "job-1"];
+        expect(app.client.getQueryData(key)).toBeDefined();
+        expect(apiMock.get).toHaveBeenCalledTimes(1);
+
+        let release!: () => void;
+        apiMock.get.mockImplementationOnce(() => new Promise((resolve) => {
+          release = () => resolve({ data: makeFullStatus() });
+        }));
+        act(() => { void job.result.current.statusQuery.refetch(); });
+        expect(apiMock.get).toHaveBeenCalledTimes(2);
+        await act(async () => {
+          expect(applyOrganizationScope(app.client, "b")).toBe(true);
+        });
+        await act(async () => release());
+        expect(readOrganizationScope()).toBe("b");
+        expect(job.result.current.jobId).toBeNull();
+        expect(job.result.current.statusQuery.data).toBeUndefined();
+        expect(app.client.getQueryData(key)).toBeUndefined();
+        expect(app.client.getQueryState(key)).toBeUndefined();
+        expect(apiMock.get).toHaveBeenCalledTimes(2);
+      } finally {
+        job.unmount();
+        applyOrganizationScope(app.client, initialScope);
+        auth.user = user;
+      }
+    });
+
+    it("forgets uploads and row retries on scope change, but keeps unrelated operations", async () => {
+      const app = setup();
+      const user = auth.user;
+      const initialScope = readOrganizationScope();
+      auth.user = { id: "admin", organizationId: "home", role: "SUPER_ADMIN" };
+      applyOrganizationScope(app.client, "a");
+      const view = renderHook(() => ({
+        job: useFullImport(),
+        other: useMutation({ mutationKey: ["other"], mutationFn: async () => "unrelated" }),
+        results: useMutationState({ select: (mutation) => mutation.state.data }),
+      }), { wrapper: app.session });
+      try {
+        await act(async () => {
+          await view.result.current.other.mutateAsync();
+          await view.result.current.job.startImport.mutateAsync(new File([], "products.xlsx"));
+        });
+        await waitFor(() => expect(view.result.current.job.statusQuery.data).toBeDefined());
+        await act(async () => {
+          await view.result.current.job.retryRow.mutateAsync({
+            sheetId: "productos", rowIndex: 5, correctedData: { salePrice: 2 },
+          });
+        });
+        await waitFor(() => expect(view.result.current.results).toEqual([
+          "unrelated", makeStart(), makeFullStatus(),
+        ]));
+        act(() => { applyOrganizationScope(app.client, "b"); });
+        await waitFor(() => expect(view.result.current.results).toEqual(["unrelated"]));
+        expect(view.result.current.job.startImport.variables).toBeUndefined();
+        expect(view.result.current.job.retryRow.variables).toBeUndefined();
+        expect(view.result.current.other.data).toBe("unrelated");
+      } finally {
+        view.unmount();
+        applyOrganizationScope(app.client, initialScope);
+        auth.user = user;
       }
     });
 

@@ -26,7 +26,10 @@ export function ImportProvider({ children }: { children: ReactNode }) {
     ? [user.id, user.organizationId, user.role === "SUPER_ADMIN" ? selected : null].join(":")
     : null;
   const previous = useRef(scope);
-  const job = useImport({ mode: "full" });
+  const job = useImport({
+    mode: "full",
+    readScope: user?.role === "SUPER_ADMIN" ? readOrganizationScope : undefined,
+  });
 
   useLayoutEffect(() => {
     if (previous.current !== scope) {

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { isAxiosError } from "axios";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
@@ -35,22 +35,27 @@ export type RetryRowPayload = {
  * folded into the multi-sheet importer, which now lives under `/settings`).
  */
 export function useImport<TMode extends ImportMode = "products">(
-  options: { mode?: TMode } = {},
+  options: { mode?: TMode; readScope?: () => string | null } = {},
 ) {
   const mode: ImportMode = options.mode ?? "products";
   const isFull = mode === "full";
   const queryClient = useQueryClient();
-  const [startData, setStartData] = useState<ImportStartResponse | null>(null);
+  const [job, setJob] = useState<{
+    data: ImportStartResponse;
+    scope: string | null | undefined;
+  } | null>(null);
+  const startData = job?.data ?? null;
   const jobId = startData?.jobId ?? null;
   // Resetting a mutation does not stop a late onSuccess from running.
   const generation = useRef(0);
 
   const startUrl = isFull ? "/imports/full" : "/imports/products";
   const templateUrl = isFull ? "/imports/full-template" : "/imports/products/template";
-  const statusQueryKey = ["imports", isFull ? "full" : "products", jobId];
+  const statusQueryKey = useMemo(() => ["imports", mode, jobId], [mode, jobId]);
 
   const startImport = useMutation({
-    onMutate: () => generation.current,
+    mutationKey: ["imports", mode, "start"],
+    onMutate: () => ({ generation: generation.current, scope: options.readScope?.() }),
     mutationFn: (file: File) => {
       const formData = new FormData();
       formData.append("file", file);
@@ -60,7 +65,9 @@ export function useImport<TMode extends ImportMode = "products">(
         .then((res) => res.data);
     },
     onSuccess: (data, _file, started) => {
-      if (started === generation.current) setStartData(data);
+      if (started?.generation === generation.current) {
+        setJob({ data, scope: started.scope });
+      }
     },
   });
 
@@ -70,7 +77,9 @@ export function useImport<TMode extends ImportMode = "products">(
       api
         .get<ImportJobStatus | ImportFullJobStatus>(`/imports/${jobId}/status`)
         .then((res) => res.data),
-    enabled: !!jobId,
+    // The SuperAdmin switch resets active queries before React sees the new
+    // scope. Check the job's original scope at refetch time, not just on render.
+    enabled: () => !!jobId && job?.scope === options.readScope?.(),
     refetchInterval: (query) => {
       if (isMissingJob(query.state.error)) return false;
       const status = query.state.data?.status;
@@ -98,6 +107,7 @@ export function useImport<TMode extends ImportMode = "products">(
   }, [queryClient, jobId, importedProducts]);
 
   const retryRow = useMutation({
+    mutationKey: ["imports", mode, "retry-row"],
     onMutate: () => generation.current,
     mutationFn: (payload: RetryRowPayload) => {
       if (!jobId) {
@@ -122,15 +132,26 @@ export function useImport<TMode extends ImportMode = "products">(
     mutationFn: () => api.downloadData(templateUrl),
   });
 
-  const reset = () => {
-    if (jobId) {
-      queryClient.removeQueries({ queryKey: statusQueryKey });
-    }
+  // Removing the query in reset() would let the still-mounted observer
+  // recreate the old entry before switching to the idle key.
+  useEffect(() => {
+    if (!jobId) return;
+    return () => {
+      queryClient.removeQueries({ queryKey: statusQueryKey, exact: true });
+    };
+  }, [jobId, queryClient, statusQueryKey]);
 
+  const reset = () => {
     generation.current += 1;
-    setStartData(null);
+    setJob(null);
     startImport.reset();
     retryRow.reset();
+
+    // reset() detaches the observers but retains files and row data in memory.
+    const mutations = queryClient.getMutationCache();
+    for (const mutation of mutations.findAll({ mutationKey: ["imports", mode] })) {
+      mutations.remove(mutation);
+    }
   };
 
   return {
