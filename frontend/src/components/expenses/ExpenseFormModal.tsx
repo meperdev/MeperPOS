@@ -294,7 +294,9 @@ export function ExpenseFormModal({ isOpen, onClose, expense }: Props) {
     } catch (err) {
       toast.error(getApiErrorMessage(err, "No se pudo guardar el gasto"));
     } finally {
-      if (saved) invalidateExpenseData(queryClient);
+      if (saved) {
+        invalidateExpenseData(queryClient, expense ? "update" : "create");
+      }
       setIsBusy(false);
       setSubmitStep("saving");
     }

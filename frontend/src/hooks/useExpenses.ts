@@ -3,6 +3,7 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
 import { invalidateAfterWrite } from "./invalidateAfterWrite";
+import { CASH_FLOW_FILTERS, ECONOMIC_OVERVIEW_FILTERS } from "./useReports";
 import type {
   Expense,
   ExpenseAuditEntry,
@@ -43,14 +44,30 @@ export interface ExpenseTaxonomyPayload {
 }
 
 /**
+ * The financial reports each write moves: the overview adds up the totals of
+ * active expenses by date, cash adds up payments (deleted expenses included).
+ */
+const REPORTS_CHANGED_BY = {
+  create: [ECONOMIC_OVERVIEW_FILTERS, CASH_FLOW_FILTERS],
+  update: [ECONOMIC_OVERVIEW_FILTERS],
+  delete: [ECONOMIC_OVERVIEW_FILTERS],
+  payment: [CASH_FLOW_FILTERS],
+};
+
+/**
  * The `expenses` prefix covers all list pages, monthly summaries and history.
  * Chained saves refresh those queries and the taxonomy once at the end.
+ * `write` names the change to expense money, if any.
  */
 export function invalidateExpenseData(
   queryClient: ReturnType<typeof useQueryClient>,
+  write?: keyof typeof REPORTS_CHANGED_BY,
 ) {
   invalidateAfterWrite(queryClient, { queryKey: ["expense-groups"] });
   invalidateAfterWrite(queryClient, { queryKey: ["expenses"] });
+  for (const filters of write ? REPORTS_CHANGED_BY[write] : []) {
+    invalidateAfterWrite(queryClient, filters);
+  }
 }
 
 export interface ExpenseMutationOptions {
@@ -122,7 +139,7 @@ export function useCreateExpense({
     mutationFn: (data: CreateExpensePayload) =>
       api.post<Expense>("/expenses", data).then((res) => res.data),
     onSuccess: () => {
-      if (invalidate) invalidateExpenseData(queryClient);
+      if (invalidate) invalidateExpenseData(queryClient, "create");
     },
   });
 }
@@ -135,7 +152,7 @@ export function useUpdateExpense({
     mutationFn: ({ id, data }: { id: string; data: UpdateExpensePayload }) =>
       api.patch<Expense>(`/expenses/${id}`, data).then((res) => res.data),
     onSuccess: () => {
-      if (invalidate) invalidateExpenseData(queryClient);
+      if (invalidate) invalidateExpenseData(queryClient, "update");
     },
   });
 }
@@ -146,7 +163,7 @@ export function useDeleteExpense() {
     mutationFn: (id: string) =>
       api.delete<Expense>(`/expenses/${id}`).then((res) => res.data),
     onSuccess: () => {
-      invalidateExpenseData(queryClient);
+      invalidateExpenseData(queryClient, "delete");
     },
   });
 }
@@ -163,7 +180,7 @@ export function useAddExpensePayment() {
     }) =>
       api.post<Expense>(`/expenses/${id}/payments`, data).then((res) => res.data),
     onSuccess: () => {
-      invalidateExpenseData(queryClient);
+      invalidateExpenseData(queryClient, "payment");
     },
   });
 }
@@ -174,7 +191,7 @@ export function useDuplicateExpense() {
     mutationFn: (id: string) =>
       api.post<Expense>(`/expenses/${id}/duplicate`).then((res) => res.data),
     onSuccess: () => {
-      invalidateExpenseData(queryClient);
+      invalidateExpenseData(queryClient, "create");
     },
   });
 }
