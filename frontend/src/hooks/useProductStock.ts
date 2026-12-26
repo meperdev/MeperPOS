@@ -3,6 +3,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
 import type { LocationType, Product } from "@/types";
+import { invalidateAfterWrite } from "./invalidateAfterWrite";
 
 /**
  * T22 — per-site inventory read and adjustment.
@@ -92,11 +93,11 @@ export function useAdjustProductStock() {
   return useMutation({
     mutationFn: (payload: StockAdjustmentPayload) => adjustStockRequest(payload),
     onSuccess: (_result, variables) => {
-      void queryClient.invalidateQueries({ queryKey: ["products"] });
-      void queryClient.invalidateQueries({
+      invalidateAfterWrite(queryClient, { queryKey: ["products"] });
+      invalidateAfterWrite(queryClient, {
         queryKey: ["product", variables.productId],
       });
-      void queryClient.invalidateQueries({
+      invalidateAfterWrite(queryClient, {
         queryKey: productStockQueryKey(variables.productId),
       });
     },
