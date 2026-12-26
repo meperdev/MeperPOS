@@ -10,10 +10,14 @@ S4. «Seguir hasta que termine en la misma sesión» — «Mantener el seguimien
 
 ## Tasks
 - [x] T1 S3 — inline, done: controller dispatch and missing-row handling. Commits 5861e0b and 8b7b53d.
-- [ ] T2 S1 S2 S4 — inline, in progress: session-bound completion and retry freshness. Commit pending.
+- [ ] T2 S1 S2 S4 — inline, partial: 31469aa. S1/S2 and S4 as worded passed; SuperAdmin cache teardown failed. One-run verification limit reached.
 
 ## Log
 L1. si cobtinua
 L2. 2026-12-26: «Incluir el controlador y su prueba aislada (recomendado)»; «Seguir hasta que termine en la misma sesión».
 L3. The product-only service returns a promise. A rejected lookup may bypass the multi-sheet fallback. The current importer stops observing status on unmount. No live backend, database or private configuration.
 L4. Backend slice f66d083..8b7b53d (112 net diff lines, 118 authored): 5861e0b (high, high_risk, superseded before review) fixed the async miss but confused resolved rows with missing jobs. 8b7b53d preserves the row error. Both failures reproduced. Controller 12/12, isolated probes 10/10, lint:ci 0 errors after formatting correction. Combined review high/high_risk granted, approved review-e1a5155eb037bbdb. R3-001 suggests further lookup error and argument assertions. Separate frontend slice starts at 8b7b53d.
+L5. Frontend slice 8b7b53d..31469aa (384 authored, 502 cumulative): terminal and retry lists, page navigation and logout failures reproduced. Hook/page 28/28; frontend 2478/2478 (60.56 s), tsc and build passed; lint passed after correcting test wrappers, two existing warnings. High/high_risk review granted, approved review-a8625ff1ff0d98e6. Follow-ups: first non-404 status failure may stall, product-only coverage, partial rows on job loss.
+L6. Independent verifier ran the same 28 tests successfully. Additional probes timed out after 30 s and the background evidence was unavailable after scratch removal. No independent verdict on S1/S2/S4. Do not retry automatically. Remaining cases: terminal/retry counts with delayed status and lists, single poll chain on navigation, logout and organization scope with real auth and mocked network. No browser or live backend.
+L7. 2026-12-26: «Sí, verificar solo lo pendiente (recomendado)» — «Un intento acotado sobre 31469aa para confirmar actualización, reintentos y navegación con la sesión real del frontend y API simulada, sin base de datos.»
+L8. Independent probes on 31469aa: Vitest exit 1, 14/15 (12.46 s), real AuthProvider, QueryClient, ImportProvider and import page with mocked API/router/toast. S1/S2 passed including late status and closed lists. S4 one polling chain and logout cleanup passed. SuperAdmin scope change left one import cache entry with data even though visible state cleared and polling stopped; storage check not reached. Old-job status reads during transition: 1 logout, 2 organization or SuperAdmin switch. Cause not established. No further run or corrective edits authorized by L7. First non-404 status failure and browser/live server checks unverified.
