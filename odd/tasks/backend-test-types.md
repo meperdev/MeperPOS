@@ -8,7 +8,7 @@ S2. «corregir los mocks, firmas y tipos desactualizados antes de la próxima en
 S3. «COntinua»
 
 ## Tasks
-- [ ] T1 S1 S2 S3 — worker: align the seven mock-only service, DTO and controller specs (19 diagnostics). Commit pending.
+- [x] T1 S1 S2 S3 — worker: align the seven mock-only service, DTO and controller specs (19 diagnostics). Commit 16b0b96f.
 - [ ] T2 S1 S2 S3 — worker: align the four Prisma-backed admin, customer, user and golden specs (5 diagnostics). Commit pending.
 - [ ] T3 S1 S2 S3 — worker: align session and cookie checks in four auth specs (19 diagnostics). Commit pending.
 - [ ] T4 S1 S2 S3 — inline: recheck compilation, lint and runnable isolated specs; record DB exclusions. Commit pending.
@@ -17,3 +17,4 @@ S3. «COntinua»
 L1. perfecto, continua
 L2. COntinua
 L3. Baseline 35ff0c48: compiler errors match all 43 earlier diagnostics. Seven isolated non-auth specs plus the auth TTL spec can run with mock-only Jest. Seven database-backed suites remain type-check only.
+L3. 19 diagnostics in seven isolated specs. Used typed cell reads, Nest DTO metatypes, actual product handler types and complete mocks. 184/184 focused Jest tests, combined tsc and Nest build passed.

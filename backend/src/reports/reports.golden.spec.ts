@@ -40,6 +40,11 @@ interface OrgsManifest {
   orgs: Array<{ slug: string }>;
 }
 
+interface CashFlowOutput {
+  collections?: { byPaymentMethod?: unknown };
+  expensePayments?: { byPaymentMethod?: unknown };
+}
+
 interface GoldenFile {
   _comment?: string;
   orgSlug: string;
@@ -89,10 +94,9 @@ function withSortedMethodGroups(key: string, output: unknown): unknown {
   }
   const cashflow =
     key === 'economicCash'
-      ? (output as { collections?: { byPaymentMethod?: unknown } })
+      ? (output as CashFlowOutput)
       : key === 'economicExport'
-        ? (output as { cash?: { collections?: { byPaymentMethod?: unknown } } })
-            .cash
+        ? (output as { cash?: CashFlowOutput }).cash
         : undefined;
   const byPaymentMethod = cashflow?.collections?.byPaymentMethod;
   if (!isMethodGroupArray(byPaymentMethod)) return output;
@@ -106,14 +110,12 @@ function withSortedMethodGroups(key: string, output: unknown): unknown {
   // `expensePayments` merges expense payments with payroll cash and returns, and
   // the service reads them without an ORDER BY, so its group order is unspecified
   // by contract. The golden compares the numbers, never the row order.
-  const expenseGroups = (
-    sorted as { expensePayments?: { byPaymentMethod?: unknown } }
-  ).expensePayments?.byPaymentMethod;
+  const expenseGroups = sorted.expensePayments?.byPaymentMethod;
   const normalized = isMethodGroupArray(expenseGroups)
     ? {
         ...sorted,
         expensePayments: {
-          ...(sorted as { expensePayments: object }).expensePayments,
+          ...sorted.expensePayments,
           byPaymentMethod: sortMethodGroups(expenseGroups),
         },
       }
