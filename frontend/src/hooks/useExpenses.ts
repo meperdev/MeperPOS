@@ -2,6 +2,7 @@
 
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
+import { invalidateAfterWrite } from "./invalidateAfterWrite";
 import type {
   Expense,
   ExpenseAuditEntry,
@@ -48,8 +49,8 @@ export interface ExpenseTaxonomyPayload {
 export function invalidateExpenseData(
   queryClient: ReturnType<typeof useQueryClient>,
 ) {
-  void queryClient.invalidateQueries({ queryKey: ["expense-groups"] });
-  void queryClient.invalidateQueries({ queryKey: ["expenses"] });
+  invalidateAfterWrite(queryClient, { queryKey: ["expense-groups"] });
+  invalidateAfterWrite(queryClient, { queryKey: ["expenses"] });
 }
 
 export interface ExpenseMutationOptions {
