@@ -449,6 +449,117 @@ describe('ReportsController site authorization', () => {
     );
   });
 
+  it('loads only four counters for summary, keeping the full report separately cached', async () => {
+    const prisma = createPrismaMock();
+    prime(prisma);
+    prisma.sale.count.mockResolvedValue(8);
+    prisma.product.count.mockResolvedValue(5);
+    prisma.customer.count.mockResolvedValue(3);
+    prisma.$queryRaw.mockResolvedValue([{ count: 2n }]);
+    const cache = new CacheService();
+    const reports = new ReportsController(
+      new ReportsService(prisma as never, cache),
+      locationsMock as never,
+    );
+    locationsMock.findAccessible.mockResolvedValue({ id: SITE });
+    const read = (view?: string) =>
+      reports.getDashboard(mockUser, START, END, 'requested-site', view);
+    const counts = {
+      totalSales: 8,
+      totalProducts: 5,
+      totalCustomers: 3,
+      lowStockProducts: 2,
+    };
+
+    const summary = await read('summary');
+    expect(locationsMock.findAccessible).toHaveBeenCalledWith(
+      mockUser,
+      'requested-site',
+    );
+    expect(whereOf(prisma.sale.count)).toEqual({
+      organizationId: 'org-1',
+      originSite: { locationId: SITE },
+      status: 'COMPLETED',
+      createdAt: {
+        gte: new Date('2026-03-01T05:00:00.000Z'),
+        lte: new Date('2026-04-01T04:59:59.999Z'),
+      },
+    });
+    for (const count of [prisma.product.count, prisma.customer.count]) {
+      expect(whereOf(count)).toEqual({ organizationId: 'org-1', active: true });
+    }
+    expect(prisma.$queryRaw).toHaveBeenCalledWith(expect.anything(), 'org-1');
+    expect(summary).toEqual(counts);
+    await expect(read('summary')).resolves.toEqual(counts);
+    expect(prisma.sale.count).toHaveBeenCalledTimes(1);
+    expect(prisma.product.count).toHaveBeenCalledTimes(1);
+    expect(prisma.customer.count).toHaveBeenCalledTimes(1);
+    expect(prisma.$queryRaw).toHaveBeenCalledTimes(1);
+    expect(prisma.sale.aggregate).not.toHaveBeenCalled();
+    expect(prisma.sale.findMany).not.toHaveBeenCalled();
+
+    const full = await read();
+    expect(full).toEqual({
+      ...counts,
+      totalRevenue: 0,
+      recentSales: [],
+      trends: { totalSales: 0, totalRevenue: 0, totalCustomers: 0 },
+      previousPeriod: { revenue: 0, sales: 8 },
+      appliedRange: {
+        startDate: START,
+        endDate: END,
+        timezone: 'America/Bogota',
+      },
+      comparisonRange: {
+        startDate: '2026-01-29',
+        endDate: '2026-02-28',
+        timezone: 'America/Bogota',
+      },
+    });
+    expect(prisma.sale.count).toHaveBeenCalledTimes(4);
+    expect(prisma.sale.aggregate).toHaveBeenCalledTimes(3);
+    expect(prisma.sale.findMany).toHaveBeenCalledTimes(1);
+    expect(prisma.customer.count).toHaveBeenCalledTimes(4);
+    expect(prisma.product.count).toHaveBeenCalledTimes(2);
+    expect(prisma.$queryRaw).toHaveBeenCalledTimes(2);
+
+    prisma.sale.count.mockResolvedValue(9);
+    await expect(read('unrecognized')).resolves.toEqual(full);
+    await expect(read('summary')).resolves.toEqual(counts);
+    cache.clear('dashboard:org-1:');
+    await expect(read('summary')).resolves.toEqual({
+      ...counts,
+      totalSales: 9,
+    });
+    await expect(read()).resolves.toMatchObject({ totalSales: 9 });
+  });
+
+  it.each([
+    ['summary:', undefined, undefined, undefined],
+    ['summary', ':', undefined, undefined],
+    ['summary', `${START}:${END}`, START, END],
+  ])(
+    'separates summary keys from accepted full date inputs %s, %s',
+    async (fullStart, fullEnd, start, end) => {
+      const prisma = createPrismaMock();
+      prime(prisma);
+      const cache = new CacheService();
+      const reports = new ReportsController(
+        new ReportsService(prisma as never, cache),
+        locationsMock as never,
+      );
+      const full = () => reports.getDashboard(mockUser, fullStart, fullEnd);
+      const summary = () =>
+        reports.getDashboard(mockUser, start, end, undefined, 'summary');
+
+      await full();
+      await expect(summary()).resolves.not.toHaveProperty('recentSales');
+      cache.clear('dashboard:org-1:');
+      await summary();
+      await expect(full()).resolves.toHaveProperty('recentSales', []);
+    },
+  );
+
   it('scopes the dashboard and user performance queries to the resolved site', async () => {
     locationsMock.findAccessible.mockResolvedValue({ id: SITE });
 
