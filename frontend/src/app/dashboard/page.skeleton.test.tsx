@@ -14,7 +14,8 @@ vi.mock("@/components/layout/DashboardLayout", () => ({
   DashboardLayout: ({ children }: { children: ReactNode }) => <>{children}</>,
 }));
 
-vi.mock("@/hooks/useReports", () => ({
+vi.mock("@/hooks/useReports", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/hooks/useReports")>()),
   useDashboard: () => useDashboardMock(),
 }));
 

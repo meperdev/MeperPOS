@@ -150,6 +150,73 @@ describe('ImportsController', () => {
       expect(importsServiceMock.retryImportRow).not.toHaveBeenCalled();
     });
 
+    it('retries a product row in the full job after an async lookup miss', async () => {
+      const row = {
+        rowIndex: 5,
+        sheetId: 'productos' as const,
+        correctedData: { name: 'Pan' },
+      };
+      const status = { jobId: 'full-job', importedCount: 1 };
+      importsServiceMock.retryImportRow.mockRejectedValueOnce(
+        new NotFoundException(),
+      );
+      importsServiceMock.getImportStatus.mockImplementationOnce(() => {
+        throw new NotFoundException();
+      });
+      multiSheetImportServiceMock.retryImportRow.mockResolvedValueOnce(status);
+
+      await expect(
+        controller.retryImportRow('full-job', row, cashierUser),
+      ).resolves.toBe(status);
+      expect(importsServiceMock.retryImportRow).toHaveBeenCalledWith(
+        'full-job',
+        'cashier-1',
+        row,
+      );
+      expect(multiSheetImportServiceMock.retryImportRow).toHaveBeenCalledTimes(
+        1,
+      );
+      expect(multiSheetImportServiceMock.retryImportRow).toHaveBeenCalledWith(
+        'full-job',
+        'cashier-1',
+        row,
+        OrgRole.CASHIER,
+      );
+    });
+
+    it('preserves the missing-row error of an existing product job', async () => {
+      const error = new NotFoundException(
+        'No se encontró un error pendiente para la fila indicada',
+      );
+      importsServiceMock.getImportStatus.mockReturnValueOnce({
+        jobId: 'product-job',
+      });
+      importsServiceMock.retryImportRow.mockRejectedValueOnce(error);
+
+      await expect(
+        controller.retryImportRow(
+          'product-job',
+          { rowIndex: 5, correctedData: { name: 'Pan' } },
+          cashierUser,
+        ),
+      ).rejects.toBe(error);
+      expect(multiSheetImportServiceMock.retryImportRow).not.toHaveBeenCalled();
+    });
+
+    it('does not retry a product service failure through a second importer', async () => {
+      const failure = new Error('Write failed');
+      importsServiceMock.retryImportRow.mockRejectedValueOnce(failure);
+
+      await expect(
+        controller.retryImportRow(
+          'product-job',
+          { rowIndex: 5, correctedData: { name: 'Pan' } },
+          cashierUser,
+        ),
+      ).rejects.toBe(failure);
+      expect(multiSheetImportServiceMock.retryImportRow).not.toHaveBeenCalled();
+    });
+
     it('routes an omitted sheetId (product-only) to the product service', async () => {
       importsServiceMock.retryImportRow.mockResolvedValue({
         jobId: 'product-job',

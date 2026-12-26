@@ -3,6 +3,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
 import type { LocationType, Product } from "@/types";
+import { invalidateAfterWrite } from "./invalidateAfterWrite";
 
 /**
  * T22 — per-site inventory read and adjustment.
@@ -40,9 +41,15 @@ export interface SiteStockAdjustmentResult {
   site: ProductSiteStock;
 }
 
+/**
+ * The prefix of every product's balances, for writes that move stock without
+ * naming each product they touched (a cancellation or a receipt only sends ids).
+ */
+export const PRODUCT_STOCK_QUERY_KEY = ["product-stock"] as const;
+
 /** Every surface that reads one product's site balances uses this key. */
 export const productStockQueryKey = (productId: string) =>
-  ["product-stock", productId] as const;
+  [...PRODUCT_STOCK_QUERY_KEY, productId] as const;
 
 function stockBySiteRequest(productId: string) {
   return api
@@ -86,11 +93,11 @@ export function useAdjustProductStock() {
   return useMutation({
     mutationFn: (payload: StockAdjustmentPayload) => adjustStockRequest(payload),
     onSuccess: (_result, variables) => {
-      void queryClient.invalidateQueries({ queryKey: ["products"] });
-      void queryClient.invalidateQueries({
+      invalidateAfterWrite(queryClient, { queryKey: ["products"] });
+      invalidateAfterWrite(queryClient, {
         queryKey: ["product", variables.productId],
       });
-      void queryClient.invalidateQueries({
+      invalidateAfterWrite(queryClient, {
         queryKey: productStockQueryKey(variables.productId),
       });
     },

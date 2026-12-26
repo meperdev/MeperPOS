@@ -15,22 +15,14 @@ const eslintConfig = defineConfig([
     },
   },
   // Lint baseline (trust stack Phase 1, see docs/bug-rule-log.md). When
-  // `npm run lint:ci` became a blocking CI step these three files already
-  // failed the React Compiler rules below (5 errors on master ca23465). Fixing
-  // them changes render behavior, so here only they report as warnings; every
-  // other file keeps them as errors. This block may only shrink: fix a file,
+  // `npm run lint:ci` became a blocking CI step, three files already failed the
+  // React Compiler rules (5 errors on master ca23465). Fixing them changes
+  // render behavior, so here only the one left reports as a warning; every
+  // other file keeps it as an error. This block may only shrink: fix a file,
   // delete its line, run `npm run lint:ci`. Never add a file to it.
   {
-    files: [
-      "src/app/inventory/page.tsx",
-      "src/app/pos/page.tsx",
-      "src/components/ui/ImageUpload.tsx",
-    ],
+    files: ["src/components/ui/ImageUpload.tsx"],
     rules: { "react-hooks/set-state-in-effect": "warn" },
-  },
-  {
-    files: ["src/app/pos/page.tsx"],
-    rules: { "react-hooks/refs": "warn" },
   },
   // Override default ignores of eslint-config-next.
   globalIgnores([

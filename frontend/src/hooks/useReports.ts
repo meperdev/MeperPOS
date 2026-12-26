@@ -1,6 +1,6 @@
 "use client";
 
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, type QueryFilters } from "@tanstack/react-query";
 import { api } from "@/lib/api";
 import type {
   AppliedRange,
@@ -70,6 +70,18 @@ export function useDashboard(
         .then((res) => res.data),
   });
 }
+
+/** Every range of the organization economics, without its cash and inventory siblings. */
+export const ECONOMIC_OVERVIEW_FILTERS: QueryFilters = {
+  queryKey: ["reports", "economic"],
+  predicate: ({ queryKey }) =>
+    queryKey[2] !== "cash" && queryKey[2] !== "inventory",
+};
+
+/** Every range of the organization cash flow. */
+export const CASH_FLOW_FILTERS: QueryFilters = {
+  queryKey: ["reports", "economic", "cash"],
+};
 
 /**
  * Organization economics: always the whole organization, because operating

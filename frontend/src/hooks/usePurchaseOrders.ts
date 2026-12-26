@@ -8,6 +8,8 @@ import type {
   PurchaseOrderStatusFilter,
   SkippedDuplicateItem,
 } from "@/types";
+import { invalidateAfterWrite } from "./invalidateAfterWrite";
+import { PRODUCT_STOCK_QUERY_KEY } from "./useProductStock";
 
 export interface PurchaseOrderFilters {
   page?: number;
@@ -213,7 +215,10 @@ export function useReceivePurchaseOrder() {
           items,
         })
         .then((res) => res.data),
-    onSuccess: (_data, vars) => invalidateAll(queryClient, vars.id),
+    onSuccess: (_data, vars) => {
+      invalidateAll(queryClient, vars.id);
+      invalidateAfterWrite(queryClient, { queryKey: PRODUCT_STOCK_QUERY_KEY });
+    },
   });
 }
 

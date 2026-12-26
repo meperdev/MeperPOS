@@ -4,6 +4,8 @@ import { useQuery, useMutation, useQueryClient, keepPreviousData } from "@tansta
 import { api, type PosRequestScope } from "@/lib/api";
 import { haptic } from "@/lib/haptics";
 import type { Sale, PaginatedResponse, CartItem, SaleFilters } from "@/types";
+import { invalidateAfterWrite } from "./invalidateAfterWrite";
+import { PRODUCT_STOCK_QUERY_KEY } from "./useProductStock";
 
 export function useSales(params?: SaleFilters) {
   return useQuery({
@@ -111,8 +113,9 @@ export function useCreateSale(
       // It lives here, not in the POS page, so every sale path feels the same.
       haptic("success");
       queryClient.invalidateQueries({ queryKey: ["sales"] });
-      queryClient.invalidateQueries({ queryKey: ["products"] });
+      invalidateAfterWrite(queryClient, { queryKey: ["products"] });
       queryClient.invalidateQueries({ queryKey: ["dashboard"] });
+      invalidateAfterWrite(queryClient, { queryKey: PRODUCT_STOCK_QUERY_KEY });
     },
   });
 }
@@ -125,7 +128,8 @@ export function useUpdateSaleStatus() {
       api.put<Sale>(`/sales/${id}`, { status }).then((res) => res.data),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["sales"] });
-      queryClient.invalidateQueries({ queryKey: ["products"] });
+      invalidateAfterWrite(queryClient, { queryKey: ["products"] });
+      invalidateAfterWrite(queryClient, { queryKey: PRODUCT_STOCK_QUERY_KEY });
     },
   });
 }

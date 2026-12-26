@@ -5,6 +5,7 @@ import "./globals.css";
 import { QueryProvider } from "@/components/providers/QueryProvider";
 import { ThemeProvider } from "@/contexts/ThemeContext";
 import { AuthProvider } from "@/contexts/AuthContext";
+import { ImportProvider } from "@/contexts/ImportContext";
 import { ToastProvider } from "@/contexts/ToastContext";
 import { SidebarProvider } from "@/contexts/SidebarContext";
 import { InstallPromptProvider } from "@/contexts/InstallPromptContext";
@@ -57,9 +58,11 @@ export default function RootLayout({
           <ThemeProvider>
             <ToastProvider>
               <AuthProvider>
-                <SidebarProvider>
-                  <InstallPromptProvider>{children}</InstallPromptProvider>
-                </SidebarProvider>
+                <ImportProvider>
+                  <SidebarProvider>
+                    <InstallPromptProvider>{children}</InstallPromptProvider>
+                  </SidebarProvider>
+                </ImportProvider>
               </AuthProvider>
             </ToastProvider>
           </ThemeProvider>

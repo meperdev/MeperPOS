@@ -27,7 +27,6 @@ package "Módulo de Productos" {
     package "DTOs" {
         [CreateProductDto] as CreateDto #F3E5F5
         [UpdateProductDto] as UpdateDto #F3E5F5
-        [UploadImageDto] as ImgDto #F3E5F5
         [ProductResponseDto] as RespDto #F3E5F5
     }
 }
@@ -64,7 +63,6 @@ SearchCtrl --> ProdSvc
 
 ProdSvc --> CreateDto
 ProdSvc --> UpdateDto
-ProdSvc --> ImgDto
 ProdSvc --> RespDto
 
 ProdSvc --> Prisma

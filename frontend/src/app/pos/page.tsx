@@ -518,7 +518,9 @@ function POSWorkspace({
   // pending nothing may edit the cart, the customer or the discount, or the
   // financed lines could be sold or financed a second time.
   const cartLockedRef = useRef(cartLocked);
-  cartLockedRef.current = cartLocked;
+  useLayoutEffect(() => {
+    cartLockedRef.current = cartLocked;
+  }, [cartLocked]);
   // The lock a cart mutation must answer against. The rendered state alone
   // leaves one event's gap between "checkout took the cart" and the first
   // re-render, so the refs set synchronously at the entry points are part of
@@ -621,11 +623,9 @@ function POSWorkspace({
     [currentPage, totalPages],
   );
 
-  useEffect(() => {
-    if (!productsFailed && !isFetching && !isPlaceholderData && currentPage > totalPages) {
-      setCurrentPage(totalPages);
-    }
-  }, [currentPage, totalPages, isFetching, isPlaceholderData, productsFailed]);
+  if (!productsFailed && !isFetching && !isPlaceholderData && currentPage > totalPages) {
+    setCurrentPage(totalPages);
+  }
 
   const goToPage = useCallback(
     (page: number) => {
@@ -1234,7 +1234,9 @@ function POSWorkspace({
   // The live payload identity: an in-flight response is compared against the
   // current payload, never against the closure that started the request.
   const financeSignatureRef = useRef("");
-  financeSignatureRef.current = JSON.stringify(buildFinanceRequest());
+  useLayoutEffect(() => {
+    financeSignatureRef.current = JSON.stringify(buildFinanceRequest());
+  });
 
   /**
    * Initiate a financed POS sale for the current cart. The server returns the

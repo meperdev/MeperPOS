@@ -7,6 +7,8 @@ import {
   keepPreviousData,
 } from "@tanstack/react-query";
 import { api } from "@/lib/api";
+import { invalidateAfterWrite } from "./invalidateAfterWrite";
+import { productStockQueryKey } from "./useProductStock";
 import type { Product, ProductType, PaginatedResponse, SearchProductResult } from "@/types";
 
 export function useProducts(params?: {
@@ -146,8 +148,12 @@ export function useUpdateProduct() {
   return useMutation({
     mutationFn: ({ id, data }: { id: string; data: Partial<Product> }) =>
       api.put<Product>(`/products/${id}`, data).then((res) => res.data),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["products"] });
+    onSuccess: (_product, { id, data }) => {
+      invalidateAfterWrite(queryClient, { queryKey: ["products"] });
+      // The editor omits unchanged tracked stock, but sends zero even when untracked.
+      if (data.stock !== undefined) {
+        invalidateAfterWrite(queryClient, { queryKey: productStockQueryKey(id) });
+      }
     },
   });
 }

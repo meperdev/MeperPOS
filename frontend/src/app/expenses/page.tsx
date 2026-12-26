@@ -106,9 +106,6 @@ const ExpenseDetailModal = dynamic(loadExpenseDetailModal, {
   loading: () => <ExpenseModalFallback />,
 });
 
-/** Table view: a dense list keeps the page it always had. */
-const TABLE_PAGE_SIZE = 10;
-
 /** Card view floor: the fixed card page this list always had. */
 const DEFAULT_CARD_PAGE_SIZE = 9;
 

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { renderHook, waitFor } from "@testing-library/react";
+import { act, renderHook, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createElement, type ReactNode } from "react";
 import { api } from "@/lib/api";
@@ -16,9 +16,7 @@ import {
   useAddExpensePayment,
   useCreateExpense,
   useCreateExpenseGroup,
-  useCreateExpenseLabel,
   useDeleteExpense,
-  useDeleteExpenseGroup,
   useDeleteExpenseLabel,
   useDuplicateExpense,
   useExpense,
@@ -27,7 +25,6 @@ import {
   useExpenses,
   useExpenseSummary,
   useUpdateExpense,
-  useUpdateExpenseGroup,
   useUpdateExpenseLabel,
   useUploadExpenseReceipt,
 } from "./useExpenses";
@@ -410,19 +407,39 @@ describe("useExpenses", () => {
       const queryClient = makeQueryClient();
       const invalidateSpy = vi.spyOn(queryClient, "invalidateQueries");
       apiMock.post.mockResolvedValue({ data: makeGroup() });
+      const summary = makeSummary();
+      const refreshedSummary = { ...summary, total: 750000 };
+      apiMock.get
+        .mockResolvedValueOnce({ data: summary })
+        .mockResolvedValue({ data: refreshedSummary });
 
-      const { result } = renderHook(() => useCreateExpenseGroup(), {
-        wrapper: wrapperWith(queryClient),
+      const { result } = renderHook(
+        () => ({
+          summary: useExpenseSummary("2026-08"),
+          createGroup: useCreateExpenseGroup(),
+        }),
+        { wrapper: wrapperWith(queryClient) },
+      );
+
+      await waitFor(() => expect(result.current.summary.data).toEqual(summary));
+      expect(apiMock.get).toHaveBeenCalledTimes(1);
+
+      await result.current.createGroup.mutateAsync({ name: "Impuestos" });
+
+      await waitFor(() =>
+        expect(result.current.summary.data).toEqual(refreshedSummary),
+      );
+      // One refetch on top of the initial load, not one per overlapping key.
+      expect(apiMock.get).toHaveBeenCalledTimes(2);
+      expect(apiMock.get).toHaveBeenLastCalledWith("/expenses/summary/monthly", {
+        month: "2026-08",
       });
-
-      await result.current.mutateAsync({ name: "Impuestos" });
 
       expect(apiMock.post).toHaveBeenCalledWith("/expense-groups", {
         name: "Impuestos",
       });
       expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ["expense-groups"] });
       expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ["expenses"] });
-      expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ["expenses", "summary"] });
     });
 
     it("updates a label through its group endpoint", async () => {
@@ -456,5 +473,104 @@ describe("useExpenses", () => {
       expect(apiMock.delete).toHaveBeenCalledWith("/expense-groups/group-1/labels/label-1");
       expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ["expense-groups"] });
     });
+  });
+
+  describe("a save while a read is pending", () => {
+    const stalePage = makePage([]);
+    const freshPage = makePage([makeExpense()]);
+    const payload: CreateExpensePayload = {
+      labelId: "label-1",
+      date: "2026-08-01",
+      total: 500000,
+      payments: [{ amount: 500000, method: "CASH", date: "2026-08-01" }],
+    };
+
+    it("replaces delayed first loads with one post-save read each", async () => {
+      const stale: Record<string, unknown> = {
+        "/expenses": stalePage,
+        "/expenses/summary/monthly": { ...makeSummary(), total: 0 },
+        "/expense-groups": [],
+      };
+      const fresh: Record<string, unknown> = {
+        "/expenses": freshPage,
+        "/expenses/summary/monthly": makeSummary(),
+        "/expense-groups": [makeGroup()],
+      };
+      const releaseStale: Array<() => void> = [];
+      apiMock.get.mockImplementation((url: string) =>
+        releaseStale.length < 3
+          ? new Promise((resolve) => {
+              releaseStale.push(() => resolve({ data: stale[url] }));
+            })
+          : Promise.resolve({ data: fresh[url] }),
+      );
+      apiMock.post.mockResolvedValue({ data: makeExpense() });
+
+      const { result } = renderHook(
+        () => ({
+          list: useExpenses(),
+          summary: useExpenseSummary("2026-08"),
+          groups: useExpenseGroups(),
+          disabled: useExpenseSummary(""),
+          create: useCreateExpense(),
+        }),
+        { wrapper: wrapperWith(makeQueryClient()) },
+      );
+      expect(apiMock.get).toHaveBeenCalledTimes(3);
+
+      // The save completes without waiting for any read.
+      await act(() => result.current.create.mutateAsync(payload));
+      await act(async () => releaseStale.forEach((release) => release()));
+
+      await waitFor(() => {
+        expect(result.current.list.data).toEqual(freshPage);
+        expect(result.current.summary.data).toEqual(makeSummary());
+        expect(result.current.groups.data).toEqual([makeGroup()]);
+      });
+      expect(apiMock.get).toHaveBeenCalledTimes(6);
+      expect(result.current.disabled.fetchStatus).toBe("idle");
+    });
+
+    it.each([
+      ["first load", false],
+      ["background refetch", true],
+    ])(
+      "keeps an unmounted list stale after a save during its %s",
+      async (_, loaded) => {
+        const releaseStale: Array<() => void> = [];
+        apiMock.get.mockImplementation(
+          () =>
+            new Promise((resolve) => {
+              releaseStale.push(() => resolve({ data: stalePage }));
+            }),
+        );
+        apiMock.post.mockResolvedValue({ data: makeExpense() });
+        const wrapper = wrapperWith(
+          new QueryClient({
+            defaultOptions: { queries: { retry: false, staleTime: 60_000 } },
+          }),
+        );
+        const save = renderHook(() => useCreateExpense(), { wrapper });
+        const list = renderHook(() => useExpenses(), { wrapper });
+        if (loaded) {
+          await act(async () => releaseStale[0]());
+          act(() => void list.result.current.refetch());
+        }
+        list.unmount();
+        const readsBeforeSave = apiMock.get.mock.calls.length;
+
+        await act(() => save.result.current.mutateAsync(payload));
+        expect(apiMock.get).toHaveBeenCalledTimes(readsBeforeSave);
+        await act(async () => releaseStale[releaseStale.length - 1]());
+
+        apiMock.get.mockResolvedValue({ data: freshPage });
+        const returned = renderHook(() => useExpenses(), { wrapper });
+
+        await waitFor(() =>
+          expect(returned.result.current.data).toEqual(freshPage),
+        );
+        expect(apiMock.get).toHaveBeenCalledTimes(readsBeforeSave + 1);
+      },
+    );
   });
 });

@@ -294,7 +294,9 @@ export function ExpenseFormModal({ isOpen, onClose, expense }: Props) {
     } catch (err) {
       toast.error(getApiErrorMessage(err, "No se pudo guardar el gasto"));
     } finally {
-      if (saved) invalidateExpenseData(queryClient);
+      if (saved) {
+        invalidateExpenseData(queryClient, expense ? "update" : "create");
+      }
       setIsBusy(false);
       setSubmitStep("saving");
     }
@@ -619,11 +621,10 @@ export function ExpenseFormModal({ isOpen, onClose, expense }: Props) {
               ) : (
                 <ImageUpload
                   variant="fill"
+                  file={pendingReceiptFile}
+                  onFileChange={setPendingReceiptFile}
+                  disabled={isBusy}
                   onChange={() => {}}
-                  onUpload={(file) => {
-                    setPendingReceiptFile(file);
-                    return Promise.resolve(URL.createObjectURL(file));
-                  }}
                 />
               )}
             </div>
