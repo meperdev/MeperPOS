@@ -42,16 +42,14 @@ export interface ExpenseTaxonomyPayload {
 }
 
 /**
- * Every expense surface reads from these three keys: the list (any filter or
- * page), the monthly summary and the taxonomy. Exported so a flow that chains
- * requests can refresh all of them once, after the last one settles.
+ * The `expenses` prefix covers all list pages, monthly summaries and history.
+ * Chained saves refresh those queries and the taxonomy once at the end.
  */
 export function invalidateExpenseData(
   queryClient: ReturnType<typeof useQueryClient>,
 ) {
   void queryClient.invalidateQueries({ queryKey: ["expense-groups"] });
   void queryClient.invalidateQueries({ queryKey: ["expenses"] });
-  void queryClient.invalidateQueries({ queryKey: ["expenses", "summary"] });
 }
 
 export interface ExpenseMutationOptions {

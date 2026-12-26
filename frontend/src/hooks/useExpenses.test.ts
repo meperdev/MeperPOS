@@ -407,19 +407,39 @@ describe("useExpenses", () => {
       const queryClient = makeQueryClient();
       const invalidateSpy = vi.spyOn(queryClient, "invalidateQueries");
       apiMock.post.mockResolvedValue({ data: makeGroup() });
+      const summary = makeSummary();
+      const refreshedSummary = { ...summary, total: 750000 };
+      apiMock.get
+        .mockResolvedValueOnce({ data: summary })
+        .mockResolvedValue({ data: refreshedSummary });
 
-      const { result } = renderHook(() => useCreateExpenseGroup(), {
-        wrapper: wrapperWith(queryClient),
+      const { result } = renderHook(
+        () => ({
+          summary: useExpenseSummary("2026-08"),
+          createGroup: useCreateExpenseGroup(),
+        }),
+        { wrapper: wrapperWith(queryClient) },
+      );
+
+      await waitFor(() => expect(result.current.summary.data).toEqual(summary));
+      expect(apiMock.get).toHaveBeenCalledTimes(1);
+
+      await result.current.createGroup.mutateAsync({ name: "Impuestos" });
+
+      await waitFor(() =>
+        expect(result.current.summary.data).toEqual(refreshedSummary),
+      );
+      // One refetch on top of the initial load, not one per overlapping key.
+      expect(apiMock.get).toHaveBeenCalledTimes(2);
+      expect(apiMock.get).toHaveBeenLastCalledWith("/expenses/summary/monthly", {
+        month: "2026-08",
       });
-
-      await result.current.mutateAsync({ name: "Impuestos" });
 
       expect(apiMock.post).toHaveBeenCalledWith("/expense-groups", {
         name: "Impuestos",
       });
       expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ["expense-groups"] });
       expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ["expenses"] });
-      expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ["expenses", "summary"] });
     });
 
     it("updates a label through its group endpoint", async () => {
