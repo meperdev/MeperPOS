@@ -40,9 +40,15 @@ export interface SiteStockAdjustmentResult {
   site: ProductSiteStock;
 }
 
+/**
+ * The prefix of every product's balances, for writes that move stock without
+ * naming each product they touched (a cancellation or a receipt only sends ids).
+ */
+export const PRODUCT_STOCK_QUERY_KEY = ["product-stock"] as const;
+
 /** Every surface that reads one product's site balances uses this key. */
 export const productStockQueryKey = (productId: string) =>
-  ["product-stock", productId] as const;
+  [...PRODUCT_STOCK_QUERY_KEY, productId] as const;
 
 function stockBySiteRequest(productId: string) {
   return api

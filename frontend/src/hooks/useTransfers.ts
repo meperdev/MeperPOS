@@ -12,6 +12,8 @@ import type {
   StockTransfer,
   StockTransferStatus,
 } from "@/types";
+import { invalidateAfterWrite } from "./invalidateAfterWrite";
+import { PRODUCT_STOCK_QUERY_KEY } from "./useProductStock";
 
 /** Every surface that lists or opens a transfer reads this key. */
 export const TRANSFERS_QUERY_KEY = ["transfers"] as const;
@@ -89,6 +91,7 @@ function invalidateTransferData(
   void queryClient.invalidateQueries({ queryKey: ["products"] });
   void queryClient.invalidateQueries({ queryKey: ["inventory-movements"] });
   void queryClient.invalidateQueries({ queryKey: ["dashboard"] });
+  invalidateAfterWrite(queryClient, { queryKey: PRODUCT_STOCK_QUERY_KEY });
 }
 
 export function useTransfers(params?: TransferFilters) {

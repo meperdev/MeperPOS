@@ -13,6 +13,8 @@ import type {
   LoanQueryParams,
   PosLoanInitiation,
 } from "@/types";
+import { invalidateAfterWrite } from "./invalidateAfterWrite";
+import { PRODUCT_STOCK_QUERY_KEY } from "./useProductStock";
 
 /**
  * POS cart financing (POST /loans/pos-initiation).
@@ -71,10 +73,12 @@ export function useCreatePosLoan(
     },
     onSuccess: () => {
       // Mirrors the useSales convention: the initiation moves stock, so the
-      // loan list, the product catalogue and the dashboard aggregates all drift.
+      // loan list, the product catalogue, the site balances and the dashboard
+      // aggregates all drift.
       queryClient.invalidateQueries({ queryKey: ["loans"] });
       queryClient.invalidateQueries({ queryKey: ["products"] });
       queryClient.invalidateQueries({ queryKey: ["dashboard"] });
+      invalidateAfterWrite(queryClient, { queryKey: PRODUCT_STOCK_QUERY_KEY });
     },
   });
 }
@@ -116,7 +120,7 @@ export function useLoanHistory(id: string) {
  * Store-side invalidation shared by every loan mutation, mirroring the useSales
  * convention. Loan money drifts the loan list, that loan, its history and the
  * dashboard; only a POS completion consumes reserved stock, so only it drifts
- * the product catalogue.
+ * the product catalogue and the site balances.
  */
 function invalidateLoanData(
   queryClient: ReturnType<typeof useQueryClient>,
@@ -129,6 +133,7 @@ function invalidateLoanData(
   queryClient.invalidateQueries({ queryKey: ["dashboard"] });
   if (options.stockChanged) {
     queryClient.invalidateQueries({ queryKey: ["products"] });
+    invalidateAfterWrite(queryClient, { queryKey: PRODUCT_STOCK_QUERY_KEY });
   }
 }
 
