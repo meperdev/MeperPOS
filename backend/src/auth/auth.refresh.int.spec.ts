@@ -6,6 +6,7 @@ import * as bcrypt from 'bcryptjs';
 import request from 'supertest';
 import { AppModule } from '../app.module';
 import { configureApp } from '../app-configuration';
+import { asSessionPair } from '../testing/auth-session';
 import { AuthService } from './auth.service';
 import { CSRF_TOKEN_COOKIE, REFRESH_TOKEN_COOKIE } from './cookies.helper';
 import {
@@ -78,21 +79,25 @@ describe('AuthService.refresh — org preservation (spec 3.R1, amendment 1)', ()
   }
 
   it('login honors the explicitly selected organization (sanity precondition)', async () => {
-    const result = await service.login({
-      email: multiOrgEmail,
-      password,
-      organizationId: orgBId,
-    });
+    const result = asSessionPair(
+      await service.login({
+        email: multiOrgEmail,
+        password,
+        organizationId: orgBId,
+      }),
+    );
 
     expect(decodeOrg(result.accessToken)).toBe(orgBId);
   });
 
   it('refresh preserves the selected organization (org B stays org B)', async () => {
-    const login = await service.login({
-      email: multiOrgEmail,
-      password,
-      organizationId: orgBId,
-    });
+    const login = asSessionPair(
+      await service.login({
+        email: multiOrgEmail,
+        password,
+        organizationId: orgBId,
+      }),
+    );
 
     const refreshed = await service.refresh(login.refreshToken);
 
@@ -186,11 +191,13 @@ describe('AuthService.refresh — 60s concurrent-tab reuse grace (spec 3.R1, ame
     await revokeAllActiveRows();
 
     // Both tabs share the session cookie holding this raw refresh token.
-    const shared = await service.login({
-      email: multiOrgEmail,
-      password,
-      organizationId: orgBId,
-    });
+    const shared = asSessionPair(
+      await service.login({
+        email: multiOrgEmail,
+        password,
+        organizationId: orgBId,
+      }),
+    );
 
     // Tab A wins the rotation: the shared row is revoked and replaced by a
     // newer active row for the same user (created seconds ago).
@@ -206,16 +213,20 @@ describe('AuthService.refresh — 60s concurrent-tab reuse grace (spec 3.R1, ame
     await revokeAllActiveRows();
 
     // Two sessions of the same user: A stays active, B logs out.
-    const sessionA = await service.login({
-      email: multiOrgEmail,
-      password,
-      organizationId: orgBId,
-    });
-    const sessionB = await service.login({
-      email: multiOrgEmail,
-      password,
-      organizationId: orgBId,
-    });
+    const sessionA = asSessionPair(
+      await service.login({
+        email: multiOrgEmail,
+        password,
+        organizationId: orgBId,
+      }),
+    );
+    const sessionB = asSessionPair(
+      await service.login({
+        email: multiOrgEmail,
+        password,
+        organizationId: orgBId,
+      }),
+    );
 
     // B logs out with its cookie present: the presented token is revoked by
     // LOGOUT, not by rotation.

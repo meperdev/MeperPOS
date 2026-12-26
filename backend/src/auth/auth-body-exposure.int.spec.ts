@@ -6,6 +6,7 @@ import request from 'supertest';
 import type { App } from 'supertest/types';
 import { AppModule } from '../app.module';
 import { configureApp } from '../app-configuration';
+import { findCookie } from '../testing/auth-session';
 
 /**
  * Auth-material exposure surface (issue #48, spec 3.R2 — design Option B).
@@ -26,13 +27,6 @@ describe('Auth body exposure — cookie-only refresh transport (spec 3.R2, Optio
 
   const password = 'Body-Exposure-Pass-123!';
   const unique = `body-exposure-${Date.now()}`;
-
-  function findCookie(
-    cookies: string[] | undefined,
-    name: string,
-  ): string | undefined {
-    return cookies?.find((c) => c.startsWith(`${name}=`));
-  }
 
   beforeAll(async () => {
     const moduleRef = await Test.createTestingModule({

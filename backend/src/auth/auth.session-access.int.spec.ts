@@ -7,6 +7,7 @@ import { App } from 'supertest/types';
 import { AppModule } from '../app.module';
 import { configureApp } from '../app-configuration';
 import { PrismaService } from '../prisma/prisma.service';
+import { asSessionPair, findCookie } from '../testing/auth-session';
 import { AuthService } from './auth.service';
 import { ACCESS_TOKEN_TTL_SECONDS } from './auth.constants';
 import { CSRF_TOKEN_COOKIE, REFRESH_TOKEN_COOKIE } from './cookies.helper';
@@ -41,26 +42,6 @@ describe('Auth access token — session-scoped revocation (S1)', () => {
   const password = 'Session-Revocation-Pass-123!';
   const unique = `session-revocation-${Date.now()}`;
 
-  type SessionPair = { accessToken: string; refreshToken: string };
-
-  /**
-   * Narrows an AuthService.login() result that issued a session. The service
-   * also answers `requiresOrganizationSelection` for multi-org logins without
-   * an organization, which is never the shape used here.
-   */
-  function asSessionPair(result: unknown): SessionPair {
-    const issued = result as {
-      accessToken?: unknown;
-      refreshToken?: unknown;
-    };
-    expect(typeof issued.accessToken).toBe('string');
-    expect(typeof issued.refreshToken).toBe('string');
-    return {
-      accessToken: issued.accessToken as string,
-      refreshToken: issued.refreshToken as string,
-    };
-  }
-
   /** The access token of an HTTP auth response (login/refresh/select-org). */
   function bodyAccessToken(response: { body: unknown }): string {
     const body = response.body as { accessToken?: unknown };
@@ -70,10 +51,10 @@ describe('Auth access token — session-scoped revocation (S1)', () => {
 
   /** One Set-Cookie entry split into its `name=value` pair and raw value. */
   function readCookie(
-    cookies: string[] | undefined,
+    header: unknown,
     name: string,
   ): { pair: string; value: string } {
-    const raw = cookies?.find((c) => c.startsWith(`${name}=`));
+    const raw = findCookie(header, name);
     expect(raw).toBeDefined();
     const pair = (raw as string).split(';')[0];
     return { pair, value: pair.slice(name.length + 1) };
