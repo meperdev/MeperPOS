@@ -223,12 +223,12 @@ with a 409 instead of an error.
 
 | Route | Method | Role(s) | Org-scope | Test reference |
 |---|---|---|---|---|
-| /api/imports/products/template | GET | ADMIN, CASHIER | org-scoped | backend/src/imports/imports.service.int.spec.ts |
-| /api/imports/products | POST | ADMIN, CASHIER | org-scoped | backend/src/imports/imports.service.int.spec.ts |
-| /api/imports/full-template | GET | ADMIN, CASHIER | org-scoped | backend/src/imports/imports.service.int.spec.ts |
-| /api/imports/full | POST | ADMIN, CASHIER | org-scoped | backend/src/imports/imports.service.int.spec.ts |
-| /api/imports/:jobId/status | GET | ADMIN, CASHIER | org-scoped | backend/src/imports/imports.service.int.spec.ts |
-| /api/imports/:jobId/retry-row | POST | ADMIN, CASHIER | org-scoped | backend/src/imports/imports.service.int.spec.ts |
+| /api/imports/products/template | GET | ADMIN | org-scoped | backend/src/imports/imports.service.int.spec.ts |
+| /api/imports/products | POST | ADMIN | org-scoped | backend/src/imports/imports.service.int.spec.ts |
+| /api/imports/full-template | GET | ADMIN | org-scoped | backend/src/imports/imports.service.int.spec.ts |
+| /api/imports/full | POST | ADMIN | org-scoped | backend/src/imports/imports.service.int.spec.ts |
+| /api/imports/:jobId/status | GET | ADMIN | org-scoped | backend/src/imports/imports.service.int.spec.ts |
+| /api/imports/:jobId/retry-row | POST | ADMIN | org-scoped | backend/src/imports/imports.service.int.spec.ts |
 
 ## loans
 
