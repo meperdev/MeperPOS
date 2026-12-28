@@ -32,13 +32,17 @@ export function codeCellToString(cell: ExcelJS.Cell): string {
 }
 
 /**
- * The value of a cell; for a formula, its cached result. `cell.value` drops a
- * result of 0, false or empty text, `cell.result` keeps it.
+ * The value of a cell; for a formula, its cached result (`cell.value` drops a
+ * result of 0, false or empty text, `cell.result` keeps it) and for a
+ * hyperlink, the value under the link.
  */
 function cellValue(cell: ExcelJS.Cell): ExcelJS.CellValue {
   const source = cell.master;
-  return source.type === ExcelJS.ValueType.Formula
-    ? (source.result as ExcelJS.CellValue)
+  if (source.type === ExcelJS.ValueType.Formula) {
+    return source.result as ExcelJS.CellValue;
+  }
+  return source.type === ExcelJS.ValueType.Hyperlink
+    ? (source.value as ExcelJS.CellHyperlinkValue).text
     : source.value;
 }
 
@@ -76,11 +80,6 @@ function valueToString(value: ExcelJS.CellValue, numFmt?: string): string {
 
   if ('error' in value) {
     return value.error;
-  }
-
-  // A hyperlink: its text may itself be rich text.
-  if ('text' in value) {
-    return valueToString(value.text as ExcelJS.CellValue);
   }
 
   if ('richText' in value) {
