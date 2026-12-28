@@ -17,7 +17,7 @@ type PlanLimitResult = {
 interface SheetFixture {
   name: string;
   headers: string[];
-  rows: Array<Array<string | number>>;
+  rows: ExcelJS.CellValue[][];
 }
 
 async function buildWorkbookBuffer(sheets: SheetFixture[]): Promise<Buffer> {
@@ -919,6 +919,233 @@ describe('MultiSheetImportService', () => {
           errors: [rejected],
         });
         expect(productsService.create).not.toHaveBeenCalled();
+      },
+    );
+  });
+
+  describe('cells read from the file', () => {
+    async function importSheets(sheets: SheetFixture[]) {
+      const started = await service.startFullImport(
+        makeFile(await buildWorkbookBuffer(sheets)),
+        'user-1',
+        'org-1',
+        OrgRole.ADMIN,
+      );
+      await flush();
+      return started.jobId;
+    }
+
+    const retry = (
+      jobId: string,
+      sheetId: 'productos' | 'clientes' | 'proveedores' | 'usuarios',
+      correctedData: Record<string, unknown>,
+    ) =>
+      service.retryImportRow(
+        jobId,
+        'user-1',
+        { rowIndex: 2, sheetId, correctedData },
+        OrgRole.ADMIN,
+      );
+
+    const excelError = (code: string) => ({ error: code }) as ExcelJS.CellValue;
+    const formula = (result: unknown) =>
+      ({ formula: 'A1', result }) as ExcelJS.CellValue;
+
+    const productHeaders = [
+      'Nombre',
+      'SKU',
+      'Precio Venta',
+      'Precio Costo',
+      'Stock',
+      'Descripcion',
+    ];
+
+    it('keeps the exact value of numeric cells, also on a retry', async () => {
+      const jobId = await importSheets([
+        {
+          name: 'Productos',
+          headers: productHeaders,
+          rows: [
+            ['Uno', 'A', 2.375, formula(1.125), 10, ''],
+            ['', 'B', 2.375, formula(1.125), 10, ''],
+          ],
+        },
+      ]);
+
+      await service.retryImportRow(
+        jobId,
+        'user-1',
+        { rowIndex: 3, sheetId: 'productos', correctedData: { name: 'Dos' } },
+        OrgRole.ADMIN,
+      );
+
+      expect(
+        productsService.create.mock.calls.map(([dto]) => [
+          dto.name,
+          dto.salePrice,
+          dto.costPrice,
+        ]),
+      ).toEqual([
+        ['Uno', 2.375, 1.125],
+        ['Dos', 2.375, 1.125],
+      ]);
+    });
+
+    it('reads a formula as its result, including 0, false and empty text', async () => {
+      await importSheets([
+        {
+          name: 'Productos',
+          headers: productHeaders,
+          rows: [
+            [
+              formula(0),
+              formula(''),
+              5000,
+              formula(0),
+              formula(0),
+              formula(false),
+            ],
+          ],
+        },
+      ]);
+
+      expect(productsService.create.mock.calls.map(([dto]) => dto)).toEqual([
+        expect.objectContaining({
+          name: '0',
+          sku: 'IMP-001',
+          costPrice: 0,
+          stock: 0,
+          description: 'false',
+        }),
+      ]);
+    });
+
+    it('reads the text of a hyperlink made of rich text', async () => {
+      await importSheets([
+        {
+          name: 'Productos',
+          headers: productHeaders,
+          rows: [
+            [
+              {
+                text: { richText: [{ text: 'Pan ' }, { text: 'integral' }] },
+                hyperlink: 'https://example.com',
+              } as unknown as ExcelJS.CellValue,
+              'A',
+              5000,
+              '',
+              10,
+              '',
+            ],
+          ],
+        },
+      ]);
+
+      expect(productsService.create.mock.calls.map(([dto]) => dto.name)).toEqual(
+        ['Pan integral'],
+      );
+    });
+
+    it.each(['#N/A', '#REF!', '#VALUE!', '#DIV/0!', '#NAME?', '#NUM!', '#NULL!'])(
+      'reports a %s cell instead of using a default',
+      async (code) => {
+        const jobId = await importSheets([
+          {
+            name: 'Productos',
+            headers: productHeaders,
+            rows: [['Pan', 'A', 5000, excelError(code), 10, '']],
+          },
+        ]);
+
+        expect(service.getImportStatus(jobId, 'user-1')).toMatchObject({
+          importedCount: 0,
+          errorCount: 1,
+          errors: [
+            {
+              row: 2,
+              code: 'INVALID_CELL',
+              field: 'costPrice',
+              message: `La celda tiene un error de Excel (${code}). Corrígelo para importar la fila.`,
+            },
+          ],
+        });
+        expect(productsService.create).not.toHaveBeenCalled();
+        expect(prisma.category.create).not.toHaveBeenCalled();
+      },
+    );
+
+    it.each([
+      {
+        sheetId: 'productos' as const,
+        sheet: {
+          name: 'Productos',
+          headers: ['Nombre', 'SKU', 'Precio Venta', 'Stock'],
+          rows: [['Pan', formula({ error: '#N/A' }), 5000, 10]],
+        },
+        field: 'sku',
+        value: 'PAN-1',
+        service: () => productsService,
+        created: { name: 'Pan', sku: 'PAN-1' },
+      },
+      {
+        sheetId: 'clientes' as const,
+        sheet: {
+          name: 'Clientes',
+          headers: ['Nombre', 'Tipo de Documento', 'Documento', 'Segmento'],
+          rows: [[excelError('#N/A'), 'CC', '111', 'VIP']],
+        },
+        field: 'name',
+        value: 'Ana',
+        service: () => customersService,
+        created: { name: 'Ana', documentNumber: '111', segment: 'VIP' },
+      },
+      {
+        sheetId: 'proveedores' as const,
+        sheet: {
+          name: 'Proveedores',
+          headers: ['Nombre', 'Documento', 'Telefono', 'Tipo de Cuenta'],
+          rows: [['Acme', '900', formula({ error: '#REF!' }), 'SAVINGS']],
+        },
+        field: 'phone',
+        value: '300',
+        service: () => suppliersService,
+        created: { phone: '300', accountType: 'SAVINGS' },
+      },
+      {
+        sheetId: 'usuarios' as const,
+        sheet: {
+          name: 'Usuarios',
+          headers: ['Correo', 'Contraseña', 'Nombre', 'Rol'],
+          rows: [
+            [
+              'new@example.com',
+              'correct-horse-battery-staple',
+              excelError('#VALUE!'),
+              'INVENTORY_USER',
+            ],
+          ],
+        },
+        field: 'name',
+        value: 'Nuevo',
+        service: () => usersService,
+        created: { name: 'Nuevo', role: 'INVENTORY_USER' },
+      },
+    ])(
+      'reports an Excel error in the $sheetId sheet and imports the row once corrected',
+      async ({ sheetId, sheet, field, value, service: target, created }) => {
+        const jobId = await importSheets([sheet]);
+
+        expect(service.getImportStatus(jobId, 'user-1')).toMatchObject({
+          importedCount: 0,
+          errorCount: 1,
+          errors: [{ row: 2, sheetId, code: 'INVALID_CELL', field }],
+        });
+        expect(target().create).not.toHaveBeenCalled();
+
+        const status = await retry(jobId, sheetId, { [field]: value });
+
+        expect(status).toMatchObject({ importedCount: 1, errorCount: 0 });
+        expect(target().create.mock.calls[0][0]).toMatchObject(created);
       },
     );
   });

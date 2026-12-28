@@ -1,5 +1,9 @@
 import type { RowError } from '../../engine/import-sheet-handler.interface';
-import { normalizeLookupKey, normalizeText } from '../row-validator';
+import {
+  findExcelError,
+  normalizeLookupKey,
+  normalizeText,
+} from '../row-validator';
 
 /** Recognized supplier account types (mirrors the `SupplierAccountType` enum). */
 export const SUPPLIER_ACCOUNT_TYPES = ['SAVINGS', 'CHECKING'] as const;
@@ -34,6 +38,11 @@ export function validateSupplierRow(
   mapped: Record<string, unknown>,
   existingDocuments: Set<string>,
 ): SupplierValidationResult {
+  const excelError = findExcelError(mapped);
+  if (excelError) {
+    return { ok: false, error: excelError };
+  }
+
   const name = normalizeText(mapped.name);
   const documentNumber = normalizeText(mapped.documentNumber);
   const email = normalizeText(mapped.email) || undefined;

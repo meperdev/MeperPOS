@@ -1,4 +1,4 @@
-import type * as ExcelJS from 'exceljs';
+import * as ExcelJS from 'exceljs';
 
 /** A number format made only of zeros pads the number to that many digits. */
 const ZERO_PADDING_FORMAT = /^0+$/;
@@ -9,7 +9,16 @@ const SCIENTIFIC_FROM = 1e11;
 
 /** The text of a spreadsheet cell, shared by both importers. */
 export function cellToString(cell: ExcelJS.Cell): string {
-  return valueToString(cell.value);
+  return valueToString(cellValue(cell));
+}
+
+/**
+ * A data cell: a number stays a number, so nothing reads its decimal point as
+ * a thousands separator; anything else is its text.
+ */
+export function readCell(cell: ExcelJS.Cell): string | number {
+  const value = cellValue(cell);
+  return typeof value === 'number' ? value : valueToString(value);
 }
 
 /**
@@ -19,7 +28,18 @@ export function cellToString(cell: ExcelJS.Cell): string {
  * as `7.70E+12` so nobody takes it for a whole code.
  */
 export function codeCellToString(cell: ExcelJS.Cell): string {
-  return valueToString(cell.value, cell.numFmt);
+  return valueToString(cellValue(cell), cell.numFmt);
+}
+
+/**
+ * The value of a cell; for a formula, its cached result. `cell.value` drops a
+ * result of 0, false or empty text, `cell.result` keeps it.
+ */
+function cellValue(cell: ExcelJS.Cell): ExcelJS.CellValue {
+  const source = cell.master;
+  return source.type === ExcelJS.ValueType.Formula
+    ? (source.result as ExcelJS.CellValue)
+    : source.value;
 }
 
 function valueToString(value: ExcelJS.CellValue, numFmt?: string): string {
@@ -54,22 +74,21 @@ function valueToString(value: ExcelJS.CellValue, numFmt?: string): string {
     return String(value);
   }
 
-  if (typeof value === 'object') {
-    if ('text' in value && typeof value.text === 'string') {
-      return value.text.trim();
-    }
-
-    if ('richText' in value && Array.isArray(value.richText)) {
-      return value.richText
-        .map((entry) => entry?.text ?? '')
-        .join('')
-        .trim();
-    }
-
-    if ('result' in value) {
-      return valueToString(value.result as ExcelJS.CellValue, numFmt);
-    }
+  if ('error' in value) {
+    return value.error;
   }
 
-  return String(value).trim();
+  // A hyperlink: its text may itself be rich text.
+  if ('text' in value) {
+    return valueToString(value.text as ExcelJS.CellValue);
+  }
+
+  if ('richText' in value) {
+    return value.richText
+      .map((entry) => entry?.text ?? '')
+      .join('')
+      .trim();
+  }
+
+  return '';
 }

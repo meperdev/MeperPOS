@@ -53,6 +53,97 @@ describe('parseProductRow', () => {
     }
   });
 
+  const numberRow = (cells: Record<string, unknown>) =>
+    parseProductRow(
+      { name: 'Pan', salePrice: '5000', stock: '10', ...cells },
+      2,
+    );
+
+  it.each([
+    ['$ 1.500', 1500],
+    ['COP 1.500', 1500],
+    ['$ 1.500 COP', 1500],
+    ['1.500', 1500],
+    ['1,500', 1500],
+    ['25.000', 25000],
+    ['1.500.000', 1500000],
+    ['1,500,000', 1500000],
+    ['1,5', 1.5],
+    ['1500.5', 1500.5],
+    ['0,500', 0.5],
+    ['1500.000', 1500],
+    ['1.500,50', 1500.5],
+    ['1,500.50', 1500.5],
+    ['1 500 000', 1500000],
+    ['1\u00a0500\u00a0000', 1500000],
+    ['1 500,50', 1500.5],
+    [2.375, 2.375],
+  ])('reads the price %j as %d', (salePrice, expected) => {
+    expect(numberRow({ salePrice })).toMatchObject({
+      kind: 'ok',
+      data: { salePrice: expected },
+    });
+  });
+
+  it.each([
+    '12 x 500',
+    '1e3',
+    '10-20',
+    '1.50.00',
+    '1 5',
+    '1.500 000',
+    '.5',
+    '1500-',
+    '-$ 1.500',
+    '$ -1.500',
+    'precio',
+  ])('refuses the price %j instead of guessing', (salePrice) => {
+    expect(numberRow({ salePrice })).toMatchObject({
+      kind: 'error',
+      errorCode: 'INVALID_PRICE',
+      field: 'salePrice',
+      mappedData: { salePrice },
+    });
+  });
+
+  it('reads thousands in the stock, minimum stock and cost columns', () => {
+    expect(
+      numberRow({ stock: '1.000', minStock: '1,000', costPrice: '$ 1.500' }),
+    ).toMatchObject({
+      kind: 'ok',
+      data: { stock: 1000, minStock: 1000, costPrice: 1500 },
+    });
+    expect(numberRow({ stock: '10 unidades' })).toMatchObject({
+      kind: 'ok',
+      data: { stock: 10 },
+    });
+    expect(numberRow({ stock: '-10 unidades' })).toMatchObject({
+      kind: 'error',
+      errorCode: 'INVALID_STOCK',
+    });
+  });
+
+  it.each(['19.000', '101', 100.5])(
+    'refuses the tax rate %j, which is above 100',
+    (taxRate) => {
+      expect(numberRow({ taxRate })).toMatchObject({
+        kind: 'error',
+        errorCode: 'INVALID_TAX_RATE',
+        field: 'taxRate',
+      });
+    },
+  );
+
+  it.each([
+    ['19%', 19],
+    [100, 100],
+  ])('accepts the tax rate %j', (taxRate, expected) => {
+    expect(numberRow({ taxRate })).toMatchObject({
+      kind: 'ok',
+      data: { taxRate: expected },
+    });
+  });
+
   const barcodeRow = (barcode: string) =>
     parseProductRow(
       { name: 'Pan', salePrice: '5000', stock: '10', barcode },

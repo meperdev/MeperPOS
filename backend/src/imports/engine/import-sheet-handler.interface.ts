@@ -25,11 +25,11 @@ export type SheetStatus =
 
 /**
  * A raw worksheet row: its 1-based row index plus its key-value cells
- * (normalized column header -> raw cell value).
+ * (normalized column header -> raw cell value, a number for a numeric cell).
  */
 export interface ParsedFileRow {
   rowIndex: number;
-  rawData: Record<string, string>;
+  rawData: Record<string, string | number>;
 }
 
 /** A per-row validation failure surfaced to the import report. */

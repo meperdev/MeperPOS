@@ -685,6 +685,63 @@ describe('ImportsService', () => {
       ]);
     });
 
+    it('keeps the exact value of numeric cells, also on a retry', async () => {
+      const buffer = await buildXlsxBuffer([
+        ['Uno', 'A', 2.375, 1.125, 10, '', 0, ''],
+        ['Dos', 'A', 2.375, 1.125, 10, '', 0, ''],
+      ]);
+      const jobId = await importFile(buffer);
+
+      await service.retryImportRow(jobId, 'user-1', {
+        rowIndex: 3,
+        correctedData: { sku: 'B' },
+      });
+
+      expect(
+        createdProducts().map(({ sku, salePrice, costPrice }) => [
+          sku,
+          salePrice,
+          costPrice,
+        ]),
+      ).toEqual([
+        ['A', 2.375, 1.125],
+        ['B', 2.375, 1.125],
+      ]);
+    });
+
+    // The product-only importer skips a row without a name, not a broken one.
+    it('reports an Excel error cell and imports the row once corrected', async () => {
+      const workbook = new ExcelJS.Workbook();
+      const worksheet = workbook.addWorksheet('Productos');
+      worksheet.addRow(['Nombre', 'SKU', 'Precio Venta', 'Stock']);
+      worksheet.addRow(['', 'A', { formula: 'NA()', result: { error: '#N/A' } }]);
+      const jobId = await importFile(
+        Buffer.from(await workbook.xlsx.writeBuffer()),
+      );
+
+      expect(service.getImportStatus(jobId, 'user-1')).toMatchObject({
+        importedCount: 0,
+        skippedCount: 0,
+        errorCount: 1,
+        errors: [{ row: 2, code: 'INVALID_CELL', field: 'salePrice' }],
+      });
+      expect(productsService.create).not.toHaveBeenCalled();
+      expect(prisma.category.create).not.toHaveBeenCalled();
+
+      await service.retryImportRow(jobId, 'user-1', {
+        rowIndex: 2,
+        correctedData: { name: 'Pan', salePrice: '$ 1.500', stock: '1.000' },
+      });
+
+      expect(service.getImportStatus(jobId, 'user-1')).toMatchObject({
+        importedCount: 1,
+        errorCount: 0,
+      });
+      expect(createdProducts()).toEqual([
+        expect.objectContaining({ salePrice: 1500, stock: 1000 }),
+      ]);
+    });
+
     it('serves a template whose SKU and barcode columns are text', async () => {
       const send = jest.fn();
       await service.downloadTemplate({ setHeader: jest.fn(), send });

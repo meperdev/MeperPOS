@@ -1,5 +1,5 @@
 import type { RowError } from '../../engine/import-sheet-handler.interface';
-import { normalizeText } from '../row-validator';
+import { findExcelError, normalizeText } from '../row-validator';
 import { validatePasswordPolicy } from '../../../common/validators/password.policy';
 
 /**
@@ -42,6 +42,11 @@ function isValidEmail(value: string): boolean {
 export function validateUserRow(
   mapped: Record<string, unknown>,
 ): UserValidationResult {
+  const excelError = findExcelError(mapped);
+  if (excelError) {
+    return { ok: false, error: excelError };
+  }
+
   const email = normalizeText(mapped.email);
   const password = normalizeText(mapped.password);
   const name = normalizeText(mapped.name);

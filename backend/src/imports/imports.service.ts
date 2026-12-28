@@ -21,7 +21,11 @@ import type {
   ImportSheetStatus,
 } from './engine/import-sheet-handler.interface';
 import { parseProductRow } from './engine/handlers/product.handler';
-import { cellToString, codeCellToString } from './helpers/cell-value';
+import {
+  cellToString,
+  codeCellToString,
+  readCell,
+} from './helpers/cell-value';
 import {
   detectColumnMapping,
   isProductCodeHeader,
@@ -29,6 +33,7 @@ import {
 } from './helpers/column-detector';
 import {
   buildGeneratedSku,
+  findExcelError,
   normalizeCategoryName,
   normalizeLookupKey,
   normalizeText,
@@ -55,7 +60,7 @@ interface ImportEvent {
 interface ImportRowError {
   rowIndex: number;
   sheetId: SheetId;
-  rawData: Record<string, string>;
+  rawData: ParsedFileRow['rawData'];
   mappedData: Record<string, unknown>;
   errorCode: string;
   message: string;
@@ -67,7 +72,7 @@ interface ImportRowError {
 
 interface ParsedFileRow {
   rowIndex: number;
-  rawData: Record<string, string>;
+  rawData: Record<string, string | number>;
 }
 
 interface ParsedFilePayload {
@@ -740,7 +745,7 @@ export class ImportsService implements OnModuleDestroy {
     // product name are skipped, not reported as errors. Everything else is
     // delegated to the extracted product handler parser so both code paths
     // share one source of product import semantics.
-    if (!normalizeText(mapped.name)) {
+    if (!normalizeText(mapped.name) && !findExcelError(mapped)) {
       return { kind: 'skip' };
     }
 
@@ -1045,7 +1050,7 @@ export class ImportsService implements OnModuleDestroy {
   private addError(
     job: ImportJobInternal,
     rowIndex: number,
-    rawData: Record<string, string>,
+    rawData: ParsedFileRow['rawData'],
     errorCode: string,
     data: {
       message: string;
@@ -1278,7 +1283,7 @@ export class ImportsService implements OnModuleDestroy {
 
     for (let rowIndex = 2; rowIndex <= worksheet.rowCount; rowIndex += 1) {
       const row = worksheet.getRow(rowIndex);
-      const rawData: Record<string, string> = {};
+      const rawData: ParsedFileRow['rawData'] = {};
       let hasValues = false;
 
       headers.forEach((header, headerIndex) => {
@@ -1289,10 +1294,10 @@ export class ImportsService implements OnModuleDestroy {
         const cell = row.getCell(headerIndex + 1);
         const value = isProductCodeHeader(header)
           ? codeCellToString(cell)
-          : cellToString(cell);
+          : readCell(cell);
         rawData[header] = value;
 
-        if (value.length > 0) {
+        if (value !== '') {
           hasValues = true;
         }
       });

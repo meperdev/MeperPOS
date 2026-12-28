@@ -18,7 +18,11 @@ import { CustomersService } from '../customers/customers.service';
 import { SuppliersService } from '../suppliers/suppliers.service';
 import { UsersService } from '../users/users.service';
 import { isProductCodeHeader, normalizeHeader } from './helpers/column-detector';
-import { cellToString, codeCellToString } from './helpers/cell-value';
+import {
+  cellToString,
+  codeCellToString,
+  readCell,
+} from './helpers/cell-value';
 import { normalizeLookupKey } from './helpers/row-validator';
 import { SheetRegistry } from './engine/sheet-registry';
 import { ProductHandler } from './engine/handlers/product.handler';
@@ -288,11 +292,11 @@ export class MultiSheetImportService implements OnModuleDestroy {
       ...unresolved.mappedData,
       ...this.sanitizeCorrectedData(dto.correctedData, handler.editableFields),
     };
-    const rawData: Record<string, string> = {};
+    const rawData: ParsedFileRow['rawData'] = {};
     for (const [field, header] of Object.entries(sheet.mapping)) {
       const value = merged[field];
       if (value !== undefined && value !== null) {
-        rawData[header] = String(value);
+        rawData[header] = typeof value === 'number' ? value : String(value);
       }
     }
 
@@ -1018,7 +1022,7 @@ export class MultiSheetImportService implements OnModuleDestroy {
       const rows: ParsedFileRow[] = [];
       for (let rowIndex = 2; rowIndex <= worksheet.rowCount; rowIndex += 1) {
         const row = worksheet.getRow(rowIndex);
-        const rawData: Record<string, string> = {};
+        const rawData: ParsedFileRow['rawData'] = {};
         let hasValues = false;
 
         headers.forEach((header, headerIndex) => {
@@ -1028,9 +1032,9 @@ export class MultiSheetImportService implements OnModuleDestroy {
           const cell = row.getCell(headerIndex + 1);
           const value = isProductCodeHeader(header)
             ? codeCellToString(cell)
-            : cellToString(cell);
+            : readCell(cell);
           rawData[header] = value;
-          if (value.length > 0) {
+          if (value !== '') {
             hasValues = true;
           }
         });

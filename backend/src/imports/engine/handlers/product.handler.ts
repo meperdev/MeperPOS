@@ -14,6 +14,7 @@ import {
 } from '../../helpers/column-detector';
 import {
   buildGeneratedSku,
+  findExcelError,
   normalizeCategoryName,
   normalizeLookupKey,
   normalizeText,
@@ -68,7 +69,7 @@ export type ParseProductRowResult =
 
 /**
  * Pure, field-keyed row parser for the Productos sheet. Given the mapped cells
- * (field name -> raw string) it applies the current product import semantics:
+ * (field name -> raw string or number) it applies the current product import semantics:
  * a generated SKU when absent, an inferred cost price, defaulted min-stock and
  * tax rate, and the same numeric parsing helpers as the product-only importer.
  */
@@ -76,6 +77,11 @@ export function parseProductRow(
   mapped: Record<string, unknown>,
   rowIndex: number,
 ): ParseProductRowResult {
+  const excelError = findExcelError(mapped);
+  if (excelError) {
+    return { kind: 'error', ...excelError };
+  }
+
   const name = normalizeText(mapped.name);
 
   if (!name) {
@@ -128,11 +134,10 @@ export function parseProductRow(
     };
   }
 
-  const rawCostPrice = normalizeText(mapped.costPrice);
   let costInferred = false;
-  let costPrice = parseDecimal(rawCostPrice);
+  let costPrice = parseDecimal(mapped.costPrice);
 
-  if (!rawCostPrice) {
+  if (!normalizeText(mapped.costPrice)) {
     costInferred = true;
     costPrice = salePrice;
   }
@@ -147,9 +152,8 @@ export function parseProductRow(
     };
   }
 
-  const minStockRaw = normalizeText(mapped.minStock);
-  let minStock = parseInteger(minStockRaw);
-  if (!minStockRaw) {
+  let minStock = parseInteger(mapped.minStock);
+  if (!normalizeText(mapped.minStock)) {
     minStock = 0;
   }
 
@@ -164,14 +168,13 @@ export function parseProductRow(
     };
   }
 
-  const taxRateRaw = normalizeText(mapped.taxRate);
-  const taxRateProvided = taxRateRaw.length > 0;
-  let taxRate = parseDecimal(taxRateRaw);
+  const taxRateProvided = normalizeText(mapped.taxRate).length > 0;
+  let taxRate = parseDecimal(mapped.taxRate);
   if (!taxRateProvided) {
     taxRate = 0;
   }
 
-  if (taxRate === null || taxRate < 0) {
+  if (taxRate === null || taxRate < 0 || taxRate > 100) {
     return {
       kind: 'error',
       errorCode: 'INVALID_TAX_RATE',

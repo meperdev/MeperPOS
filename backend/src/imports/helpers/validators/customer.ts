@@ -1,5 +1,9 @@
 import type { RowError } from '../../engine/import-sheet-handler.interface';
-import { normalizeLookupKey, normalizeText } from '../row-validator';
+import {
+  findExcelError,
+  normalizeLookupKey,
+  normalizeText,
+} from '../row-validator';
 
 /** Recognized customer segments (mirrors the `CustomerSegment` Prisma enum). */
 export const CUSTOMER_SEGMENTS = [
@@ -39,6 +43,11 @@ export function validateCustomerRow(
   mapped: Record<string, unknown>,
   existingDocuments: Set<string>,
 ): CustomerValidationResult {
+  const excelError = findExcelError(mapped);
+  if (excelError) {
+    return { ok: false, error: excelError };
+  }
+
   const name = normalizeText(mapped.name);
   const documentType = normalizeText(mapped.documentType).toUpperCase();
   const documentNumber = normalizeText(mapped.documentNumber);
