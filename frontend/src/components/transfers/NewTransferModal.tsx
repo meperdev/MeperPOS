@@ -197,7 +197,18 @@ export function NewTransferModal({ isOpen, onClose, onCreated }: Props) {
         </div>
       }
     >
-      <form id={FORM_ID} onSubmit={handleSubmit} className="space-y-5">
+      <form
+        id={FORM_ID}
+        onSubmit={handleSubmit}
+        // A barcode reader ends each scan with Enter, and in a field that would
+        // send the form: stock leaves only from the dispatch button.
+        onKeyDown={(event) => {
+          if (event.key === "Enter" && event.target instanceof HTMLInputElement) {
+            event.preventDefault();
+          }
+        }}
+        className="space-y-5"
+      >
         <p className="text-[13px] text-muted-foreground">
           El stock sale de la sede de origen y queda en tránsito hasta que la
           sede de destino lo reciba.
