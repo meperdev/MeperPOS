@@ -62,6 +62,7 @@ import { cn, formatCurrency, safeGetItem, safeSetItem } from "@/lib/utils";
 import { toCheckoutCents } from "@/lib/pos-checkout-money";
 import { realTenders } from "@/components/pos/tenders";
 import { haptic } from "@/lib/haptics";
+import { scanSound } from "@/lib/scan-sound";
 import { sellableStock, tracksStock } from "@/lib/product-type";
 import type { CartItem, Product, Sale } from "@/types";
 import type { ProductSiteStock } from "@/hooks/useProductStock";
@@ -223,7 +224,8 @@ interface PaymentMethod {
 
 interface QueuedScan {
   code: string;
-  /** The reader's scans are also answered with a toast; typed ones only inline. */
+  quantity: number;
+  /** The reader's scans are also answered with a toast and a sound; typed ones only inline. */
   fromReader: boolean;
 }
 
@@ -235,6 +237,17 @@ interface ScanFeedback {
 const FAVORITE_PRODUCTS_KEY = "pos_favorite_product_ids";
 const SERVICE_FILTER_VALUE = "__SERVICE__";
 const DEFAULT_SCAN_FEEDBACK: ScanFeedback = { tone: "idle", message: "" };
+
+/** `3*` before a code asks for three units at once. */
+const QUANTITY_PREFIX = /^([1-9]\d{0,3})\*/;
+
+function splitQuantity(value: string): { quantity: number; code: string } {
+  const trimmed = value.trim();
+  const prefix = QUANTITY_PREFIX.exec(trimmed);
+  return prefix
+    ? { quantity: Number(prefix[1]), code: trimmed.slice(prefix[0].length).trim() }
+    : { quantity: 1, code: trimmed };
+}
 
 /**
  * Heuristic (unified "doble intención" field) to tell a real barcode/SKU code
@@ -333,6 +346,7 @@ function POSWorkspace({
   }, [authLoading, site.available]);
   const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const scannerInputRef = useRef<HTMLInputElement | null>(null);
+  const finishSaleButtonRef = useRef<HTMLButtonElement>(null);
   // A scanner focus the page asked for and has not delivered yet: on a hard
   // load the shell can render the page before its grid exists.
   const scannerFocusPendingRef = useRef(false);
@@ -393,7 +407,8 @@ function POSWorkspace({
     setSearchQuery(value);
     if (debounceRef.current) clearTimeout(debounceRef.current);
     debounceRef.current = setTimeout(() => {
-      setDebouncedSearch(value.trim());
+      // A waiting `3*` is not part of what is searched for.
+      setDebouncedSearch(splitQuantity(value).code);
       setCurrentPage(1);
     }, 400);
   }, []);
@@ -720,6 +735,20 @@ function POSWorkspace({
     requestScannerFocus();
   }, [isScannerBlocked, requestScannerFocus]);
 
+  // F2 presses "Finalizar venta", so the key can never do what the button
+  // would refuse. The payment dialog answers F9 itself: two keys, so a double
+  // press cannot charge a card sale.
+  useEffect(() => {
+    const finishSale = (event: KeyboardEvent) => {
+      if (event.key !== "F2" || event.repeat) return;
+      if (document.querySelector('[role="dialog"]')) return;
+      event.preventDefault();
+      finishSaleButtonRef.current?.click();
+    };
+    window.addEventListener("keydown", finishSale);
+    return () => window.removeEventListener("keydown", finishSale);
+  }, []);
+
   // Warm the lazily loaded modal chunks once idle (S1 code splitting).
   useEffect(
     () => prefetchOnIdle([loadPaymentConfirmationModal, loadMobileCartDrawer]),
@@ -880,7 +909,7 @@ function POSWorkspace({
     }
   }, [openedFromMobileCart]);
 
-  const lookUpScan = async ({ code, fromReader }: QueuedScan) => {
+  const lookUpScan = async ({ code, quantity, fromReader }: QueuedScan) => {
     // A compact code left the field when it was taken; clearing again would
     // wipe whatever arrived since. Only a typed free text is still there.
     const clearTypedText = () => {
@@ -890,7 +919,9 @@ function POSWorkspace({
     // reader scan is also said in a toast that names it.
     const refuse = (tone: "warning" | "error", message: string, toastMessage = message) => {
       setScanFeedback({ tone, message });
-      if (fromReader) toast[tone](toastMessage);
+      if (!fromReader) return;
+      toast[tone](toastMessage);
+      scanSound("refused");
     };
 
     try {
@@ -915,26 +946,38 @@ function POSWorkspace({
       }
 
       clearTypedText();
-      if (sellableStock(product) <= 0) {
+      const stock = sellableStock(product);
+      if (stock <= 0) {
         refuse("warning", `${product.name} no tiene stock disponible.`);
         return;
       }
 
       // The live cart: earlier scans of the queue may not have rendered yet.
       const existingItem = cartRef.current.find((item) => item.productId === product.id);
-      if (existingItem && existingItem.quantity >= sellableStock(product)) {
+      if (existingItem && existingItem.quantity >= stock) {
         refuse("warning", `${product.name} ya alcanzó el stock máximo en el carrito.`);
         return;
       }
 
-      if (!addToCart(product)) {
+      // All or nothing: the cart would silently cap the line at the stock.
+      const left = stock - (existingItem?.quantity ?? 0);
+      if (quantity > left) {
+        refuse("warning", `${left === 1 ? "Solo queda" : "Solo quedan"} ${left} de ${product.name}. No se agregó.`);
+        return;
+      }
+
+      if (!addToCart(product, quantity)) {
         refuse("warning", `No se agregó ${product.name}: el carrito está bloqueado.`);
         return;
       }
       setScanFeedback({
         tone: "success",
-        message: `${product.name} agregado al carrito.`,
+        message:
+          quantity > 1
+            ? `${quantity} × ${product.name} agregados al carrito.`
+            : `${product.name} agregado al carrito.`,
       });
+      if (fromReader) scanSound("added");
     } catch (error) {
       if (!scopeIsCurrent()) return;
       clearTypedText();
@@ -970,8 +1013,8 @@ function POSWorkspace({
 
   const takeScan = (scan: QueuedScan) => {
     // Cleared now, not when the answer arrives, so the next scan never mixes
-    // with this one.
-    if (isCompactCode(scan.code)) clearSearchInput();
+    // with this one. A reader scan also spends the `3*` waiting in the field.
+    if (isCompactCode(scan.code) || (scan.fromReader && scan.quantity > 1)) clearSearchInput();
     // Only now: a late answer must not pull the focus from whatever came next.
     if (shouldAutoFocusTextInput()) focusScannerInput();
     scanQueueRef.current.push(scan);
@@ -996,15 +1039,21 @@ function POSWorkspace({
         showCustomerModal
       ) {
         toast.warning(`No se agregó el código ${code}. Cierra la ventana y vuelve a escanear.`);
+        scanSound("refused");
         return;
       }
       if (cartIsLocked()) {
         toast.warning(`No se agregó el código ${code}: el carrito está bloqueado.`);
+        scanSound("refused");
         return;
       }
       // The sale is done: this scan starts the next one.
       if (showReceiptModal) setShowReceiptModal(false);
-      takeScan({ code, fromReader: true });
+      // Read from the field, not the state: the reader hook has just restored
+      // it, and the multiplier waits there whatever has the focus. The code
+      // the reader sent is taken as it is.
+      const { quantity } = splitQuantity(scannerInputRef.current?.value ?? "");
+      takeScan({ code, quantity, fromReader: true });
     },
   });
 
@@ -1019,9 +1068,9 @@ function POSWorkspace({
       return;
     }
 
-    const normalizedCode = searchQuery.trim();
+    const { quantity, code } = splitQuantity(searchQuery);
 
-    if (!normalizedCode) {
+    if (!code) {
       setScanFeedback({
         tone: "warning",
         message: "Escanea o ingresa un código para buscar un producto.",
@@ -1030,7 +1079,7 @@ function POSWorkspace({
       return;
     }
 
-    takeScan({ code: normalizedCode, fromReader: false });
+    takeScan({ code, quantity, fromReader: false });
   };
 
   // Line bases before tax, each already net of its per-item discount.
@@ -1351,6 +1400,8 @@ function POSWorkspace({
       setCart([]);
       // A finished or paused sale must not leave an undo offer pointing at it.
       cartUndo.clearUndo();
+      // Nor a waiting `3*`, which would multiply the next customer's first scan.
+      clearSearchInput();
       setDiscountAmount(0);
       setSelectedCustomer("");
       setOpenedFromMobileCart(false);
@@ -1795,6 +1846,9 @@ function POSWorkspace({
                   options={filterOptions}
                 />
               </div>
+              <p className="hidden text-[13px] text-muted-foreground lg:block">
+                Escribe 3* antes de escanear para agregar 3 unidades.
+              </p>
               {categoriesFailed && (
                 <div role="alert" className="flex flex-wrap items-center gap-2 text-[13px] text-danger-text">
                   <span>No se pudieron cargar las categorías.</span>
@@ -2034,13 +2088,25 @@ function POSWorkspace({
                     </span>
                   </div>
                   <Button
-                    className="h-14 w-full whitespace-nowrap rounded-lg px-2 text-base font-semibold sm:h-14"
+                    ref={finishSaleButtonRef}
+                    // The key wraps under the label where the column is narrow.
+                    className="h-14 w-full flex-wrap content-center gap-y-0 whitespace-nowrap rounded-lg px-2 text-base font-semibold sm:h-14"
+                    aria-keyshortcuts="F2"
                     onClick={openPaymentModal}
                     disabled={cart.length === 0 || cartLocked}
                     loading={checkingOut || createSale.isPending}
                   >
-                    <ShoppingCart className="h-5 w-5" aria-hidden="true" />
-                    Finalizar venta
+                    {/* One item, so only the key can wrap away. */}
+                    <span className="flex items-center gap-2">
+                      <ShoppingCart className="h-5 w-5" aria-hidden="true" />
+                      Finalizar venta
+                    </span>
+                    <kbd
+                      aria-hidden="true"
+                      className="hidden shrink-0 items-center rounded border border-border/70 bg-background px-1.5 py-0.5 id-text text-xs font-medium text-muted-foreground lg:inline-flex"
+                    >
+                      F2
+                    </kbd>
                   </Button>
                 </div>
               </div>

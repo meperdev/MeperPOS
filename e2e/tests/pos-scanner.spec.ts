@@ -81,3 +81,29 @@ test.describe("POS barcode reader", () => {
     await expect(page.getByTestId("pos-cart-total")).toHaveText(cop(coffee.salePrice));
   });
 });
+
+// Outside the block above: its setup adds the first line with the mouse.
+test("POS barcode reader: a cash sale with the keyboard only", async ({ page }) => {
+  await page.goto("/pos");
+  await expect(page.getByTestId("pos-page-root")).toBeVisible();
+  const total = page.getByTestId("pos-cart-total");
+
+  await scan(page, coffee.sku);
+  await expect(total).toHaveText(cop(coffee.salePrice));
+
+  await page.keyboard.press("F2");
+  const payment = page.getByRole("dialog", { name: "Confirmar pago" });
+  // The dialog opens on the cash amount, so the cashier just types it.
+  await expect(payment.getByRole("textbox", { name: "Importe en Efectivo" })).toBeFocused();
+  await page.keyboard.type(String(coffee.salePrice));
+  await expect(payment.getByRole("button", { name: "Confirmar pago" })).toBeEnabled();
+  await page.keyboard.press("F9");
+  const receipt = page.getByRole("dialog", { name: "Venta registrada" });
+  await expect(receipt).toBeVisible();
+
+  await scan(page, coffee.sku);
+
+  await expect(receipt).toBeHidden();
+  await expect(page.getByRole("textbox", { name: "Cantidad" })).toHaveValue("1");
+  await expect(total).toHaveText(cop(coffee.salePrice));
+});

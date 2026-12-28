@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { onlineManager, QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { ReactNode } from "react";
@@ -20,6 +20,8 @@ const toastState = vi.hoisted(() => ({
   info: vi.fn(),
 }));
 const catalogue = vi.hoisted(() => ({ list: [] as unknown[] }));
+const scanSoundMock = vi.hoisted(() => vi.fn());
+const catalogueSearches = vi.hoisted(() => vi.fn());
 
 vi.mock("@/lib/api", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/api")>()),
@@ -52,12 +54,16 @@ vi.mock("@/hooks/usePosSiteContext", () => {
 });
 vi.mock("@/hooks/useProducts", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/hooks/useProducts")>()),
-  useProducts: () => ({
-    data: { data: catalogue.list, meta: { total: catalogue.list.length, totalPages: 1 } },
-    isLoading: false,
-    isFetching: false,
-  }),
+  useProducts: (params: { search?: string }) => {
+    catalogueSearches(params.search);
+    return {
+      data: { data: catalogue.list, meta: { total: catalogue.list.length, totalPages: 1 } },
+      isLoading: false,
+      isFetching: false,
+    };
+  },
 }));
+vi.mock("@/lib/scan-sound", () => ({ scanSound: scanSoundMock }));
 vi.mock("@/hooks/useCategories", () => ({ useCategories: () => ({ data: { data: [] } }) }));
 vi.mock("@/hooks/useCustomers", () => ({
   useCustomers: () => ({ data: { data: [{ id: "customer-1", name: "Ana Perez", documentNumber: "123" }] } }),
@@ -66,7 +72,7 @@ vi.mock("@/hooks/useSales", () => ({
   useCreateSale: () => ({ mutateAsync: createSaleMock, isPending: false }),
 }));
 vi.mock("@/hooks/useLoans", () => ({
-  useCreatePosLoan: () => ({ mutateAsync: vi.fn(), isPending: false }),
+  useCreatePosLoan: () => ({ mutateAsync: vi.fn(async () => ({ agreedCustomerTotal: 1000 })), isPending: false }),
 }));
 vi.mock("@/hooks/useReceipt", () => ({ downloadReceiptPdf: vi.fn(), openReceiptPdf: vi.fn() }));
 
@@ -129,11 +135,16 @@ const lookups = () =>
  * clock instead of depending on how fast this machine types.
  */
 let keyGap = 5;
+/** Time that passes before the next key, on top of its gap. */
+let pause = 0;
 function controlKeyTimes() {
   let clock = 0;
   const times = new WeakMap<Event, number>();
   vi.spyOn(Event.prototype, "timeStamp", "get").mockImplementation(function (this: Event) {
-    if (!times.has(this)) times.set(this, (clock += keyGap));
+    if (!times.has(this)) {
+      times.set(this, (clock += keyGap + pause));
+      pause = 0;
+    }
     return times.get(this)!;
   });
 }
@@ -143,11 +154,18 @@ let client: QueryClient;
 
 const scan = async (code: string) => {
   keyGap = 5;
+  // Nobody pulls the trigger within a key gap of the last thing typed.
+  pause = 1000;
   await user.keyboard(`${code}{Enter}`);
 };
 const typeByHand = async (text: string) => {
   keyGap = 200;
   await user.keyboard(`${text}{Enter}`);
+};
+/** Typed by hand and left in the field, as a `3*` waiting for its scan is. */
+const writeByHand = async (text: string) => {
+  keyGap = 200;
+  await user.keyboard(text);
 };
 
 function renderPos() {
@@ -183,6 +201,8 @@ beforeEach(() => {
   );
   createSaleMock.mockReset();
   Object.values(toastState).forEach((mock) => mock.mockClear());
+  scanSoundMock.mockClear();
+  catalogueSearches.mockClear();
   localStorage.clear();
   user = userEvent.setup();
   controlKeyTimes();
@@ -518,5 +538,415 @@ describe("POS scanner focus", () => {
       await new Promise((resolve) => setTimeout(resolve, 30));
     });
     expect(searchField()).not.toHaveFocus();
+  });
+});
+
+const sounds = () => scanSoundMock.mock.calls.map(([kind]) => kind);
+
+describe("POS scan sounds", () => {
+  it("S9: sounds added for a reader scan that adds a product, once it is added", async () => {
+    const release = holdLookups();
+    renderPos();
+
+    await scan(BEANS.barcode!);
+    expect(sounds()).toEqual([]);
+    await release(BEANS.barcode!);
+
+    expect(sounds()).toEqual(["added"]);
+  });
+
+  it.each([
+    ["not found", "0000000000000"],
+    ["no stock", SOLD_OUT.barcode!],
+  ])("S9: sounds refused for a reader scan: %s", async (_case, code) => {
+    renderPos();
+
+    await scan(code);
+
+    await waitFor(() => expect(sounds()).toEqual(["refused"]));
+  });
+
+  it("S9: sounds refused past the maximum stock", async () => {
+    renderPos();
+    await user.click(tile(LAST_ONE));
+
+    await scan(LAST_ONE.barcode!);
+
+    await waitFor(() => expect(sounds()).toEqual(["refused"]));
+  });
+
+  it("S9: sounds refused when the lookup fails", async () => {
+    renderPos();
+    apiGetMock.mockRejectedValue(new Error("Network Error"));
+
+    await scan(BEANS.barcode!);
+
+    await waitFor(() => expect(sounds()).toEqual(["refused"]));
+  });
+
+  it("S9: sounds refused for a scan over an open dialog", async () => {
+    renderPos();
+    await user.click(tile(RICE));
+    await openPayment();
+
+    await scan(BEANS.barcode!);
+
+    expect(sounds()).toEqual(["refused"]);
+  });
+
+  it("S9: sounds refused for a scan while a checkout holds the cart", async () => {
+    renderPos();
+    await user.click(tile(RICE));
+    apiGetMock.mockImplementationOnce(() => new Promise(() => {}));
+    await user.click(screen.getByRole("button", { name: "Finalizar venta" }));
+
+    await scan(BEANS.barcode!);
+
+    expect(sounds()).toEqual(["refused"]);
+  });
+
+  it("D12: stays silent for codes typed by hand, added or not", async () => {
+    renderPos();
+    await user.click(searchField());
+
+    await typeByHand(BEANS.barcode!);
+    await waitFor(() => expect(quantityOf(BEANS)).toBe("1"));
+    await user.click(searchField());
+    await typeByHand("0000000000000");
+    await waitFor(() => expect(screen.getByText("No encontramos un producto con ese código.")).toBeVisible());
+
+    expect(sounds()).toEqual([]);
+  });
+});
+
+describe("POS quick quantity", () => {
+  /** The `3*` is typed by hand in the search field, as the cashier does. */
+  const writeInSearch = async (text: string) => {
+    await user.click(searchField());
+    await writeByHand(text);
+  };
+
+  it("S10: adds 3 for `3*` and a scan, and the next scan adds 1", async () => {
+    renderPos();
+    await writeInSearch("3*");
+
+    await scan(BEANS.barcode!);
+
+    await waitFor(() => expect(quantityOf(BEANS)).toBe("3"));
+    expect(lookups()).toEqual([BEANS.barcode]);
+    expect(searchField()).toHaveValue("");
+    expect(screen.getByText("3 × Frijol agregados al carrito.")).toBeVisible();
+    expect(sounds()).toEqual(["added"]);
+
+    await scan(RICE.barcode!);
+
+    await waitFor(() => expect(quantityOf(RICE)).toBe("1"));
+    expect(screen.getByText("Arroz agregado al carrito.")).toBeVisible();
+  });
+
+  it("D13: uses the waiting `3*` with the focus on a cart button", async () => {
+    renderPos();
+    await user.click(tile(RICE));
+    await writeInSearch("3*");
+    await user.click(screen.getByRole("button", { name: "Aumentar cantidad" }));
+
+    await scan(BEANS.barcode!);
+
+    await waitFor(() => expect(quantityOf(BEANS)).toBe("3"));
+    expect(quantityOf(RICE)).toBe("2");
+  });
+
+  it("S10: adds 3 for `3*code` typed by hand, silently", async () => {
+    renderPos();
+    await user.click(searchField());
+
+    await typeByHand(`3*${BEANS.barcode}`);
+
+    await waitFor(() => expect(quantityOf(BEANS)).toBe("3"));
+    expect(lookups()).toEqual([BEANS.barcode]);
+    expect(searchField()).toHaveValue("");
+    expect(sounds()).toEqual([]);
+  });
+
+  it("D13: asks for a code on `3*` and Enter, and keeps the multiplier", async () => {
+    renderPos();
+    await user.click(searchField());
+
+    await typeByHand("3*");
+
+    expect(screen.getByText("Escanea o ingresa un código para buscar un producto.")).toBeVisible();
+    expect(searchField()).toHaveValue("3*");
+    expect(lookups()).toEqual([]);
+  });
+
+  it("D14: adds nothing when fewer are left, counting the cart, and names how many", async () => {
+    renderPos();
+    await user.click(tile(RICE));
+    await user.click(tile(RICE));
+    await writeInSearch("9*");
+    const refusal = "Solo quedan 8 de Arroz. No se agregó.";
+
+    await scan(RICE.barcode!);
+
+    await waitFor(() => expect(screen.getByText(refusal)).toBeVisible());
+    expect(quantityOf(RICE)).toBe("2");
+    expect(toastState.warning).toHaveBeenCalledWith(refusal);
+    expect(sounds()).toEqual(["refused"]);
+    expect(searchField()).toHaveValue("");
+  });
+
+  it("does not leave a waiting `3*` for the next customer after financing", async () => {
+    renderPos();
+    await user.click(tile(RICE));
+    await user.click(screen.getByRole("button", { name: /sin cliente/i }));
+    await user.click(screen.getByRole("button", { name: /ana perez/i }));
+    await user.click(searchField());
+    await user.keyboard("3*");
+    await user.click(screen.getByRole("button", { name: "Financiar" }));
+    const dialog = await screen.findByRole("dialog", { name: "Confirmar venta financiada" });
+
+    await user.click(within(dialog).getByRole("button", { name: "Financiar venta" }));
+
+    await waitFor(() => expect(cartNames()).toEqual([]));
+    expect(searchField()).toHaveValue("");
+  });
+
+  it("D14: adds exactly what is left", async () => {
+    renderPos();
+    await user.click(tile(RICE));
+    await writeInSearch("9*");
+
+    await scan(RICE.barcode!);
+
+    await waitFor(() => expect(quantityOf(RICE)).toBe("10"));
+  });
+
+  it.each([
+    ["no stock", SOLD_OUT, "Panela no tiene stock disponible."],
+    ["all of it in the cart", LAST_ONE, "Aceite ya alcanzó el stock máximo en el carrito."],
+  ])("D14: keeps the usual text when nothing is left: %s", async (_case, product, message) => {
+    renderPos();
+    if (product === LAST_ONE) await user.click(tile(LAST_ONE));
+    await writeInSearch("3*");
+
+    await scan(product.barcode!);
+
+    await waitFor(() => expect(screen.getByText(message)).toBeVisible());
+  });
+
+  it("D14: answers a hand-typed quantity past the stock inline, without a toast", async () => {
+    renderPos();
+    await user.click(searchField());
+
+    await typeByHand(`3*${LAST_ONE.barcode}`);
+
+    await waitFor(() => expect(screen.getByText("Solo queda 1 de Aceite. No se agregó.")).toBeVisible());
+    expect(cartNames()).toEqual([]);
+    expect(toastState.warning).not.toHaveBeenCalled();
+    expect(sounds()).toEqual([]);
+  });
+
+  it("D13: takes a reader code literally, even one that looks like a multiplier", async () => {
+    renderPos();
+
+    await scan("2*4X1");
+
+    await waitFor(() => expect(lookups()).toEqual(["2*4X1"]));
+  });
+
+  it("D13: applies the waiting multiplier to a reader code that looks like one", async () => {
+    renderPos();
+    await writeInSearch("3*");
+
+    await scan("2*4X1");
+
+    await waitFor(() => expect(lookups()).toEqual(["2*4X1"]));
+    expect(toastState.error).toHaveBeenCalledWith("No encontramos un producto con el código 2*4X1.");
+    expect(searchField()).toHaveValue("");
+  });
+
+  it("D13: spends the multiplier on a code too long to be cleared by itself", async () => {
+    renderPos();
+    await writeInSearch("3*");
+
+    await scan("9".repeat(70));
+
+    await waitFor(() => expect(lookups()).toEqual(["9".repeat(70)]));
+    expect(searchField()).toHaveValue("");
+  });
+
+  it.each([
+    ["3*arroz", "arroz"],
+    ["3*", undefined],
+    ["0*arroz", "0*arroz"],
+  ])("D13: searches the grid for %s without the multiplier", async (typed, searched) => {
+    renderPos();
+    await writeInSearch("x");
+    await waitFor(() => expect(catalogueSearches).toHaveBeenLastCalledWith("x"));
+    await user.clear(searchField());
+
+    await writeByHand(typed);
+
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 450));
+    });
+    expect(catalogueSearches).toHaveBeenLastCalledWith(searched);
+    expect(searchField()).toHaveValue(typed);
+  });
+
+  it("D16: says how to add several units, outside the live region", async () => {
+    renderPos();
+
+    const hint = screen.getByText("Escribe 3* antes de escanear para agregar 3 unidades.");
+
+    expect(hint.closest('[role="status"], [aria-live]')).toBeNull();
+  });
+});
+
+describe("POS keyboard payment", () => {
+  const press = async (key: string) => {
+    keyGap = 200;
+    await user.keyboard(`{${key}}`);
+  };
+  const paymentDialog = () => screen.queryByRole("dialog", { name: "Confirmar pago" });
+  const findPayment = () => screen.findByRole("dialog", { name: "Confirmar pago" }, { timeout: 3000 });
+  /** Long enough for the price check and the dialog's chunk to have answered. */
+  const settle = () =>
+    act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    });
+  const priceChecks = () => apiGetMock.mock.calls.filter(([url]) => url === "/products").length;
+  const cashAmount = async (dialog: HTMLElement) => {
+    const amount = within(dialog).getByRole("textbox", { name: "Importe en Efectivo" });
+    await waitFor(() => expect(amount).toHaveFocus());
+    return amount;
+  };
+  const soldSale = { id: "sale-1", saleNumber: 101, total: 1000, items: [], payments: [] };
+
+  it("S11: scans, charges and starts the next sale with the keyboard only", async () => {
+    createSaleMock.mockResolvedValue(soldSale);
+    renderPos();
+
+    await scan(RICE.barcode!);
+    await waitFor(() => expect(quantityOf(RICE)).toBe("1"));
+    await press("F2");
+    await cashAmount(await findPayment());
+    await writeByHand("1000");
+    await press("F9");
+    await screen.findByRole("dialog", { name: "Venta registrada" });
+    await scan(BEANS.barcode!);
+
+    await waitFor(() => expect(cartNames()).toEqual(["Eliminar Frijol"]));
+    expect(screen.queryByRole("dialog", { name: "Venta registrada" })).toBeNull();
+    expect(createSaleMock).toHaveBeenCalledTimes(1);
+    expect(createSaleMock.mock.calls[0][0].payments).toEqual([{ method: "CASH", amount: 1000 }]);
+  });
+
+  it("D15: ignores F2 with an empty cart", async () => {
+    renderPos();
+
+    await press("F2");
+    await settle();
+
+    expect(paymentDialog()).toBeNull();
+    expect(priceChecks()).toBe(0);
+  });
+
+  it("D15: ignores a repeated F2", async () => {
+    renderPos();
+    await user.click(tile(RICE));
+
+    fireEvent.keyDown(window, { key: "F2", repeat: true });
+    await settle();
+
+    expect(paymentDialog()).toBeNull();
+    expect(priceChecks()).toBe(0);
+  });
+
+  it("D15: ignores F2 while a dialog is open", async () => {
+    renderPos();
+    await user.click(tile(RICE));
+    await user.click(screen.getByRole("button", { name: /^Reanudar/ }));
+    await screen.findByRole("dialog", { name: "Ventas pausadas" });
+
+    await press("F2");
+    await settle();
+
+    expect(paymentDialog()).toBeNull();
+    expect(priceChecks()).toBe(0);
+  });
+
+  it("D15: refuses F2 like the button while a scan is still being looked up", async () => {
+    holdLookups();
+    renderPos();
+    await user.click(tile(RICE));
+    await scan(BEANS.barcode!);
+
+    await press("F2");
+
+    expect(toastState.info).toHaveBeenCalledWith("Espera a que termine de agregarse el último escaneo");
+    expect(paymentDialog()).toBeNull();
+  });
+
+  it("D15: ignores a repeated F9", async () => {
+    createSaleMock.mockResolvedValue(soldSale);
+    renderPos();
+    await user.click(tile(RICE));
+    await press("F2");
+    const amount = await cashAmount(await findPayment());
+    await writeByHand("1000");
+
+    fireEvent.keyDown(amount, { key: "F9", repeat: true });
+    await settle();
+
+    expect(createSaleMock).not.toHaveBeenCalled();
+    expect(paymentDialog()).toBeVisible();
+  });
+
+  it("D15: ignores F9 while the amount does not cover the total", async () => {
+    renderPos();
+    await user.click(tile(RICE));
+    await press("F2");
+    await cashAmount(await findPayment());
+    await writeByHand("500");
+
+    await press("F9");
+    await settle();
+
+    expect(createSaleMock).not.toHaveBeenCalled();
+    expect(paymentDialog()).toBeVisible();
+    expect(toastState.error).not.toHaveBeenCalled();
+  });
+
+  it("D15: never confirms with Enter, typed or from a reader", async () => {
+    renderPos();
+    await user.click(tile(RICE));
+    await press("F2");
+    const amount = await cashAmount(await findPayment());
+    await writeByHand("1000");
+
+    await press("Enter");
+    await scan(BEANS.barcode!);
+    await settle();
+
+    expect(createSaleMock).not.toHaveBeenCalled();
+    expect(amount).toHaveValue("1.000");
+    expect(paymentDialog()).toBeVisible();
+  });
+
+  it.each([
+    ["Finalizar venta", "F2"],
+    ["Confirmar pago", "F9"],
+  ])("D16: shows the key on %s without renaming it", async (name, key) => {
+    renderPos();
+    await user.click(tile(RICE));
+    if (name === "Confirmar pago") await openPayment();
+
+    // An exact accessible name: the key printed on the button is not part of it.
+    const button = screen.getByRole("button", { name });
+
+    expect(button).toHaveAttribute("aria-keyshortcuts", key);
+    expect(button.querySelector("kbd")).toHaveTextContent(key);
+    expect(button.querySelector("kbd")).toHaveAttribute("aria-hidden", "true");
   });
 });
