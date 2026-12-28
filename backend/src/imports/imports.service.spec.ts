@@ -766,6 +766,28 @@ describe('ImportsService', () => {
     });
   });
 
+  it('creates nothing from the untouched products template', async () => {
+    const send = jest.fn();
+    await service.downloadTemplate({ setHeader: jest.fn(), send });
+    const buffer = send.mock.calls[0][0] as Buffer;
+
+    await expect(
+      service.startProductsImport(makeFile(buffer), 'user-1', 'org-1'),
+    ).rejects.toThrow(
+      'El archivo no contiene filas de productos para importar',
+    );
+    expect(productsService.create).not.toHaveBeenCalled();
+    expect(prisma.category.create).not.toHaveBeenCalled();
+
+    const workbook = new ExcelJS.Workbook();
+    await workbook.xlsx.load(send.mock.calls[0][0]);
+    const examples = workbook
+      .getWorksheet('Instrucciones')!
+      .getColumn(1)
+      .values.join('\n');
+    expect(examples).toContain('Productos - Ejemplo: Nombre: ');
+  });
+
   it('turns parser failures into a safe import exception and protected diagnostic', async () => {
     const marker = 'sensitive-parser-marker';
     const recordDiagnostic = jest.spyOn(

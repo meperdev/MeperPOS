@@ -38,20 +38,24 @@ describe('ImportsController', () => {
     );
   });
 
+  it.each([
+    'downloadTemplate',
+    'startProductsImport',
+    'downloadFullTemplate',
+    'startFullImport',
+    'getImportStatus',
+    'retryImportRow',
+  ] as const)('restricts %s to ADMIN', (route) => {
+    expect(
+      Reflect.getMetadata(ROLES_KEY, ImportsController.prototype[route]),
+    ).toEqual([OrgRole.ADMIN]);
+  });
+
   describe('full template endpoint', () => {
     it('streams the multi-sheet template via TemplateService', async () => {
       const res = { setHeader: jest.fn(), send: jest.fn() };
       await controller.downloadFullTemplate(res as never);
       expect(templateServiceMock.downloadTemplate).toHaveBeenCalledWith(res);
-    });
-
-    it('is restricted to ADMIN and CASHIER', () => {
-      const requiredRoles = Reflect.getMetadata(
-        ROLES_KEY,
-        ImportsController.prototype.downloadFullTemplate,
-      );
-      expect(requiredRoles).toContain(OrgRole.ADMIN);
-      expect(requiredRoles).toContain(OrgRole.CASHIER);
     });
   });
 
@@ -79,15 +83,6 @@ describe('ImportsController', () => {
         OrgRole.CASHIER,
         'request-full-1',
       );
-    });
-
-    it('is restricted to ADMIN and CASHIER', () => {
-      const requiredRoles = Reflect.getMetadata(
-        ROLES_KEY,
-        ImportsController.prototype.startFullImport,
-      );
-      expect(requiredRoles).toContain(OrgRole.ADMIN);
-      expect(requiredRoles).toContain(OrgRole.CASHIER);
     });
   });
 

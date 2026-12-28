@@ -6,6 +6,7 @@ import {
 import { OrgRole } from '@prisma/client';
 import * as ExcelJS from 'exceljs';
 import { MultiSheetImportService } from './multi-sheet-import.service';
+import { TemplateService } from './template.service';
 import * as protectedDiagnostics from '../common/errors/protected-diagnostics';
 
 type PlanLimitResult = {
@@ -1342,6 +1343,71 @@ describe('MultiSheetImportService', () => {
         await retry(jobId, 3, { sku: 'LEC-1', barcode: '7700000000001' }),
       ).toMatchObject({ errors: [{ code: 'DUPLICATE_BARCODE' }] });
       expect(productsService.create).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  describe('the template samples', () => {
+    it('creates nothing from the untouched template', async () => {
+      const buffer = await new TemplateService()
+        .buildWorkbook()
+        .xlsx.writeBuffer();
+
+      await expect(
+        service.startFullImport(
+          makeFile(Buffer.from(buffer)),
+          'user-1',
+          'org-1',
+          OrgRole.ADMIN,
+        ),
+      ).rejects.toThrow('El archivo no contiene filas para importar');
+      for (const target of [
+        productsService,
+        customersService,
+        suppliersService,
+        usersService,
+      ]) {
+        expect(target.create).not.toHaveBeenCalled();
+      }
+    });
+
+    it('refuses the password published in older templates', async () => {
+      const started = await service.startFullImport(
+        makeFile(
+          await buildWorkbookBuffer([
+            {
+              name: 'Usuarios',
+              headers: ['Email', 'Contraseña', 'Nombre', 'Rol'],
+              rows: [
+                [
+                  'ejemplo@correo.com',
+                  'ContrasenaSegura123',
+                  'Ejemplo',
+                  'CASHIER',
+                ],
+              ],
+            },
+          ]),
+        ),
+        'user-1',
+        'org-1',
+        OrgRole.ADMIN,
+      );
+      await flush();
+
+      expect(service.getImportStatus(started.jobId, 'user-1')).toMatchObject({
+        importedCount: 0,
+        errorCount: 1,
+        errors: [
+          {
+            row: 2,
+            code: 'INVALID_PASSWORD',
+            field: 'password',
+            message:
+              'Esa contraseña es la de ejemplo de la plantilla y es pública. Elige otra.',
+          },
+        ],
+      });
+      expect(usersService.create).not.toHaveBeenCalled();
     });
   });
 

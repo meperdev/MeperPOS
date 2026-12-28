@@ -14,6 +14,9 @@ export type UserRole = (typeof USER_ROLES)[number];
 /** Role applied when a row does not specify one. */
 export const DEFAULT_USER_ROLE: UserRole = 'CASHIER';
 
+/** Printed on the sample row of older templates, so anyone can know it. */
+const PUBLISHED_TEMPLATE_PASSWORD = 'ContrasenaSegura123';
+
 /** Normalized user import data after validation. */
 export interface UserImportData {
   email: string;
@@ -89,7 +92,10 @@ export function validateUserRow(
     };
   }
 
-  const policyMessage = validatePasswordPolicy(password);
+  const policyMessage =
+    password === PUBLISHED_TEMPLATE_PASSWORD
+      ? 'Esa contraseña es la de ejemplo de la plantilla y es pública. Elige otra.'
+      : validatePasswordPolicy(password);
   if (policyMessage) {
     return {
       ok: false,

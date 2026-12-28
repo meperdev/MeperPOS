@@ -6,6 +6,7 @@ import {
   SHEET_COLUMN_ALIASES,
   SHEET_REQUIRED_FIELDS,
 } from './helpers/column-detector';
+import { PASSWORD_MIN_LENGTH } from '../common/validators/password.policy';
 
 /** Human readable name of each importable sheet used on the template. */
 export const SHEET_DISPLAY_NAMES: Record<SheetId, string> = {
@@ -48,7 +49,7 @@ const DISPLAY_HEADERS: Record<string, string> = {
   accountType: 'Tipo de Cuenta',
 };
 
-/** Example value shown in the template's sample row. */
+/** Example value of each field, shown on the Instrucciones sheet. */
 const EXAMPLE_VALUES: Record<string, string | number> = {
   name: 'Ejemplo',
   sku: 'IMP-001',
@@ -65,7 +66,7 @@ const EXAMPLE_VALUES: Record<string, string | number> = {
   email: 'ejemplo@correo.com',
   phone: '3001234567',
   segment: 'OCCASIONAL',
-  password: 'ContrasenaSegura123',
+  password: `(mínimo ${PASSWORD_MIN_LENGTH} caracteres y que no sea una contraseña común)`,
   role: 'CASHIER',
   address: 'Calle 123 #45-67',
   contactName: 'Juan Perez',
@@ -115,8 +116,8 @@ export function buildTemplateDefinitions(): SheetTemplateDefinition[] {
 /**
  * Generates the multi-sheet import template workbook on the fly. It contains
  * the four entity sheets (Productos, Clientes, Proveedores, Usuarios) with a
- * marked header row and a sample row, plus an Instrucciones sheet describing
- * required columns, markers and retry guidance.
+ * marked header row only, so nothing in them can be imported by mistake, plus
+ * an Instrucciones sheet with required columns, examples and retry guidance.
  */
 @Injectable()
 export class TemplateService {
@@ -131,7 +132,6 @@ export class TemplateService {
         column.required ? `${column.header} *` : column.header,
       );
       worksheet.addRow(headerRow);
-      worksheet.addRow(definition.columns.map((column) => column.example));
       worksheet.columns.forEach((column) => {
         column.width = 18;
       });
@@ -173,7 +173,7 @@ export class TemplateService {
 
     lines.push(
       '(*) indica columna requerida para importar esa hoja.',
-      'Descarga la plantilla, completa cada hoja y subela en /imports.',
+      'Descarga la plantilla, completa cada hoja y súbela en Configuración > Importar y exportar datos.',
       '',
     );
 
@@ -183,6 +183,14 @@ export class TemplateService {
         .map((column) => column.header)
         .join(', ');
       lines.push(`${definition.sheetName} - Columnas requeridas: ${required}.`);
+    }
+
+    lines.push('');
+    for (const definition of definitions) {
+      const example = definition.columns
+        .map((column) => `${column.header}: ${column.example}`)
+        .join('; ');
+      lines.push(`${definition.sheetName} - Ejemplo: ${example}.`);
     }
 
     lines.push(

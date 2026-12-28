@@ -432,32 +432,6 @@ export class ImportsService implements OnModuleDestroy {
       'Impuesto (%)',
     ]);
 
-    productsSheet.addRow([
-      'Ejemplo Producto 1',
-      'PROD-001',
-      'Bebidas',
-      5000,
-      3500,
-      50,
-      5,
-      '7702011021005',
-      'Descripcion opcional',
-      19,
-    ]);
-
-    productsSheet.addRow([
-      'Ejemplo Producto 2',
-      'PROD-002',
-      'Limpieza',
-      8500,
-      6000,
-      30,
-      3,
-      '',
-      '',
-      0,
-    ]);
-
     productsSheet.columns.forEach((column) => {
       column.width = 18;
     });
@@ -473,6 +447,7 @@ export class ImportsService implements OnModuleDestroy {
       'Si no envias Impuesto (%), se hereda de la categoria (tasa por defecto) o de la configuracion global.',
       'Filas con SKU o codigo de barras duplicado se omitiran y reportaran.',
       'Puedes corregir errores y reintentar fila por fila desde la interfaz.',
+      'Productos - Ejemplo: Nombre: Ejemplo Producto; SKU: PROD-001; Categoria: Bebidas; Precio Venta: 5000; Precio Costo: 3500; Stock: 50; Stock Minimo: 5; Codigo de Barras: 7702011021005; Descripcion: Descripcion opcional; Impuesto (%): 19.',
     ];
 
     instructions.forEach((text) => {
