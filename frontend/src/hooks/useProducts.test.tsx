@@ -15,6 +15,7 @@ vi.mock("@/lib/api", () => ({
 
 import { api } from "@/lib/api";
 import {
+  searchProductsByCode,
   useProducts,
   useQuickSearchProduct,
   useSearchProducts,
@@ -428,5 +429,28 @@ describe("useQuickSearchProduct site scope", () => {
     } finally {
       onlineManager.setOnline(true);
     }
+  });
+});
+
+describe("searchProductsByCode", () => {
+  beforeEach(() => {
+    vi.mocked(api.get).mockReset();
+  });
+
+  it("searches the active products and waits a bounded time", async () => {
+    vi.mocked(api.get).mockResolvedValue(respond(page([{ id: "p1" }])));
+
+    await expect(searchProductsByCode("5555")).resolves.toEqual([{ id: "p1" }]);
+    expect(api.get).toHaveBeenCalledWith(
+      "/products",
+      { search: "5555", status: "active", limit: 200 },
+      { timeout: 8000 },
+    );
+  });
+
+  it("fails when the network does", async () => {
+    vi.mocked(api.get).mockRejectedValue(new Error("Network Error"));
+
+    await expect(searchProductsByCode("5555")).rejects.toThrow("Network Error");
   });
 });

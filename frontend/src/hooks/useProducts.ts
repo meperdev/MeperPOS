@@ -92,6 +92,22 @@ export function useSearchProducts(
 }
 
 const QUICK_SEARCH_TIMEOUT_MS = 8_000;
+/** High enough for a short code that also sits inside longer ones. */
+const CODE_SEARCH_LIMIT = 200;
+
+/**
+ * The active products a scanned code appears in, for screens whose roles
+ * `quick-search` refuses (Bodega). A plain request, not a query: it fails at
+ * once when offline instead of waiting for the network to come back.
+ */
+export async function searchProductsByCode(code: string) {
+  const res = await api.get<PaginatedResponse<Product>>(
+    "/products",
+    { search: code, status: "active", limit: CODE_SEARCH_LIMIT },
+    { timeout: QUICK_SEARCH_TIMEOUT_MS },
+  );
+  return res.data.data;
+}
 
 /**
  * The POS scanner: the exact barcode/SKU lookup runs for the site the till is
