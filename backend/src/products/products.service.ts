@@ -1392,19 +1392,28 @@ export class ProductsService {
     }
 
     const site = this.siteScope(locationId, organizationId);
-    const product = await this.prisma.product.findFirst({
+    // Prisma's insensitive `equals` is an ILIKE on PostgreSQL and does not
+    // escape the value, so `%`, `_` and `\` are escaped to match as text.
+    const literal = normalizedCode.replace(/[\\%_]/g, '\\$&');
+    const candidates = await this.prisma.product.findMany({
       where: {
         ...(organizationId ? { organizationId } : {}),
         active: true,
         OR: [
-          {
-            barcode: { equals: normalizedCode, mode: 'insensitive' as const },
-          },
-          { sku: { equals: normalizedCode, mode: 'insensitive' as const } },
+          { barcode: { equals: literal, mode: 'insensitive' as const } },
+          { sku: { equals: literal, mode: 'insensitive' as const } },
         ],
       },
       include: { category: true },
     });
+
+    // A code can be one product's barcode and another's SKU: the barcode wins.
+    const folded = normalizedCode.toLowerCase();
+    const product =
+      candidates.find(({ barcode }) => barcode === normalizedCode) ??
+      candidates.find(({ barcode }) => barcode?.toLowerCase() === folded) ??
+      candidates.find(({ sku }) => sku === normalizedCode) ??
+      candidates.find(({ sku }) => sku.toLowerCase() === folded);
 
     if (!product) {
       return null;
