@@ -53,6 +53,9 @@ export interface ParsedProductData {
   costInferred: boolean;
 }
 
+/** `7.70E+12` or `7,70E+12`: a code a spreadsheet rounded to a number. */
+const SCIENTIFIC_NOTATION = /^\d+([.,]\d+)?E\+\d+$/i;
+
 export type ParseProductRowResult =
   | {
       kind: 'error';
@@ -88,6 +91,19 @@ export function parseProductRow(
   let sku = normalizeText(mapped.sku);
   if (!sku) {
     sku = buildGeneratedSku(rowIndex - 1);
+  }
+
+  // A leading apostrophe is how a spreadsheet marks text; it is not the code.
+  const barcode = normalizeText(mapped.barcode).replace(/^'/, '');
+  if (SCIENTIFIC_NOTATION.test(barcode)) {
+    return {
+      kind: 'error',
+      errorCode: 'INVALID_BARCODE',
+      message:
+        'El código de barras está en notación científica y perdió dígitos. Escribe el código completo en una celda con formato de texto.',
+      field: 'barcode',
+      mappedData: { ...mapped, sku, name },
+    };
   }
 
   const salePrice = parseDecimal(mapped.salePrice);
@@ -178,7 +194,7 @@ export function parseProductRow(
     data: {
       name,
       sku,
-      barcode: normalizeText(mapped.barcode) || undefined,
+      barcode: barcode || undefined,
       category: normalizeText(mapped.category) || 'General',
       salePrice,
       costPrice,

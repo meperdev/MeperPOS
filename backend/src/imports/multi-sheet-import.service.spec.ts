@@ -827,6 +827,94 @@ describe('MultiSheetImportService', () => {
     });
   });
 
+  describe('codes read from the file', () => {
+    async function importProducts(
+      rows: Array<Array<string | number>>,
+      formats: Record<string, string> = {},
+    ) {
+      const workbook = new ExcelJS.Workbook();
+      const worksheet = workbook.addWorksheet('Productos');
+      worksheet.addRow([
+        'Nombre',
+        'SKU',
+        'Precio Venta',
+        'Stock',
+        'Codigo de Barras',
+      ]);
+      rows.forEach((row) => worksheet.addRow(row));
+      for (const [address, numFmt] of Object.entries(formats)) {
+        worksheet.getCell(address).numFmt = numFmt;
+      }
+
+      const started = await service.startFullImport(
+        makeFile(Buffer.from(await workbook.xlsx.writeBuffer())),
+        'user-1',
+        'org-1',
+        OrgRole.ADMIN,
+      );
+      await flush();
+      return started.jobId;
+    }
+
+    it('keeps the zeros a zero-only number format shows and leaves other numbers unchanged', async () => {
+      await importProducts(
+        [
+          ['Pan', 123, 5000, 10, 7701],
+          ['Leche', 'L-1', 5000, 10, 7702011021005],
+        ],
+        { B2: '000000', E2: '0000000000000' },
+      );
+
+      expect(
+        productsService.create.mock.calls.map(([dto]) => [
+          dto.sku,
+          dto.barcode,
+          dto.salePrice,
+        ]),
+      ).toEqual([
+        ['000123', '0000000007701', 5000],
+        ['L-1', '7702011021005', 5000],
+      ]);
+    });
+
+    it.each(['7.70E+12', '7,70E+12'])(
+      'reports the barcode %s and stores nothing, also on an uncorrected retry',
+      async (barcode) => {
+        const jobId = await importProducts([
+          ['Pan', 'PAN-1', 5000, 10, barcode],
+        ]);
+        const rejected = {
+          code: 'INVALID_BARCODE',
+          field: 'barcode',
+          row: 2,
+        };
+        expect(service.getImportStatus(jobId, 'user-1')).toMatchObject({
+          importedCount: 0,
+          errorCount: 1,
+          errors: [rejected],
+        });
+
+        const retried = await service.retryImportRow(
+          jobId,
+          'user-1',
+          {
+            rowIndex: 2,
+            sheetId: 'productos',
+            correctedData: { name: 'Pan integral' },
+          },
+          OrgRole.ADMIN,
+        );
+
+        expect(retried).toMatchObject({
+          importedCount: 0,
+          errorCount: 1,
+          errors: [rejected],
+        });
+        expect(productsService.create).not.toHaveBeenCalled();
+      },
+    );
+  });
+
   describe('sheet-aware retry', () => {
     it('retries a failed clientes row against the customer handler and reconciles counters', async () => {
       const buffer = await buildWorkbookBuffer([

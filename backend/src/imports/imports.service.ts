@@ -21,6 +21,7 @@ import type {
   ImportSheetStatus,
 } from './engine/import-sheet-handler.interface';
 import { parseProductRow } from './engine/handlers/product.handler';
+import { cellToString } from './helpers/cell-value';
 import {
   detectColumnMapping,
   type ColumnMapping,
@@ -463,6 +464,9 @@ export class ImportsService implements OnModuleDestroy {
     productsSheet.columns.forEach((column) => {
       column.width = 18;
     });
+    // SKU and barcode stay text, so a spreadsheet keeps their zeros and digits.
+    productsSheet.getColumn(2).numFmt = '@';
+    productsSheet.getColumn(8).numFmt = '@';
 
     const instructionsSheet = workbook.addWorksheet('Instrucciones');
     const instructions = [
@@ -1266,7 +1270,7 @@ export class ImportsService implements OnModuleDestroy {
 
     const headers: string[] = [];
     for (let i = 1; i <= maxColumns; i += 1) {
-      headers.push(this.cellValueToString(headerRow.getCell(i).value));
+      headers.push(cellToString(headerRow.getCell(i)));
     }
 
     const rows: ParsedFileRow[] = [];
@@ -1281,9 +1285,7 @@ export class ImportsService implements OnModuleDestroy {
           return;
         }
 
-        const value = this.cellValueToString(
-          row.getCell(headerIndex + 1).value,
-        );
+        const value = cellToString(row.getCell(headerIndex + 1));
         rawData[header] = value;
 
         if (value.length > 0) {
@@ -1395,43 +1397,6 @@ export class ImportsService implements OnModuleDestroy {
     }
 
     return rows;
-  }
-
-  private cellValueToString(value: ExcelJS.CellValue): string {
-    if (value === null || value === undefined) {
-      return '';
-    }
-
-    if (value instanceof Date) {
-      return value.toISOString();
-    }
-
-    if (typeof value === 'string') {
-      return value.trim();
-    }
-
-    if (typeof value === 'number' || typeof value === 'boolean') {
-      return String(value);
-    }
-
-    if (typeof value === 'object') {
-      if ('text' in value && typeof value.text === 'string') {
-        return value.text.trim();
-      }
-
-      if ('richText' in value && Array.isArray(value.richText)) {
-        return value.richText
-          .map((entry) => entry.text ?? '')
-          .join('')
-          .trim();
-      }
-
-      if ('result' in value) {
-        return this.cellValueToString(value.result as ExcelJS.CellValue);
-      }
-    }
-
-    return String(value).trim();
   }
 
   private sanitizeCorrectedData(data: Record<string, unknown>) {
