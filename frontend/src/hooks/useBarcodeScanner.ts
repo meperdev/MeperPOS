@@ -9,6 +9,12 @@ import { useEffect, useLayoutEffect, useRef } from "react";
  */
 const MAX_AVERAGE_GAP_MS = 50;
 const MAX_KEY_GAP_MS = 100;
+/**
+ * A longer silence than that, up to this one, is a reader that stalled (a radio
+ * resending a key): the code goes on, but the pace is measured from there. The
+ * tail alone would be looked up as another code.
+ */
+const MAX_STALL_MS = 250;
 /** Shorter bursts are shortcuts or quick typing, not a code. */
 const MIN_CODE_LENGTH = 4;
 
@@ -16,8 +22,8 @@ type TextField = HTMLInputElement | HTMLTextAreaElement;
 
 interface Burst {
   code: string;
-  /** `timeStamp` of the first character. */
-  startedAt: number;
+  /** Where the pace is measured from: the first character, or the last stall. */
+  pacedFrom: { index: number; at: number };
   /** `timeStamp` of the last character. */
   at: number;
   target: Element | null;
@@ -36,7 +42,7 @@ function startBurst(target: Element | null, startedAt: number): Burst {
     target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement
       ? { element: target, value: target.value }
       : null;
-  return { code: "", startedAt, at: startedAt, target, field };
+  return { code: "", pacedFrom: { index: 0, at: startedAt }, at: startedAt, target, field };
 }
 
 /**
@@ -73,21 +79,26 @@ export function useBarcodeScanner(options: BarcodeScannerOptions) {
     const handleKeyDown = (event: KeyboardEvent) => {
       // A reader holds Shift for capitals: it neither adds to a code nor ends it.
       if (event.key === "Shift") return;
-      const running =
-        burst && event.timeStamp - burst.at <= MAX_KEY_GAP_MS ? burst : null;
+      const gap = burst ? event.timeStamp - burst.at : Infinity;
+      const running = gap <= MAX_STALL_MS ? burst : null;
       burst = null;
       if (event.ctrlKey || event.altKey || event.metaKey || event.repeat || event.isComposing) return;
 
       if (event.key.length === 1) {
         burst = running ?? startBurst(event.target instanceof Element ? event.target : null, event.timeStamp);
+        if (running && gap > MAX_KEY_GAP_MS) {
+          burst.pacedFrom = { index: burst.code.length, at: event.timeStamp };
+        }
         burst.code += event.key;
         burst.at = event.timeStamp;
         return;
       }
 
-      if (event.key !== "Enter" || !running) return;
-      if (running.code.length < MIN_CODE_LENGTH || /\s/.test(running.code)) return;
-      if ((event.timeStamp - running.startedAt) / running.code.length > MAX_AVERAGE_GAP_MS) return;
+      if (event.key !== "Enter" || !running || gap > MAX_KEY_GAP_MS) return;
+      const { index, at } = running.pacedFrom;
+      const paced = running.code.length - index;
+      if (paced < MIN_CODE_LENGTH || /\s/.test(running.code)) return;
+      if ((event.timeStamp - at) / paced > MAX_AVERAGE_GAP_MS) return;
       const dialog = running.target?.closest('[role="dialog"]');
       if (dialog && !optionsRef.current.ownsDialog(dialog)) return;
 

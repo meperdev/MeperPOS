@@ -634,6 +634,19 @@ function mockResumeReads(
   );
 }
 
+/**
+ * Keys arrive at a reader's pace. The POS tells a scan from typing by the time
+ * between keys, and on a busy machine the real clock cuts a typed code in two.
+ */
+beforeEach(() => {
+  let clock = 0;
+  const times = new WeakMap<Event, number>();
+  vi.spyOn(Event.prototype, "timeStamp", "get").mockImplementation(function (this: Event) {
+    if (!times.has(this)) times.set(this, (clock += 5));
+    return times.get(this)!;
+  });
+});
+
 /** Route registered catalog products and resume balances; unexpected GETs fail. */
 beforeEach(() => {
   productFixtures.clear();

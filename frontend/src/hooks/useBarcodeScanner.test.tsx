@@ -133,6 +133,32 @@ describe("useBarcodeScanner", () => {
     expect(field()).toHaveValue("12");
   });
 
+  // A radio that resends a key: the tail alone would be another product's code.
+  it("keeps the whole code of a burst that stalls", async () => {
+    await user.click(field());
+
+    await user.keyboard("77012");
+    keyGap = 220;
+    await user.keyboard("3");
+    keyGap = 5;
+    await user.keyboard("45678{Enter}");
+
+    expect(onScan).toHaveBeenCalledExactlyOnceWith("77012345678");
+    expect(field()).toHaveValue("12");
+  });
+
+  it("leaves what was typed before the scan out of the code", async () => {
+    await user.click(field());
+
+    keyGap = 300;
+    await user.keyboard("3*");
+    keyGap = 5;
+    await user.keyboard("77012345{Enter}");
+
+    expect(onScan).toHaveBeenCalledExactlyOnceWith("77012345");
+    expect(field()).toHaveValue("123*");
+  });
+
   // An amount typed on the number pad by a quick hand.
   it("leaves fast typing by hand alone", async () => {
     keyGap = 70;
@@ -161,7 +187,7 @@ describe("useBarcodeScanner", () => {
 
   it("starts over after a pause, so only the last burst is the code", async () => {
     await user.keyboard("1111");
-    keyGap = 200;
+    keyGap = 300;
     await user.keyboard("7");
     keyGap = 5;
     await user.keyboard("702{Enter}");
