@@ -1041,38 +1041,43 @@ describe('MultiSheetImportService', () => {
         },
       ]);
 
-      expect(productsService.create.mock.calls.map(([dto]) => dto.name)).toEqual(
-        ['Pan integral'],
-      );
+      expect(
+        productsService.create.mock.calls.map(([dto]) => dto.name),
+      ).toEqual(['Pan integral']);
     });
 
-    it.each(['#N/A', '#REF!', '#VALUE!', '#DIV/0!', '#NAME?', '#NUM!', '#NULL!'])(
-      'reports a %s cell instead of using a default',
-      async (code) => {
-        const jobId = await importSheets([
-          {
-            name: 'Productos',
-            headers: productHeaders,
-            rows: [['Pan', 'A', 5000, excelError(code), 10, '']],
-          },
-        ]);
+    it.each([
+      '#N/A',
+      '#REF!',
+      '#VALUE!',
+      '#DIV/0!',
+      '#NAME?',
+      '#NUM!',
+      '#NULL!',
+    ])('reports a %s cell instead of using a default', async (code) => {
+      const jobId = await importSheets([
+        {
+          name: 'Productos',
+          headers: productHeaders,
+          rows: [['Pan', 'A', 5000, excelError(code), 10, '']],
+        },
+      ]);
 
-        expect(service.getImportStatus(jobId, 'user-1')).toMatchObject({
-          importedCount: 0,
-          errorCount: 1,
-          errors: [
-            {
-              row: 2,
-              code: 'INVALID_CELL',
-              field: 'costPrice',
-              message: `La celda tiene un error de Excel (${code}). Corrígelo para importar la fila.`,
-            },
-          ],
-        });
-        expect(productsService.create).not.toHaveBeenCalled();
-        expect(prisma.category.create).not.toHaveBeenCalled();
-      },
-    );
+      expect(service.getImportStatus(jobId, 'user-1')).toMatchObject({
+        importedCount: 0,
+        errorCount: 1,
+        errors: [
+          {
+            row: 2,
+            code: 'INVALID_CELL',
+            field: 'costPrice',
+            message: `La celda tiene un error de Excel (${code}). Corrígelo para importar la fila.`,
+          },
+        ],
+      });
+      expect(productsService.create).not.toHaveBeenCalled();
+      expect(prisma.category.create).not.toHaveBeenCalled();
+    });
 
     it.each([
       {

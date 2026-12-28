@@ -19,18 +19,14 @@ import type { RetryImportRowDto } from './dto/import.dto';
 import type {
   SheetId,
   ImportSheetStatus,
+  ParsedFileRow,
 } from './engine/import-sheet-handler.interface';
 import { parseProductRow } from './engine/handlers/product.handler';
 import {
-  cellToString,
-  codeCellToString,
-  readCell,
-} from './helpers/cell-value';
-import {
   detectColumnMapping,
-  isProductCodeHeader,
   type ColumnMapping,
 } from './helpers/column-detector';
+import { readWorksheet } from './helpers/worksheet-reader';
 import {
   buildGeneratedSku,
   findExcelError,
@@ -68,11 +64,6 @@ interface ImportRowError {
   retried: boolean;
   retriedSuccess?: boolean;
   editableFields: string[];
-}
-
-interface ParsedFileRow {
-  rowIndex: number;
-  rawData: Record<string, string | number>;
 }
 
 interface ParsedFilePayload {
@@ -1267,47 +1258,13 @@ export class ImportsService implements OnModuleDestroy {
       throw new BadRequestException('El archivo Excel no contiene hojas');
     }
 
-    const headerRow = worksheet.getRow(1);
-    const maxColumns = Math.max(headerRow.cellCount, worksheet.columnCount);
+    const parsed = readWorksheet(worksheet);
 
-    if (maxColumns === 0) {
+    if (!parsed) {
       throw new BadRequestException('No se detectaron columnas en el archivo');
     }
 
-    const headers: string[] = [];
-    for (let i = 1; i <= maxColumns; i += 1) {
-      headers.push(cellToString(headerRow.getCell(i)));
-    }
-
-    const rows: ParsedFileRow[] = [];
-
-    for (let rowIndex = 2; rowIndex <= worksheet.rowCount; rowIndex += 1) {
-      const row = worksheet.getRow(rowIndex);
-      const rawData: ParsedFileRow['rawData'] = {};
-      let hasValues = false;
-
-      headers.forEach((header, headerIndex) => {
-        if (!header) {
-          return;
-        }
-
-        const cell = row.getCell(headerIndex + 1);
-        const value = isProductCodeHeader(header)
-          ? codeCellToString(cell)
-          : readCell(cell);
-        rawData[header] = value;
-
-        if (value !== '') {
-          hasValues = true;
-        }
-      });
-
-      if (hasValues) {
-        rows.push({ rowIndex, rawData });
-      }
-    }
-
-    return { headers, rows };
+    return parsed;
   }
 
   private parseCsvFile(buffer: Buffer): ParsedFilePayload {

@@ -17,12 +17,8 @@ import { ProductsService } from '../products/products.service';
 import { CustomersService } from '../customers/customers.service';
 import { SuppliersService } from '../suppliers/suppliers.service';
 import { UsersService } from '../users/users.service';
-import { isProductCodeHeader, normalizeHeader } from './helpers/column-detector';
-import {
-  cellToString,
-  codeCellToString,
-  readCell,
-} from './helpers/cell-value';
+import { normalizeHeader } from './helpers/column-detector';
+import { readWorksheet } from './helpers/worksheet-reader';
 import { normalizeLookupKey } from './helpers/row-validator';
 import { SheetRegistry } from './engine/sheet-registry';
 import { ProductHandler } from './engine/handlers/product.handler';
@@ -1005,50 +1001,18 @@ export class MultiSheetImportService implements OnModuleDestroy {
     const sheets: ParsedWorkbookSheet[] = [];
 
     for (const worksheet of workbook.worksheets) {
-      const headerRow = worksheet.getRow(1);
-      const maxColumns = Math.max(headerRow.cellCount, worksheet.columnCount);
+      const parsed = readWorksheet(worksheet);
 
-      if (maxColumns === 0) {
+      if (!parsed) {
         throw new UnprocessableEntityException(
           'No se detectaron columnas en el archivo',
         );
       }
 
-      const headers: string[] = [];
-      for (let i = 1; i <= maxColumns; i += 1) {
-        headers.push(cellToString(headerRow.getCell(i)));
-      }
-
-      const rows: ParsedFileRow[] = [];
-      for (let rowIndex = 2; rowIndex <= worksheet.rowCount; rowIndex += 1) {
-        const row = worksheet.getRow(rowIndex);
-        const rawData: ParsedFileRow['rawData'] = {};
-        let hasValues = false;
-
-        headers.forEach((header, headerIndex) => {
-          if (!header) {
-            return;
-          }
-          const cell = row.getCell(headerIndex + 1);
-          const value = isProductCodeHeader(header)
-            ? codeCellToString(cell)
-            : readCell(cell);
-          rawData[header] = value;
-          if (value !== '') {
-            hasValues = true;
-          }
-        });
-
-        if (hasValues) {
-          rows.push({ rowIndex, rawData });
-        }
-      }
-
       sheets.push({
         name: worksheet.name,
         sheetId: this.resolveSheetId(worksheet.name),
-        headers,
-        rows,
+        ...parsed,
       });
     }
 

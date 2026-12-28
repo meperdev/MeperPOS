@@ -714,7 +714,11 @@ describe('ImportsService', () => {
       const workbook = new ExcelJS.Workbook();
       const worksheet = workbook.addWorksheet('Productos');
       worksheet.addRow(['Nombre', 'SKU', 'Precio Venta', 'Stock']);
-      worksheet.addRow(['', 'A', { formula: 'NA()', result: { error: '#N/A' } }]);
+      worksheet.addRow([
+        '',
+        'A',
+        { formula: 'NA()', result: { error: '#N/A' } },
+      ]);
       const jobId = await importFile(
         Buffer.from(await workbook.xlsx.writeBuffer()),
       );
