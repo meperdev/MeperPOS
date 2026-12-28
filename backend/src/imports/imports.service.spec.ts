@@ -41,6 +41,36 @@ function makeFile(
   } as Express.Multer.File;
 }
 
+/**
+ * One product per row: name, SKU, sale price, stock, barcode. A `{ value,
+ * numFmt }` cell is a number shown through that format.
+ */
+type CodeCell = string | number | { value: number; numFmt: string };
+
+async function buildCodesXlsxBuffer(rows: CodeCell[][]): Promise<Buffer> {
+  const workbook = new ExcelJS.Workbook();
+  const worksheet = workbook.addWorksheet('Productos');
+  worksheet.addRow([
+    'Nombre',
+    'SKU',
+    'Precio Venta',
+    'Stock',
+    'Codigo de Barras',
+  ]);
+  rows.forEach((cells, rowOffset) => {
+    cells.forEach((cell, columnOffset) => {
+      const target = worksheet.getCell(rowOffset + 2, columnOffset + 1);
+      if (typeof cell === 'object') {
+        target.value = cell.value;
+        target.numFmt = cell.numFmt;
+      } else {
+        target.value = cell;
+      }
+    });
+  });
+  return Buffer.from(await workbook.xlsx.writeBuffer());
+}
+
 describe('ImportsService', () => {
   let service: ImportsService;
   let prisma: any;
@@ -493,6 +523,186 @@ describe('ImportsService', () => {
       expect.objectContaining({ jobId: started.jobId, row: 2 }),
       expect.any(Error),
     );
+  });
+
+  describe('codes read from the file', () => {
+    async function importFile(buffer: Buffer, name?: string) {
+      const started = await service.startProductsImport(
+        makeFile(buffer, name),
+        'user-1',
+        'org-1',
+      );
+      await flush();
+      return started.jobId;
+    }
+
+    const createdProducts = () =>
+      productsService.create.mock.calls.map(
+        ([dto]) => dto as Record<string, unknown>,
+      );
+
+    it('keeps the zeros a zero-only number format shows', async () => {
+      await importFile(
+        await buildCodesXlsxBuffer([
+          [
+            'Pan',
+            { value: 123, numFmt: '000000' },
+            { value: 5000, numFmt: '000000' },
+            { value: 10, numFmt: '000' },
+            { value: 7701, numFmt: '0000000000000' },
+          ],
+        ]),
+      );
+
+      expect(createdProducts()).toEqual([
+        expect.objectContaining({
+          sku: '000123',
+          barcode: '0000000007701',
+          salePrice: 5000,
+          costPrice: 5000,
+          stock: 10,
+        }),
+      ]);
+    });
+
+    // A document or a phone already stored without its zeros must still match.
+    it('reads other columns as before, whatever their number format', async () => {
+      await importFile(
+        await buildCodesXlsxBuffer([
+          [{ value: 123, numFmt: '000000' }, 'A', 5000, 10, ''],
+          [{ value: 7.7e12, numFmt: '0.00E+00' }, 'B', 5000, 10, ''],
+        ]),
+      );
+
+      expect(createdProducts().map(({ name }) => name)).toEqual([
+        '123',
+        '7700000000000',
+      ]);
+    });
+
+    it('reads plain, General, one-zero and decimal numbers unchanged and drops a leading apostrophe', async () => {
+      await importFile(
+        await buildCodesXlsxBuffer([
+          ['Uno', 'A', 5000, 10, 7702011021005],
+          ['Dos', 'B', 5000, 10, { value: 7701, numFmt: 'General' }],
+          ['Tres', 'C', { value: 5000.5, numFmt: '0' }, 10, ''],
+          ['Cuatro', 'D', 5000, 10, "'0007702"],
+        ]),
+      );
+
+      expect(
+        createdProducts().map(({ barcode, salePrice }) => [barcode, salePrice]),
+      ).toEqual([
+        ['7702011021005', 5000],
+        ['7701', 5000],
+        [undefined, 5000.5],
+        ['0007702', 5000],
+      ]);
+    });
+
+    // Opening the damaged CSV in a spreadsheet and saving it turns the text
+    // into the rounded number; a whole code shown that way is still intact.
+    it('reports a barcode stored as the rounded number it shows and keeps a whole one', async () => {
+      await importFile(
+        await buildCodesXlsxBuffer([
+          ['Dañado', 'A', 5000, 10, { value: 7.7e12, numFmt: '0.00E+00' }],
+          [
+            'Intacto',
+            'B',
+            5000,
+            10,
+            { value: 7702011021005, numFmt: '0.00E+00' },
+          ],
+          ['Redondo', 'C', 5000, 10, 7700000000000],
+        ]),
+      );
+
+      expect(createdProducts().map(({ barcode }) => barcode)).toEqual([
+        '7702011021005',
+        '7700000000000',
+      ]);
+    });
+
+    it.each(['7.70E+12', '7,70E+12'])(
+      'reports the barcode %s and stores nothing, also on an uncorrected retry',
+      async (barcode) => {
+        const jobId = await importFile(
+          await buildCodesXlsxBuffer([['Pan', 'PAN-1', 5000, 10, barcode]]),
+        );
+
+        const rejected = {
+          code: 'INVALID_BARCODE',
+          field: 'barcode',
+          row: 2,
+        };
+        expect(service.getImportStatus(jobId, 'user-1')).toMatchObject({
+          importedCount: 0,
+          errorCount: 1,
+          errors: [rejected],
+        });
+
+        const retried = await service.retryImportRow(jobId, 'user-1', {
+          rowIndex: 2,
+          correctedData: { name: 'Pan integral' },
+        });
+
+        expect(retried).toMatchObject({
+          importedCount: 0,
+          errorCount: 1,
+          errors: [rejected],
+        });
+        expect(productsService.create).not.toHaveBeenCalled();
+        expect(prisma.category.create).not.toHaveBeenCalled();
+
+        const corrected = await service.retryImportRow(jobId, 'user-1', {
+          rowIndex: 2,
+          correctedData: { barcode: '7700000000123' },
+        });
+
+        expect(corrected).toMatchObject({ importedCount: 1, errorCount: 0 });
+        expect(createdProducts()).toEqual([
+          expect.objectContaining({ barcode: '7700000000123' }),
+        ]);
+      },
+    );
+
+    it('rejects a scientific barcode from a CSV file and accepts an alphanumeric one', async () => {
+      const jobId = await importFile(
+        Buffer.from(
+          'Nombre;SKU;Precio Venta;Stock;Codigo de Barras\n' +
+            'Pan;PAN-1;5000;10;7,70E+12\n' +
+            'Cable;CAB-1;5000;10;ABC-1E5\n',
+        ),
+        'inventario.csv',
+      );
+
+      expect(service.getImportStatus(jobId, 'user-1')).toMatchObject({
+        importedCount: 1,
+        errors: [{ code: 'INVALID_BARCODE', row: 2 }],
+      });
+      expect(createdProducts()).toEqual([
+        expect.objectContaining({ barcode: 'ABC-1E5' }),
+      ]);
+    });
+
+    it('serves a template whose SKU and barcode columns are text', async () => {
+      const send = jest.fn();
+      await service.downloadTemplate({ setHeader: jest.fn(), send });
+
+      const workbook = new ExcelJS.Workbook();
+      await workbook.xlsx.load(send.mock.calls[0][0]);
+      const sheet = workbook.getWorksheet('Productos')!;
+      const headers = sheet.getRow(1).values as string[];
+
+      for (const header of ['SKU', 'Codigo de Barras']) {
+        const column = headers.indexOf(header);
+        expect(sheet.getColumn(column).numFmt).toBe('@');
+        expect(sheet.getRow(2).getCell(column).numFmt).toBe('@');
+      }
+      expect(
+        sheet.getColumn(headers.indexOf('Precio Venta')).numFmt,
+      ).toBeUndefined();
+    });
   });
 
   it('turns parser failures into a safe import exception and protected diagnostic', async () => {

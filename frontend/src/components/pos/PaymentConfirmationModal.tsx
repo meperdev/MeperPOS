@@ -106,6 +106,25 @@ export function PaymentConfirmationModal({
   const [written, setWritten] = useState<ReadonlySet<PaymentType>>(new Set());
   const rowsRef = useRef<HTMLUListElement>(null);
   const focusNext = useRef<PaymentType | null>(null);
+  const confirmRef = useRef<HTMLButtonElement>(null);
+
+  // F9 presses "Confirmar pago", so the key can never do what the button would
+  // refuse. Not Enter: a reader too slow to be recognised would charge with a
+  // barcode as the amount.
+  useEffect(() => {
+    if (!isOpen) return;
+    const confirm = (event: KeyboardEvent) => {
+      if (event.key !== "F9" || event.repeat) return;
+      const button = confirmRef.current;
+      // A dialog opened over this one (the command palette) keeps its keys.
+      const dialog = event.target instanceof Element ? event.target.closest('[role="dialog"]') : null;
+      if (!button || (dialog && !dialog.contains(button))) return;
+      event.preventDefault();
+      button.click();
+    };
+    window.addEventListener("keydown", confirm);
+    return () => window.removeEventListener("keydown", confirm);
+  }, [isOpen]);
 
   // A method just added is the one the cashier is about to fill in.
   useEffect(() => {
@@ -207,6 +226,8 @@ export function PaymentConfirmationModal({
             Volver
           </Button>
           <Button
+            ref={confirmRef}
+            aria-keyshortcuts="F9"
             onClick={onConfirm}
             className="h-11 text-sm sm:h-11"
             disabled={!canConfirm || loading}
@@ -214,6 +235,12 @@ export function PaymentConfirmationModal({
           >
             <Check className="h-4 w-4" aria-hidden="true" />
             Confirmar pago
+            <kbd
+              aria-hidden="true"
+              className="hidden shrink-0 items-center rounded border border-border/70 bg-background px-1.5 py-0.5 id-text text-xs font-medium text-muted-foreground lg:inline-flex"
+            >
+              F9
+            </kbd>
           </Button>
         </div>
       }

@@ -8,6 +8,7 @@ import { PrismaService } from '../src/prisma/prisma.service';
 import { SettingsService } from '../src/settings/settings.service';
 import { CloudinaryService } from '../src/cloudinary/cloudinary.service';
 import { PlanLimitService } from '../src/plan-limits/plan-limits.service';
+import { LocationsService } from '../src/locations/locations.service';
 import { JwtAuthGuard } from '../src/auth/jwt.strategy';
 
 /**
@@ -91,6 +92,9 @@ describe('CASHIER quick-search on the registered products contract (e2e)', () =>
     taxable: false,
     taxRate: 0,
     stock: 10,
+    reservedStock: 0,
+    type: 'PRODUCT',
+    tracksStock: true,
     minStock: 2,
     imageUrl: null,
     categoryId: 'cat-1',
@@ -132,6 +136,7 @@ describe('CASHIER quick-search on the registered products contract (e2e)', () =>
         { provide: SettingsService, useValue: settingsServiceMock },
         { provide: CloudinaryService, useValue: cloudinaryServiceMock },
         { provide: PlanLimitService, useValue: planLimitServiceMock },
+        { provide: LocationsService, useValue: {} },
       ],
     })
       .overrideGuard(JwtAuthGuard)
@@ -158,7 +163,7 @@ describe('CASHIER quick-search on the registered products contract (e2e)', () =>
     });
 
     it('lets a CASHIER retrieve the flat promoted product (200, no success/data)', async () => {
-      prismaMock.product.findFirst.mockResolvedValue(promoProduct);
+      prismaMock.product.findMany.mockResolvedValue([promoProduct]);
 
       const res = await requestAs({
         sub: 'cashier-1',
@@ -187,7 +192,7 @@ describe('CASHIER quick-search on the registered products contract (e2e)', () =>
     });
 
     it('lets an ADMIN retrieve the flat promoted product (200)', async () => {
-      prismaMock.product.findFirst.mockResolvedValue(promoProduct);
+      prismaMock.product.findMany.mockResolvedValue([promoProduct]);
 
       const res = await requestAs({
         sub: 'admin-1',
@@ -201,7 +206,7 @@ describe('CASHIER quick-search on the registered products contract (e2e)', () =>
     });
 
     it('denies INVENTORY_USER with 403', async () => {
-      prismaMock.product.findFirst.mockResolvedValue(promoProduct);
+      prismaMock.product.findMany.mockResolvedValue([promoProduct]);
 
       await requestAs({
         sub: 'inv-1',
@@ -211,7 +216,7 @@ describe('CASHIER quick-search on the registered products contract (e2e)', () =>
     });
 
     it('denies an unauthenticated request with 401', async () => {
-      prismaMock.product.findFirst.mockResolvedValue(promoProduct);
+      prismaMock.product.findMany.mockResolvedValue([promoProduct]);
 
       await request(app.getHttpServer())
         .get('/products/quick-search?code=7701234567890')
@@ -228,7 +233,7 @@ describe('CASHIER quick-search on the registered products contract (e2e)', () =>
     // Axios JSON) receive `null`. What the route MUST guarantee is: 200 and
     // NO `{success,data}` envelope on the no-match path.
     it('returns 200 with no envelope when no product matches', async () => {
-      prismaMock.product.findFirst.mockResolvedValue(null);
+      prismaMock.product.findMany.mockResolvedValue([]);
 
       const res = await requestAs(
         { sub: 'cashier-1', organizationId: 'org-1', role: 'CASHIER' },
@@ -247,7 +252,7 @@ describe('CASHIER quick-search on the registered products contract (e2e)', () =>
 
       expect(res.body).not.toHaveProperty('success');
       expect(res.body).not.toHaveProperty('data');
-      expect(prismaMock.product.findFirst).not.toHaveBeenCalled();
+      expect(prismaMock.product.findMany).not.toHaveBeenCalled();
     });
   });
 });

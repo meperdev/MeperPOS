@@ -135,6 +135,12 @@ export class TemplateService {
       worksheet.columns.forEach((column) => {
         column.width = 18;
       });
+      // Codes stay text, so a spreadsheet keeps their zeros and digits.
+      definition.columns.forEach(({ key }, index) => {
+        if (key === 'sku' || key === 'barcode') {
+          worksheet.getColumn(index + 1).numFmt = '@';
+        }
+      });
     }
 
     this.buildInstructionsSheet(workbook, definitions);

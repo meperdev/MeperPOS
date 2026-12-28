@@ -499,21 +499,21 @@ describe('ProductsService — Opt-in tax resolution', () => {
       const result = await service.quickSearch('   ', ORG_ID);
 
       expect(result).toBeNull();
-      expect(prismaMock.product.findFirst).not.toHaveBeenCalled();
+      expect(prismaMock.product.findMany).not.toHaveBeenCalled();
     });
 
     it('trims the incoming code before searching by barcode or SKU', async () => {
-      prismaMock.product.findFirst.mockResolvedValue(
+      prismaMock.product.findMany.mockResolvedValue([
         buildProduct({
           id: 'prod-scan-1',
           sku: 'SCAN-001',
           barcode: '7701234567890',
         }),
-      );
+      ]);
 
       const result = await service.quickSearch('  7701234567890  ', ORG_ID);
 
-      expect(prismaMock.product.findFirst).toHaveBeenCalledWith(
+      expect(prismaMock.product.findMany).toHaveBeenCalledWith(
         expect.objectContaining({
           where: {
             organizationId: ORG_ID,
@@ -637,7 +637,7 @@ describe('ProductsService — Opt-in tax resolution', () => {
         promotionType: 'FIXED_PRICE',
         promotionValue: 15000,
       });
-      prismaMock.product.findFirst.mockResolvedValue(promoRow);
+      prismaMock.product.findMany.mockResolvedValue([promoRow]);
 
       const result = await service.quickSearch('7701234567890', ORG_ID);
 
@@ -669,7 +669,7 @@ describe('ProductsService — Opt-in tax resolution', () => {
         promotionType: null,
         promotionValue: null,
       });
-      prismaMock.product.findFirst.mockResolvedValue(plainRow);
+      prismaMock.product.findMany.mockResolvedValue([plainRow]);
 
       const result = await service.quickSearch('7701234567890', ORG_ID);
 

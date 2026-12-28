@@ -53,6 +53,38 @@ describe('parseProductRow', () => {
     }
   });
 
+  const barcodeRow = (barcode: string) =>
+    parseProductRow(
+      { name: 'Pan', salePrice: '5000', stock: '10', barcode },
+      2,
+    );
+
+  it.each(['7.70E+12', '7,70E+12', '7.7e+12', "'7,70E+12"])(
+    'rejects the barcode %s written in scientific notation',
+    (barcode) => {
+      expect(barcodeRow(barcode)).toMatchObject({
+        kind: 'error',
+        errorCode: 'INVALID_BARCODE',
+        field: 'barcode',
+        message:
+          'El código de barras está en notación científica y perdió dígitos. Escribe el código completo en una celda con formato de texto.',
+        mappedData: { barcode },
+      });
+    },
+  );
+
+  it.each([
+    ['ABC-1E5', 'ABC-1E5'],
+    ['1E5', '1E5'],
+    ["'0007701", '0007701'],
+    ['0007701', '0007701'],
+  ])('reads the barcode %s as %s', (barcode, expected) => {
+    expect(barcodeRow(barcode)).toMatchObject({
+      kind: 'ok',
+      data: { barcode: expected },
+    });
+  });
+
   it('rejects a row without a name', () => {
     const result = parseProductRow({ salePrice: '5000', stock: '10' }, 2);
 

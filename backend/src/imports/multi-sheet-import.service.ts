@@ -17,7 +17,8 @@ import { ProductsService } from '../products/products.service';
 import { CustomersService } from '../customers/customers.service';
 import { SuppliersService } from '../suppliers/suppliers.service';
 import { UsersService } from '../users/users.service';
-import { normalizeHeader } from './helpers/column-detector';
+import { isProductCodeHeader, normalizeHeader } from './helpers/column-detector';
+import { cellToString, codeCellToString } from './helpers/cell-value';
 import { normalizeLookupKey } from './helpers/row-validator';
 import { SheetRegistry } from './engine/sheet-registry';
 import { ProductHandler } from './engine/handlers/product.handler';
@@ -1011,7 +1012,7 @@ export class MultiSheetImportService implements OnModuleDestroy {
 
       const headers: string[] = [];
       for (let i = 1; i <= maxColumns; i += 1) {
-        headers.push(this.cellValueToString(headerRow.getCell(i).value));
+        headers.push(cellToString(headerRow.getCell(i)));
       }
 
       const rows: ParsedFileRow[] = [];
@@ -1024,9 +1025,10 @@ export class MultiSheetImportService implements OnModuleDestroy {
           if (!header) {
             return;
           }
-          const value = this.cellValueToString(
-            row.getCell(headerIndex + 1).value,
-          );
+          const cell = row.getCell(headerIndex + 1);
+          const value = isProductCodeHeader(header)
+            ? codeCellToString(cell)
+            : cellToString(cell);
           rawData[header] = value;
           if (value.length > 0) {
             hasValues = true;
@@ -1069,35 +1071,5 @@ export class MultiSheetImportService implements OnModuleDestroy {
     if (job.recentEvents.length > MAX_RECENT_EVENTS) {
       job.recentEvents.shift();
     }
-  }
-
-  private cellValueToString(value: ExcelJS.CellValue): string {
-    if (value === null || value === undefined) {
-      return '';
-    }
-    if (value instanceof Date) {
-      return value.toISOString();
-    }
-    if (typeof value === 'string') {
-      return value.trim();
-    }
-    if (typeof value === 'number' || typeof value === 'boolean') {
-      return String(value);
-    }
-    if (typeof value === 'object') {
-      if ('text' in value && typeof value.text === 'string') {
-        return value.text.trim();
-      }
-      if ('richText' in value && Array.isArray(value.richText)) {
-        return value.richText
-          .map((entry) => entry?.text ?? '')
-          .join('')
-          .trim();
-      }
-      if ('result' in value) {
-        return this.cellValueToString(value.result as ExcelJS.CellValue);
-      }
-    }
-    return String(value).trim();
   }
 }

@@ -630,9 +630,14 @@ describe('ProductsService — product versus service', () => {
     });
 
     it('never marks a service as low on stock in the quick-search mapper', async () => {
-      prismaMock.product.findFirst.mockResolvedValue(
-        buildProduct({ type: ProductType.SERVICE, stock: 0, minStock: 5 }),
-      );
+      prismaMock.product.findMany.mockResolvedValue([
+        buildProduct({
+          sku: 'SERV 4',
+          type: ProductType.SERVICE,
+          stock: 0,
+          minStock: 5,
+        }),
+      ]);
 
       const result = await service.quickSearch('SERV 4', ORG_ID);
 
@@ -655,14 +660,15 @@ describe('ProductsService — product versus service', () => {
     });
 
     it('never marks an untracked product as low on stock in the quick-search mapper', async () => {
-      prismaMock.product.findFirst.mockResolvedValue(
+      prismaMock.product.findMany.mockResolvedValue([
         buildProduct({
+          sku: 'PASTILLAS',
           type: ProductType.PRODUCT,
           tracksStock: false,
           stock: 0,
           minStock: 5,
         }),
-      );
+      ]);
 
       const result = await service.quickSearch('PASTILLAS', ORG_ID);
 

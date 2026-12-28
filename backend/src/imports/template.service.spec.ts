@@ -132,6 +132,25 @@ describe('TemplateService', () => {
       expect(example[0].length).toBeGreaterThan(0);
     });
 
+    it('formats the Productos SKU and barcode columns as text', async () => {
+      const buffer = await service.buildWorkbook().xlsx.writeBuffer();
+      const workbook = new ExcelJS.Workbook();
+      await workbook.xlsx.load(buffer);
+      const productos = workbook.getWorksheet('Productos')!;
+      const keys = buildTemplateDefinitions()
+        .find((item) => item.sheetId === 'productos')!
+        .columns.map((column) => column.key);
+
+      for (const key of ['sku', 'barcode']) {
+        const column = keys.indexOf(key) + 1;
+        expect(productos.getColumn(column).numFmt).toBe('@');
+        expect(productos.getRow(2).getCell(column).numFmt).toBe('@');
+      }
+      expect(
+        productos.getColumn(keys.indexOf('salePrice') + 1).numFmt,
+      ).toBeUndefined();
+    });
+
     it('lists required columns, example rows and retry guidance in Instrucciones', () => {
       const workbook = service.buildWorkbook();
       const instrucciones = workbook.getWorksheet('Instrucciones')!;

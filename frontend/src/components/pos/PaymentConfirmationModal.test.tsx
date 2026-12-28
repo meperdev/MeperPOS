@@ -633,3 +633,71 @@ describe("PaymentConfirmationModal summary adds up (S33)", () => {
     expect(screen.getByRole("button", { name: /Confirmar pago/ }).className).toContain("bg-primary ");
   });
 });
+
+describe("PaymentConfirmationModal keyboard confirm (F9)", () => {
+  const paid = [{ type: "CASH", amount: 53550 }] as PaymentMethod[];
+  const pressF9 = (target: Element | Window = window, init: KeyboardEventInit = {}) =>
+    fireEvent.keyDown(target, { key: "F9", ...init });
+
+  it("confirms once when the button could", () => {
+    const onConfirm = vi.fn();
+    render(<PaymentConfirmationModal {...baseProps} paymentMethods={paid} onConfirm={onConfirm} />);
+
+    pressF9(screen.getByRole("textbox"));
+
+    expect(onConfirm).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ["the amount is short", { paymentMethods: [{ type: "CASH", amount: 5000 }] as PaymentMethod[] }],
+    ["a card would give change", { paymentMethods: [{ type: "CARD", amount: 60000 }] as PaymentMethod[] }],
+    ["a submission is running", { paymentMethods: paid, loading: true }],
+  ])("does nothing when %s", (_case, props) => {
+    const onConfirm = vi.fn();
+    render(<PaymentConfirmationModal {...baseProps} {...props} onConfirm={onConfirm} />);
+
+    pressF9();
+
+    expect(onConfirm).not.toHaveBeenCalled();
+  });
+
+  it("ignores a held key, and Enter in the amount", () => {
+    const onConfirm = vi.fn();
+    render(<PaymentConfirmationModal {...baseProps} paymentMethods={paid} onConfirm={onConfirm} />);
+
+    pressF9(window, { repeat: true });
+    fireEvent.keyDown(screen.getByRole("textbox"), { key: "Enter" });
+
+    expect(onConfirm).not.toHaveBeenCalled();
+  });
+
+  it("leaves the key to a dialog opened over this one", () => {
+    const onConfirm = vi.fn();
+    render(
+      <>
+        <PaymentConfirmationModal {...baseProps} paymentMethods={paid} onConfirm={onConfirm} />
+        <div role="dialog" aria-label="Buscar">
+          <input aria-label="Comando" />
+        </div>
+      </>,
+    );
+
+    pressF9(screen.getByRole("textbox", { name: "Comando" }));
+
+    expect(onConfirm).not.toHaveBeenCalled();
+  });
+
+  it("does nothing once the dialog is closed", () => {
+    const onConfirm = vi.fn();
+    const { rerender } = render(
+      <PaymentConfirmationModal {...baseProps} paymentMethods={paid} onConfirm={onConfirm} />,
+    );
+    rerender(
+      <PaymentConfirmationModal {...baseProps} isOpen={false} paymentMethods={paid} onConfirm={onConfirm} />,
+    );
+
+    pressF9();
+
+    expect(onConfirm).not.toHaveBeenCalled();
+  });
+});

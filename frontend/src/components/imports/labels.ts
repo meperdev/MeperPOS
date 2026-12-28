@@ -50,6 +50,7 @@ export const CODE_LABELS: Record<string, string> = {
   DUPLICATE_SKU_FILE: "SKU repetido en el archivo",
   DUPLICATE_SKU_DB: "SKU ya registrado",
   DUPLICATE_BARCODE: "Código de barras duplicado",
+  INVALID_BARCODE: "Código de barras inválido",
   DUPLICATE_BARCODE_FILE: "Código de barras repetido en el archivo",
   DUPLICATE_BARCODE_DB: "Código de barras ya registrado",
   DUPLICATE_EMAIL: "Correo ya registrado",

@@ -91,6 +91,24 @@ export function useSearchProducts(
   });
 }
 
+const QUICK_SEARCH_TIMEOUT_MS = 8_000;
+/** High enough for a short code that also sits inside longer ones. */
+const CODE_SEARCH_LIMIT = 200;
+
+/**
+ * The active products a scanned code appears in, for screens whose roles
+ * `quick-search` refuses (Bodega). A plain request, not a query: it fails at
+ * once when offline instead of waiting for the network to come back.
+ */
+export async function searchProductsByCode(code: string) {
+  const res = await api.get<PaginatedResponse<Product>>(
+    "/products",
+    { search: code, status: "active", limit: CODE_SEARCH_LIMIT },
+    { timeout: QUICK_SEARCH_TIMEOUT_MS },
+  );
+  return res.data.data;
+}
+
 /**
  * The POS scanner: the exact barcode/SKU lookup runs for the site the till is
  * serving, so a code stocked only at another site answers with this site's
@@ -99,12 +117,20 @@ export function useSearchProducts(
 export function useQuickSearchProduct(options?: { locationId?: string }) {
   const locationId = options?.locationId;
   return useMutation({
+    // A till must hear "no" at once: by default an offline mutation waits for
+    // the network and would add the product later, on its own.
+    networkMode: "always",
     mutationFn: (code: string) =>
       api
-        .get<Product | null>("/products/quick-search", {
-          code,
-          ...(locationId === undefined ? {} : { locationId }),
-        })
+        .get<Product | null>(
+          "/products/quick-search",
+          {
+            code,
+            ...(locationId === undefined ? {} : { locationId }),
+          },
+          // A dead Wi-Fi that never answers would hold every later scan.
+          { timeout: QUICK_SEARCH_TIMEOUT_MS },
+        )
         .then((res) => res.data),
   });
 }
