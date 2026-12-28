@@ -289,6 +289,14 @@ export class ProductHandler implements ImportSheetHandler {
     return { ok: true, data: { ...data } };
   }
 
+  releaseRow(data: Record<string, unknown>): void {
+    const { sku, barcode } = data as unknown as ParsedProductData;
+    this.skuTracker.release(normalizeLookupKey(sku));
+    if (barcode) {
+      this.barcodeTracker.release(normalizeLookupKey(barcode));
+    }
+  }
+
   async createRow(
     data: Record<string, unknown>,
     ctx: SheetRowContext,

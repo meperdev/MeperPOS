@@ -329,6 +329,7 @@ export class MultiSheetImportService implements OnModuleDestroy {
         retryLimit.limit !== -1 &&
         retryLimit.current + 1 > retryLimit.limit
       ) {
+        handler.releaseRow?.(result.data);
         this.applyRetryFailure(unresolved, {
           errorCode: 'PLAN_LIMIT_EXCEEDED',
           message: 'Supera el limite del plan',
@@ -364,6 +365,7 @@ export class MultiSheetImportService implements OnModuleDestroy {
         },
         error,
       );
+      handler.releaseRow?.(result.data);
       const mapped = this.mapCreationError(error, dto.rowIndex, result.data);
       this.applyRetryFailure(unresolved, mapped);
       this.addEvent(job, 'ERROR', mapped.message, dto.rowIndex);
@@ -606,10 +608,11 @@ export class MultiSheetImportService implements OnModuleDestroy {
    * The gate therefore looks up the barcodes of the probe-ok rows (one
    * read, only for the gate) and leaves those rows out of the count. The
    * real processing path is unchanged: at create time the row still gets
-   * its DUPLICATE_BARCODE error. Excluding after the probe — rather than
-   * seeding the probe's barcode tracker — keeps the probe's sku/barcode
-   * registration identical to the real run, so a later row sharing the
-   * SKU (or barcode) of a DB-barcode row is still counted out.
+   * its DUPLICATE_BARCODE error. The probe creates nothing, so it never
+   * releases the codes of a row that fails: a later row sharing them with a
+   * DB-barcode row is counted out here but does create in the real run.
+   * The plan check inside `ProductsService.create` is the backstop for that
+   * difference.
    */
   private async countRowsThatWouldCreate(
     sheetId: SheetId,
@@ -696,6 +699,7 @@ export class MultiSheetImportService implements OnModuleDestroy {
         },
         error,
       );
+      handler.releaseRow?.(result.data);
       const mapped = this.mapCreationError(error, row.rowIndex, result.data);
       this.addRowError(job, sheet, handler, row, mapped);
     }

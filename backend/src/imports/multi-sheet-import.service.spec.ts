@@ -1239,6 +1239,112 @@ describe('MultiSheetImportService', () => {
     });
   });
 
+  describe('keys of a product row that was not created', () => {
+    const headers = [
+      'Nombre',
+      'SKU',
+      'Codigo de Barras',
+      'Precio Venta',
+      'Stock',
+    ];
+    const bread = ['Pan', 'PAN-1', '7700000000001', 5000, 10];
+
+    async function importProducts(rows: SheetFixture['rows']) {
+      const started = await service.startFullImport(
+        makeFile(
+          await buildWorkbookBuffer([{ name: 'Productos', headers, rows }]),
+        ),
+        'user-1',
+        'org-1',
+        OrgRole.ADMIN,
+      );
+      await flush();
+      return started.jobId;
+    }
+
+    const retry = (
+      jobId: string,
+      rowIndex: number,
+      correctedData: Record<string, unknown> = {},
+    ) =>
+      service.retryImportRow(
+        jobId,
+        'user-1',
+        { rowIndex, sheetId: 'productos', correctedData },
+        OrgRole.ADMIN,
+      );
+
+    const imported = { importedCount: 1, errorCount: 0 };
+    const failed = (code: string) => ({
+      importedCount: 0,
+      errorCount: 1,
+      errors: [{ row: 2, code, retried: true, retriedSuccess: false }],
+    });
+
+    it('imports the row on retry after it failed to save', async () => {
+      productsService.create.mockRejectedValueOnce(new Error('db down'));
+      const jobId = await importProducts([bread]);
+
+      expect(await retry(jobId, 2)).toMatchObject(imported);
+    });
+
+    it('imports the row on retry after a retry failed to save', async () => {
+      productsService.create
+        .mockRejectedValueOnce(new Error('db down'))
+        .mockRejectedValueOnce(new Error('db down'));
+      const jobId = await importProducts([bread]);
+
+      expect(await retry(jobId, 2)).toMatchObject(failed('IMPORT_ROW_FAILED'));
+      expect(await retry(jobId, 2)).toMatchObject(imported);
+    });
+
+    it('imports the row on retry after the plan limit refused a retry', async () => {
+      productsService.create.mockRejectedValueOnce(new Error('db down'));
+      const jobId = await importProducts([bread]);
+      planLimits.getLimitStatus.mockResolvedValueOnce({
+        current: 10,
+        limit: 10,
+        exceeded: true,
+      });
+
+      expect(await retry(jobId, 2)).toMatchObject(
+        failed('PLAN_LIMIT_EXCEEDED'),
+      );
+      expect(productsService.create).toHaveBeenCalledTimes(1);
+      expect(await retry(jobId, 2)).toMatchObject(imported);
+    });
+
+    it('lets a later row use the codes of a row that failed to save', async () => {
+      productsService.create.mockRejectedValueOnce(new Error('db down'));
+      const jobId = await importProducts([bread, bread]);
+
+      expect(service.getImportStatus(jobId, 'user-1')).toMatchObject({
+        importedCount: 1,
+        errors: [{ row: 2, code: 'IMPORT_ROW_FAILED' }],
+      });
+      // Row 3 was created with them, so row 2 is now the duplicate.
+      expect(await retry(jobId, 2)).toMatchObject({
+        importedCount: 1,
+        errors: [{ row: 2, code: 'DUPLICATE_SKU' }],
+      });
+    });
+
+    it('keeps the codes of a created row as duplicates', async () => {
+      const jobId = await importProducts([
+        bread,
+        ['', 'LEC-1', '7700000000002', 4000, 5],
+      ]);
+
+      expect(
+        await retry(jobId, 3, { name: 'Leche', sku: 'PAN-1' }),
+      ).toMatchObject({ errors: [{ code: 'DUPLICATE_SKU' }] });
+      expect(
+        await retry(jobId, 3, { sku: 'LEC-1', barcode: '7700000000001' }),
+      ).toMatchObject({ errors: [{ code: 'DUPLICATE_BARCODE' }] });
+      expect(productsService.create).toHaveBeenCalledTimes(1);
+    });
+  });
+
   describe('handler dispatch', () => {
     it('routes each entity sheet to its matching create service', async () => {
       const buffer = await buildWorkbookBuffer([

@@ -91,4 +91,6 @@ export interface ImportSheetHandler {
   detectColumns(headers: string[]): SheetColumnDetectionResult;
   validateRow(row: ParsedFileRow, ctx: SheetRowContext): ValidationResult;
   createRow(data: Record<string, unknown>, ctx: SheetRowContext): Promise<void>;
+  /** Frees the keys a validated row reserved, when it was not created. */
+  releaseRow?(data: Record<string, unknown>): void;
 }

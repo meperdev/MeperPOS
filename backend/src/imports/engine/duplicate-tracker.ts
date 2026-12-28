@@ -71,6 +71,11 @@ export class DuplicateTracker {
     return this.lookup(key).duplicate;
   }
 
+  /** Forgets a key seen in the current file, whose record was not created. */
+  release(key: string): void {
+    this.seenKeys.delete(key);
+  }
+
   /**
    * Marks a key as seen in the current file. Returns `true` when the key was
    * newly registered and `false` when it was already seen (or empty).
