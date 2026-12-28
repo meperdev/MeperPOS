@@ -7,13 +7,18 @@ const SCIENTIFIC_FORMAT = /^0(?:\.(0+))?E\+0+$/i;
 /** From here a spreadsheet shows a whole number in scientific notation. */
 const SCIENTIFIC_FROM = 1e11;
 
-/**
- * The text of a spreadsheet cell, shared by both importers. A whole number
- * under a zero-only format (`0000000000000`) keeps the zeros the file shows.
- * One that holds no more digits than its scientific format shows was rounded,
- * and reads as `7.70E+12` so nobody takes it for a whole code.
- */
+/** The text of a spreadsheet cell, shared by both importers. */
 export function cellToString(cell: ExcelJS.Cell): string {
+  return valueToString(cell.value);
+}
+
+/**
+ * The text of a cell that holds a SKU or a barcode. A whole number under a
+ * zero-only format (`0000000000000`) keeps the zeros the file shows. One that
+ * holds no more digits than its scientific format shows was rounded, and reads
+ * as `7.70E+12` so nobody takes it for a whole code.
+ */
+export function codeCellToString(cell: ExcelJS.Cell): string {
   return valueToString(cell.value, cell.numFmt);
 }
 

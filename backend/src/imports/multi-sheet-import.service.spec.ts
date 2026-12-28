@@ -856,6 +856,14 @@ describe('MultiSheetImportService', () => {
       return started.jobId;
     }
 
+    it('reads other columns as before, whatever their number format', async () => {
+      await importProducts([[123, 'A', 5000, 10, '']], { A2: '000000' });
+
+      expect(
+        productsService.create.mock.calls.map(([dto]) => dto.name),
+      ).toEqual(['123']);
+    });
+
     it('keeps the zeros a zero-only number format shows and leaves other numbers unchanged', async () => {
       await importProducts(
         [

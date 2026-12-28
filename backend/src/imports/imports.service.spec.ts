@@ -565,6 +565,21 @@ describe('ImportsService', () => {
       ]);
     });
 
+    // A document or a phone already stored without its zeros must still match.
+    it('reads other columns as before, whatever their number format', async () => {
+      await importFile(
+        await buildCodesXlsxBuffer([
+          [{ value: 123, numFmt: '000000' }, 'A', 5000, 10, ''],
+          [{ value: 7.7e12, numFmt: '0.00E+00' }, 'B', 5000, 10, ''],
+        ]),
+      );
+
+      expect(createdProducts().map(({ name }) => name)).toEqual([
+        '123',
+        '7700000000000',
+      ]);
+    });
+
     it('reads plain, General, one-zero and decimal numbers unchanged and drops a leading apostrophe', async () => {
       await importFile(
         await buildCodesXlsxBuffer([

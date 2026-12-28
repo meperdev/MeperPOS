@@ -101,6 +101,15 @@ export function normalizeHeader(value: string): string {
     .replace(/^_+|_+$/g, '');
 }
 
+/** Whether a column holds the SKU or the barcode of a product. */
+export function isProductCodeHeader(header: string): boolean {
+  const normalized = normalizeHeader(header);
+  return (
+    COLUMN_ALIASES.sku.includes(normalized) ||
+    COLUMN_ALIASES.barcode.includes(normalized)
+  );
+}
+
 export function detectColumnMapping(headers: string[]): ColumnDetectionResult {
   const detectedColumns = headers.filter((header) => header.trim().length > 0);
   const normalizedHeaders = detectedColumns.map(normalizeHeader);

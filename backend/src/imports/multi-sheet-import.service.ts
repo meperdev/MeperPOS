@@ -17,8 +17,8 @@ import { ProductsService } from '../products/products.service';
 import { CustomersService } from '../customers/customers.service';
 import { SuppliersService } from '../suppliers/suppliers.service';
 import { UsersService } from '../users/users.service';
-import { normalizeHeader } from './helpers/column-detector';
-import { cellToString } from './helpers/cell-value';
+import { isProductCodeHeader, normalizeHeader } from './helpers/column-detector';
+import { cellToString, codeCellToString } from './helpers/cell-value';
 import { normalizeLookupKey } from './helpers/row-validator';
 import { SheetRegistry } from './engine/sheet-registry';
 import { ProductHandler } from './engine/handlers/product.handler';
@@ -1025,7 +1025,10 @@ export class MultiSheetImportService implements OnModuleDestroy {
           if (!header) {
             return;
           }
-          const value = cellToString(row.getCell(headerIndex + 1));
+          const cell = row.getCell(headerIndex + 1);
+          const value = isProductCodeHeader(header)
+            ? codeCellToString(cell)
+            : cellToString(cell);
           rawData[header] = value;
           if (value.length > 0) {
             hasValues = true;

@@ -21,9 +21,10 @@ import type {
   ImportSheetStatus,
 } from './engine/import-sheet-handler.interface';
 import { parseProductRow } from './engine/handlers/product.handler';
-import { cellToString } from './helpers/cell-value';
+import { cellToString, codeCellToString } from './helpers/cell-value';
 import {
   detectColumnMapping,
+  isProductCodeHeader,
   type ColumnMapping,
 } from './helpers/column-detector';
 import {
@@ -1285,7 +1286,10 @@ export class ImportsService implements OnModuleDestroy {
           return;
         }
 
-        const value = cellToString(row.getCell(headerIndex + 1));
+        const cell = row.getCell(headerIndex + 1);
+        const value = isProductCodeHeader(header)
+          ? codeCellToString(cell)
+          : cellToString(cell);
         rawData[header] = value;
 
         if (value.length > 0) {
