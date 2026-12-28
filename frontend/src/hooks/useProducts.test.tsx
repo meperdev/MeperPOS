@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { onlineManager, QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { ReactElement, ReactNode } from "react";
 
 vi.mock("@/lib/api", () => ({
@@ -398,10 +398,11 @@ describe("useQuickSearchProduct site scope", () => {
     );
     await result.current.mutateAsync("7701234567890");
 
-    expect(api.get).toHaveBeenCalledWith("/products/quick-search", {
-      code: "7701234567890",
-      locationId: "site-a",
-    });
+    expect(api.get).toHaveBeenCalledWith(
+      "/products/quick-search",
+      { code: "7701234567890", locationId: "site-a" },
+      { timeout: 8000 },
+    );
   });
 
   it("keeps the organization-wide scan unchanged without a site", async () => {
@@ -410,8 +411,22 @@ describe("useQuickSearchProduct site scope", () => {
     const { result } = renderHook(() => useQuickSearchProduct(), { wrapper });
     await result.current.mutateAsync("7701234567890");
 
-    expect(api.get).toHaveBeenCalledWith("/products/quick-search", {
-      code: "7701234567890",
-    });
+    expect(api.get).toHaveBeenCalledWith(
+      "/products/quick-search",
+      { code: "7701234567890" },
+      { timeout: 8000 },
+    );
+  });
+
+  // A till cannot wait for the network to come back and add the product then.
+  it("fails an offline scan at once instead of queueing it", async () => {
+    vi.mocked(api.get).mockRejectedValue(new Error("Network Error"));
+    onlineManager.setOnline(false);
+    try {
+      const { result } = renderHook(() => useQuickSearchProduct(), { wrapper });
+      await expect(result.current.mutateAsync("7701234567890")).rejects.toThrow("Network Error");
+    } finally {
+      onlineManager.setOnline(true);
+    }
   });
 });

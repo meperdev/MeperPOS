@@ -91,6 +91,8 @@ export function useSearchProducts(
   });
 }
 
+const QUICK_SEARCH_TIMEOUT_MS = 8_000;
+
 /**
  * The POS scanner: the exact barcode/SKU lookup runs for the site the till is
  * serving, so a code stocked only at another site answers with this site's
@@ -99,12 +101,20 @@ export function useSearchProducts(
 export function useQuickSearchProduct(options?: { locationId?: string }) {
   const locationId = options?.locationId;
   return useMutation({
+    // A till must hear "no" at once: by default an offline mutation waits for
+    // the network and would add the product later, on its own.
+    networkMode: "always",
     mutationFn: (code: string) =>
       api
-        .get<Product | null>("/products/quick-search", {
-          code,
-          ...(locationId === undefined ? {} : { locationId }),
-        })
+        .get<Product | null>(
+          "/products/quick-search",
+          {
+            code,
+            ...(locationId === undefined ? {} : { locationId }),
+          },
+          // A dead Wi-Fi that never answers would hold every later scan.
+          { timeout: QUICK_SEARCH_TIMEOUT_MS },
+        )
         .then((res) => res.data),
   });
 }

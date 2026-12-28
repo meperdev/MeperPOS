@@ -35,6 +35,7 @@ import { DynamicFallback } from "@/components/ui/DynamicFallback";
 import { prefetchOnIdle } from "@/lib/prefetch";
 import { shouldAutoFocusTextInput } from "@/lib/input-focus";
 import { useCartUndo } from "@/hooks/useCartUndo";
+import { useBarcodeScanner } from "@/hooks/useBarcodeScanner";
 import dynamic from "next/dynamic";
 import { FinanceRow, PaymentMethodCards } from "@/components/pos/PaymentMethodCards";
 import { PausedSalesModal } from "@/components/pos/PausedSalesModal";
@@ -220,6 +221,12 @@ interface PaymentMethod {
   amount: number;
 }
 
+interface QueuedScan {
+  code: string;
+  /** The reader's scans are also answered with a toast; typed ones only inline. */
+  fromReader: boolean;
+}
+
 interface ScanFeedback {
   tone: "idle" | "success" | "warning" | "error";
   message: string;
@@ -329,6 +336,11 @@ function POSWorkspace({
   // A scanner focus the page asked for and has not delivered yet: on a hard
   // load the shell can render the page before its grid exists.
   const scannerFocusPendingRef = useRef(false);
+  // Marks the page's own tree: its dialogs render beside this element.
+  const pageRootRef = useRef<HTMLDivElement>(null);
+  // Scans waiting for their lookup, answered one at a time in scan order.
+  const scanQueueRef = useRef<QueuedScan[]>([]);
+  const drainingScansRef = useRef(false);
   const [cart, setCart] = useState<CartItem[]>([]);
   const [showFavoritesOnly, setShowFavoritesOnly] = useState(false);
   const [selectedFilter, setSelectedFilter] = useState<string>("");
@@ -718,14 +730,14 @@ function POSWorkspace({
   const visibleProducts = products;
 
   const addToCart = useCallback((product: Product, quantity: number = 1) => {
-    if (cartIsLocked()) return;
+    if (cartIsLocked()) return false;
 
     // Every add the POS offers — the product tile and the scanner — comes
     // through here, so this is the one place a tap can buzz. The buzz answers
     // "the line moved": a locked cart, a product out of stock or a line already
     // holding all the stock is refused silently, in the cart and in the hand.
     const decision = addCartLine(cartRef.current, product, quantity);
-    if (!decision.changed) return;
+    if (!decision.changed) return false;
 
     // Advance the mirror by hand so two taps in one tick compose instead of
     // both reading the cart from before the first render. The functional
@@ -734,6 +746,7 @@ function POSWorkspace({
     cartRef.current = decision.cart;
     setCart((prev) => addCartLine(prev, product, quantity).cart);
     haptic("tap");
+    return true;
   }, []);
 
   // Every removal is reversible for a few seconds: a stray tap on "−" or on the
@@ -867,7 +880,141 @@ function POSWorkspace({
     }
   }, [openedFromMobileCart]);
 
-  const handleScanSubmit = useCallback(async () => {
+  const lookUpScan = async ({ code, fromReader }: QueuedScan) => {
+    // A compact code left the field when it was taken; clearing again would
+    // wipe whatever arrived since. Only a typed free text is still there.
+    const clearTypedText = () => {
+      if (!fromReader && !isCompactCode(code)) clearSearchInput();
+    };
+    // The next scan of the queue overwrites the inline line, so a refused
+    // reader scan is also said in a toast that names it.
+    const refuse = (tone: "warning" | "error", message: string, toastMessage = message) => {
+      setScanFeedback({ tone, message });
+      if (fromReader) toast[tone](toastMessage);
+    };
+
+    try {
+      const product = await quickSearchProduct.mutateAsync(code);
+      if (!scopeIsCurrent()) return;
+
+      if (!product) {
+        // Only surface the "not found" error when the value actually looks
+        // like a compact barcode/SKU. Free-text browse queries keep the grid
+        // filtered by the debounced contains search, with neutral feedback, so
+        // typing the start of a name never interrupts browsing.
+        if (fromReader || isCompactCode(code)) {
+          refuse(
+            "error",
+            "No encontramos un producto con ese código.",
+            `No encontramos un producto con el código ${code}.`,
+          );
+        } else {
+          setScanFeedback(DEFAULT_SCAN_FEEDBACK);
+        }
+        return;
+      }
+
+      clearTypedText();
+      if (sellableStock(product) <= 0) {
+        refuse("warning", `${product.name} no tiene stock disponible.`);
+        return;
+      }
+
+      // The live cart: earlier scans of the queue may not have rendered yet.
+      const existingItem = cartRef.current.find((item) => item.productId === product.id);
+      if (existingItem && existingItem.quantity >= sellableStock(product)) {
+        refuse("warning", `${product.name} ya alcanzó el stock máximo en el carrito.`);
+        return;
+      }
+
+      if (!addToCart(product)) {
+        refuse("warning", `No se agregó ${product.name}: el carrito está bloqueado.`);
+        return;
+      }
+      setScanFeedback({
+        tone: "success",
+        message: `${product.name} agregado al carrito.`,
+      });
+    } catch (error) {
+      if (!scopeIsCurrent()) return;
+      clearTypedText();
+      refuse(
+        "error",
+        getApiErrorMessage(error, "No se pudo procesar el código escaneado."),
+        `No se pudo procesar el código ${code}.`,
+      );
+    }
+  };
+
+  const drainScanQueue = async () => {
+    if (drainingScansRef.current) return;
+    drainingScansRef.current = true;
+    // Leaving the workspace drops whatever is still waiting.
+    while (scopeIsCurrent()) {
+      const next = scanQueueRef.current.shift();
+      if (!next) break;
+      await lookUpScan(next);
+    }
+    drainingScansRef.current = false;
+  };
+
+  /**
+   * Charging, financing or pausing now would leave a product still being looked
+   * up out of this sale and drop it into the next customer's cart.
+   */
+  const scansArePending = () => {
+    if (!drainingScansRef.current) return false;
+    toast.info("Espera a que termine de agregarse el último escaneo");
+    return true;
+  };
+
+  const takeScan = (scan: QueuedScan) => {
+    // Cleared now, not when the answer arrives, so the next scan never mixes
+    // with this one.
+    if (isCompactCode(scan.code)) clearSearchInput();
+    // Only now: a late answer must not pull the focus from whatever came next.
+    if (shouldAutoFocusTextInput()) focusScannerInput();
+    scanQueueRef.current.push(scan);
+    void drainScanQueue();
+  };
+
+  useBarcodeScanner({
+    // The customer picker keeps its scans (an ID card is scanned there), and so
+    // does whatever belongs to the shell, like the command palette or the
+    // alerts. The phone cart is portaled outside the page's tree.
+    ownsDialog: (dialog) =>
+      !showCustomerModal &&
+      (Boolean(pageRootRef.current?.parentElement?.contains(dialog)) ||
+        (isMobileCartOpen && dialog.matches("[data-bottom-sheet-panel]"))),
+    onScan: (code) => {
+      // A dialog in the middle of a decision: the scan is refused out loud.
+      if (
+        showPaymentModal ||
+        editingDiscount ||
+        showPausedSalesModal ||
+        showFinanceConfirm ||
+        showCustomerModal
+      ) {
+        toast.warning(`No se agregó el código ${code}. Cierra la ventana y vuelve a escanear.`);
+        return;
+      }
+      if (cartIsLocked()) {
+        toast.warning(`No se agregó el código ${code}: el carrito está bloqueado.`);
+        return;
+      }
+      // The sale is done: this scan starts the next one.
+      if (showReceiptModal) setShowReceiptModal(false);
+      takeScan({ code, fromReader: true });
+    },
+  });
+
+  // Enter typed by hand in the search field; the reader's never reaches it.
+  const handleScannerKeyDown = (event: ReactKeyboardEvent<HTMLInputElement>) => {
+    if (event.key !== "Enter") {
+      return;
+    }
+
+    event.preventDefault();
     if (isScannerBlocked) {
       return;
     }
@@ -883,84 +1030,8 @@ function POSWorkspace({
       return;
     }
 
-    try {
-      const product = await quickSearchProduct.mutateAsync(normalizedCode);
-
-      if (!product) {
-        // Only surface the "not found" error when the value actually looks
-        // like a compact barcode/SKU. Free-text browse queries keep the grid
-        // filtered by the debounced contains search, with neutral feedback, so
-        // typing the start of a name never interrupts browsing.
-        if (isCompactCode(normalizedCode)) {
-          setScanFeedback({
-            tone: "error",
-            message: "No encontramos un producto con ese código.",
-          });
-          clearSearchInput();
-        } else {
-          setScanFeedback(DEFAULT_SCAN_FEEDBACK);
-        }
-        return;
-      }
-
-      if (sellableStock(product) <= 0) {
-        setScanFeedback({
-          tone: "warning",
-          message: `${product.name} no tiene stock disponible.`,
-        });
-        clearSearchInput();
-        return;
-      }
-
-      const existingItem = cart.find((item) => item.productId === product.id);
-      if (existingItem && existingItem.quantity >= sellableStock(product)) {
-        setScanFeedback({
-          tone: "warning",
-          message: `${product.name} ya alcanzó el stock máximo en el carrito.`,
-        });
-        clearSearchInput();
-        return;
-      }
-
-      addToCart(product);
-      setScanFeedback({
-        tone: "success",
-        message: `${product.name} agregado al carrito.`,
-      });
-      clearSearchInput();
-    } catch (error) {
-      setScanFeedback({
-        tone: "error",
-        message: getApiErrorMessage(
-          error,
-          "No se pudo procesar el código escaneado.",
-        ),
-      });
-      clearSearchInput();
-    } finally {
-      focusScannerInput();
-    }
-  }, [
-    addToCart,
-    cart,
-    clearSearchInput,
-    focusScannerInput,
-    isScannerBlocked,
-    quickSearchProduct,
-    searchQuery,
-  ]);
-
-  const handleScannerKeyDown = useCallback(
-    (event: ReactKeyboardEvent<HTMLInputElement>) => {
-      if (event.key !== "Enter") {
-        return;
-      }
-
-      event.preventDefault();
-      void handleScanSubmit();
-    },
-    [handleScanSubmit],
-  );
+    takeScan({ code: normalizedCode, fromReader: false });
+  };
 
   // Line bases before tax, each already net of its per-item discount.
   const lineGrossBases = cart.map(
@@ -1326,7 +1397,7 @@ function POSWorkspace({
   const handlePauseSale = () => {
     // A validation or submission in flight owns this cart: pausing it now would
     // leave the same lines both resumable later and charged by the running sale.
-    if (cartIsLocked()) return;
+    if (cartIsLocked() || scansArePending()) return;
     if (cart.length === 0) {
       toast.info("No hay productos en el carrito");
       return;
@@ -1492,7 +1563,7 @@ function POSWorkspace({
       await handleCheckout();
       return false;
     }
-    if (cartIsLocked() || reviewCartBeforeCommit()) return false;
+    if (cartIsLocked() || scansArePending() || reviewCartBeforeCommit()) return false;
     // Keep the same cart and tender while validating the catalog for either
     // checkout entry. A changed cart total needs another deliberate click.
     checkingOutRef.current = true;
@@ -1522,7 +1593,7 @@ function POSWorkspace({
    * (and its origin flag) untouched when the review gate refuses.
    */
   const openFinanceConfirm = () => {
-    if (cartIsLocked() || reviewCartBeforeCommit()) return false;
+    if (cartIsLocked() || scansArePending() || reviewCartBeforeCommit()) return false;
     setShowFinanceConfirm(true);
     return true;
   };
@@ -1568,7 +1639,7 @@ function POSWorkspace({
           padding: the till is a work surface, so its own gutter is 16px top and
           bottom while it still ends 16px above the viewport edge (no page
           scroll, no leftover band under the products panel). */}
-      <div data-testid="pos-page-root" className={cn("flex flex-col gap-4 h-[var(--mobile-content-height)] lg:h-[calc(100dvh-var(--app-header-height)-var(--app-content-padding-y))] lg:-my-[calc(var(--app-content-padding-y)/2)] lg:min-h-[500px] lg:grid lg:grid-cols-[minmax(0,1fr)_18rem] xl:grid-cols-[minmax(0,3fr)_minmax(22rem,2fr)] lg:gap-4", cart.length > 0 && "pb-28 lg:pb-0")}>
+      <div ref={pageRootRef} data-testid="pos-page-root" className={cn("flex flex-col gap-4 h-[var(--mobile-content-height)] lg:h-[calc(100dvh-var(--app-header-height)-var(--app-content-padding-y))] lg:-my-[calc(var(--app-content-padding-y)/2)] lg:min-h-[500px] lg:grid lg:grid-cols-[minmax(0,1fr)_18rem] xl:grid-cols-[minmax(0,3fr)_minmax(22rem,2fr)] lg:gap-4", cart.length > 0 && "pb-28 lg:pb-0")}>
         {/* Products Panel */}
         <div className="flex min-h-0 flex-1 flex-col lg:h-full">
           {/*
@@ -1682,7 +1753,7 @@ function POSWorkspace({
                       }
                     }}
                     onKeyDown={handleScannerKeyDown}
-                    disabled={isScannerBlocked || quickSearchProduct.isPending}
+                    disabled={isScannerBlocked}
                     className="pl-9 h-10 sm:h-9 rounded-lg text-sm"
                   />
                 </div>
