@@ -52,7 +52,8 @@ function valueToString(value: ExcelJS.CellValue, numFmt?: string): string {
   }
 
   if (value instanceof Date) {
-    return value.toISOString();
+    // ExcelJS reads an error under a date format as an invalid date.
+    return Number.isNaN(value.getTime()) ? '#N/A' : value.toISOString();
   }
 
   if (typeof value === 'string') {
