@@ -617,10 +617,12 @@ export class ProductsService {
 
     // 'name' keeps the inventory list's alphabetical presentation coherent
     // across page boundaries; 'createdAt' (default) preserves the legacy order.
+    // The id settles ties, which would repeat and skip rows between pages: the
+    // products of an import batch share one creation time.
     const orderByClause =
       orderBy === 'name'
         ? { name: 'asc' as const }
-        : { createdAt: 'desc' as const };
+        : [{ createdAt: 'desc' as const }, { id: 'desc' as const }];
 
     const [products, total, unfilteredLowStockTotal] = await Promise.all([
       this.prisma.product.findMany({

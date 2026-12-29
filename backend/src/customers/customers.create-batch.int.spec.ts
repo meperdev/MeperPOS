@@ -90,4 +90,28 @@ describe('CustomersService.createBatch — Integration', () => {
     ).rejects.toThrow();
     expect(await stored('TAKEN')).toHaveLength(1);
   });
+
+  // A batch shares one creation time, which alone does not order its rows.
+  it('lists every customer of a batch once across the pages', async () => {
+    await service.createBatch(
+      Array.from({ length: 200 }, (_, index) => ({
+        name: `Paginado ${index}`,
+        documentType: 'CC',
+        documentNumber: `PAG-${index}`,
+      })) as never,
+      fixture.orgAId,
+    );
+    const seen = new Set<string>();
+    for (let page = 1; page <= 20; page += 1) {
+      const { data } = await service.findAll(
+        fixture.orgAId,
+        page,
+        10,
+        'Paginado',
+      );
+      data.forEach(({ id }) => seen.add(id));
+    }
+
+    expect(seen.size).toBe(200);
+  });
 });

@@ -5,7 +5,7 @@ Checks, ONE AT A TIME and always through /tmp/importer-phase2/capped.sh (memory 
 ## Specs
 From the approved plan: «Velocidad: grabación en lotes, progreso liviano y trabajos persistentes.» and «No quiero un importador lento o mal oiptimizado.»
 
-S1. Products, customers and suppliers are written in batches of 200 rows, so the number of queries depends on the number of batches and not of rows (today about 11 per product, one transaction each). Users stay one by one (few rows; the cost is the password hash).
+S1. Products, customers and suppliers are written in batches of 200 rows, so the number of queries depends on the number of batches and not of rows (today about 11 per product, one transaction each). Users stay one by one (few rows; the cost is the password hash). A customer with a plate still adds the queries of its vehicle.
 S2. A batch keeps every rule of the single create: tenant check of the category, tax/type/tracksStock/stock/promotion normalisation, plan quota re-checked under the organization lock inside the same transaction, the site balance opened by the database trigger, the initial-stock movement on the default site, the plate and its vehicle. The rules have one implementation shared by `create` and the batch; nothing is copied.
 S3. Partial success as today: one bad row never drops its neighbours. A batch is all or nothing; when it fails, its rows are created one by one through `create`, so each failing row reports exactly the error it reports today and the rest are saved. Never a duplicate, never a row counted twice.
 S4. What the preview already foresees (barcode in the database, email registered, ADMIN by a non-owner) is refused before writing, with the same code and message, so a file full of known barcodes does not fall into the one-by-one path. A refused row no longer creates its category, in the run and in the preview alike.
@@ -13,9 +13,12 @@ S5. `POST /products`, `/customers` and `/suppliers` keep their exact behavior.
 S6. Light progress: while a job runs, the status carries counters and no row errors; when it ends it carries every error once (today each error travels twice, every second). The screen polls every 2 seconds and still shows the error counters while running.
 S7. When a job ends, the parsed file (which can hold passwords) leaves memory; row retry keeps working.
 
+S8. Every row of a batch is listed exactly once across the pages of the products, customers and inventory movements lists, although a batch shares one creation time.
+
 ## Tasks
 - [x] T1 S1-S5 — batch creation (Risk: item 1 stored data, item 3 shared create code). cb227a12.
 - [x] T2 S6 S7 — light status and memory. 15468f55.
+- [x] T4 S8 — id as the tiebreaker of the lists paged by creation time.
 - [ ] T3 — measured before/after on a real PostgreSQL, independent verification, native review.
 
 ## Log
@@ -29,3 +32,4 @@ L4. Measured with the real services on the isolated e2e PostgreSQL (same machine
   | whole job | 318.4 s, 65,874 queries | 5.9 s, 263 queries |
   | preview | 1.8 s, 9 queries | 2.3 s, 9 queries |
   Both stored 5,000 products, 122,500 units, 4,900 movements adding 122,500 and 5,000 site balances adding 122,500. Each query also pays the network round trip in production, so the gap there is wider.
+L5. Independent verification of e861e399 (old and new code on PostgreSQL, same mixed file in two organizations, clashes, quota, concurrent imports): S2-S7 met, 37 create cases identical. It found that rows of a batch share `createdAt`, so paging products and customers repeated some and hid others (450 products, 340 distinct at 10 per page). Reproduced (192 of 200) and fixed with S8.

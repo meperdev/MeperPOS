@@ -202,7 +202,8 @@ export class CustomersService {
         where: where as never,
         skip,
         take: limit,
-        orderBy: { createdAt: 'desc' },
+        // The id settles ties: an import batch shares one creation time.
+        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
       }),
       this.prisma.customer.count({ where: where as never }),
     ]);

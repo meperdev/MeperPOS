@@ -8,7 +8,10 @@ import {
 } from '../testing/two-org-fixture';
 
 // Handlers are stubbed: isolation specs exercise job ownership, not imports.
-const productsServiceStub = { create: jest.fn() };
+const productsServiceStub = {
+  create: jest.fn(),
+  createBatch: jest.fn().mockResolvedValue(undefined),
+};
 const planLimitsStub = {
   invalidateCache: jest.fn(),
   getLimitStatus: jest

@@ -1,6 +1,7 @@
 import { NotFoundException } from '@nestjs/common';
 import { ProductType } from '@prisma/client';
 import { ProductsService } from './products.service';
+import { ExportsService } from '../exports/exports.service';
 import { PlanLimitService } from '../plan-limits/plan-limits.service';
 import {
   setupTwoOrgFixture,
@@ -164,4 +165,51 @@ describe('ProductsService.createBatch — Integration', () => {
     );
     expect(await count()).toBe(1000);
   }, 30_000);
+
+  // A batch shares one creation time, which alone does not order its rows.
+  it('lists every row of a batch once across the pages', async () => {
+    await service.createBatch(
+      Array.from({ length: 200 }, (_, index) => ({
+        name: `Paginado ${index}`,
+        sku: `PAG-${index}`,
+        salePrice: 100,
+        costPrice: 50,
+        stock: 1,
+        categoryId: categoryA,
+      })) as never,
+      fixture.userAId,
+      fixture.orgAId,
+    );
+    const where = { sku: { startsWith: 'PAG-' } };
+    const movements = new ExportsService(
+      prisma as never,
+      {} as never,
+      {} as never,
+    );
+    const products = new Set<string>();
+    const lines = new Set<string>();
+    for (let page = 1; page <= 20; page += 1) {
+      const listed = await service.findAll(
+        fixture.orgAId,
+        page,
+        10,
+        'Paginado',
+      );
+      listed.data.forEach(({ id }) => products.add(id));
+    }
+    const total = await prisma.inventoryMovement.count({
+      where: { organizationId: fixture.orgAId },
+    });
+    for (let page = 1; page <= Math.ceil(total / 10); page += 1) {
+      const feed = await movements.getInventoryMovements(fixture.orgAId, {
+        page,
+        limit: 10,
+      } as never);
+      feed.data.forEach(({ id }: { id: string }) => lines.add(id));
+    }
+
+    expect(await prisma.product.count({ where })).toBe(200);
+    expect(products.size).toBe(200);
+    expect(lines.size).toBe(total);
+  });
 });
