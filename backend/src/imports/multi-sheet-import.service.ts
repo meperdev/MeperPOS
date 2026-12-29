@@ -237,7 +237,8 @@ const UNCONFIRMED: Refused = {
     'No se pudo confirmar si la fila se guardó. Revisa el producto antes de volver a importarla.',
 };
 const JOB_NOT_FOUND_MESSAGE = 'No se encontró la importación solicitada';
-const ROLE_REJECTED_MESSAGE = 'Solo un administrador puede importar la hoja Usuarios';
+const ROLE_REJECTED_MESSAGE =
+  'Solo un administrador puede importar la hoja Usuarios';
 
 /**
  * A users sheet without a header row puts an email and a password where the
@@ -357,7 +358,11 @@ export class MultiSheetImportService implements OnModuleDestroy {
     // Refused before the job is taken: the preview stays usable.
     if (choice) {
       const resolved = await this.resolveProductChoice(job, choice.products);
-      // Another confirm may have taken the job while the sites were read.
+      // While the sites were read, a new preview may have replaced the job, or
+      // another confirm taken it.
+      if (this.jobs.get(jobId) !== job) {
+        throw new NotFoundException(JOB_NOT_FOUND_MESSAGE);
+      }
       this.assertUnconfirmed(job);
       job.productChoice = resolved.productChoice;
       job.sites = resolved.sites ?? job.sites;
@@ -515,7 +520,9 @@ export class MultiSheetImportService implements OnModuleDestroy {
     // lower-privileged caller must not reach it through a retry either
     // (e.g. after a demotion between the import and the retry).
     if (dto.sheetId === 'usuarios' && !this.canImportUsersSheet(callerRole)) {
-      throw new ForbiddenException('Solo un administrador puede importar la hoja Usuarios');
+      throw new ForbiddenException(
+        'Solo un administrador puede importar la hoja Usuarios',
+      );
     }
 
     const job = this.getJobOrThrow(jobId, userId);
@@ -567,14 +574,19 @@ export class MultiSheetImportService implements OnModuleDestroy {
       dto.correctedData,
       handler.editableFields,
     );
+    // The screen corrects one field at a time: the earlier ones stay written.
+    unresolved.corrected = { ...unresolved.corrected, ...corrected };
     const merged: Record<string, unknown> = {
       ...unresolved.mappedData,
-      ...corrected,
+      ...unresolved.corrected,
     };
     // A corrected field may have no column in the file (a price list).
     const headers = {
       ...Object.fromEntries(
-        Object.keys(corrected).map((field) => [field, DISPLAY_HEADERS[field]]),
+        Object.keys(unresolved.corrected).map((field) => [
+          field,
+          DISPLAY_HEADERS[field],
+        ]),
       ),
       ...sheet.mapping,
     };

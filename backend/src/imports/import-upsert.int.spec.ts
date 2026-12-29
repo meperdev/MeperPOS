@@ -3,7 +3,7 @@ import {
   ConflictException,
   ValidationPipe,
 } from '@nestjs/common';
-import { OrgRole, ProductType, PromotionType } from '@prisma/client';
+import { OrgRole, Prisma, ProductType, PromotionType } from '@prisma/client';
 import { PrismaClient } from '@prisma/client';
 import * as ExcelJS from 'exceljs';
 import { MultiSheetImportService } from './multi-sheet-import.service';
@@ -1051,6 +1051,71 @@ describe('Import: existing products', () => {
 
       expect(await measure(0, 150)).toBe(await measure(500, 2));
     }, 30_000);
+  });
+
+  it('S6 never applies twice a commit reported as an expired transaction', async () => {
+    await seed('A-1');
+    const real = products.updateBatch.bind(products);
+    jest
+      .spyOn(products, 'updateBatch')
+      .mockImplementationOnce(async (...args) => {
+        await real(...args);
+        throw new Prisma.PrismaClientKnownRequestError(
+          'Transaction already closed: A commit cannot be executed on an expired transaction.',
+          { code: 'P2028', clientVersion: 'test' },
+        );
+      });
+
+    const status = await run(adding, ['SKU', 'Stock'], [['A-1', 5]]);
+
+    expect((await stored('A-1')).stock).toBe(15);
+    expect(await movements()).toHaveLength(1);
+    expect(codes(status)).toEqual([[2, 'UNCONFIRMED']]);
+  });
+
+  it('S13 refuses a confirm whose preview was replaced while the site was read', async () => {
+    await seed('A-1');
+    const rows = [['A-1', 5]];
+    const first = await preview(['SKU', 'Stock'], rows);
+    const loadSites = prisma.location.findMany.bind(prisma.location);
+    let second = '';
+    jest.spyOn(prisma.location, 'findMany').mockImplementationOnce((async (
+      args: never,
+    ) => {
+      second = (await preview(['SKU', 'Stock'], rows)).jobId;
+      return loadSites(args);
+    }) as never);
+
+    await expect(confirm(first.jobId, adding)).rejects.toThrow(
+      'No se encontró la importación',
+    );
+    await confirm(second, adding);
+    await finished(second);
+
+    expect((await stored('A-1')).stock).toBe(15);
+  });
+
+  it('S7 creates a row of a price list corrected one field at a time', async () => {
+    await seed('A-1');
+    const headers = ['SKU', 'Precio Venta'];
+    const { jobId } = await preview(headers, [
+      ['A-1', 1500],
+      ['NUEVO', 2000],
+    ]);
+    await confirm(jobId, undefined);
+    await finished(jobId);
+    const correct = (correctedData: Record<string, unknown>) =>
+      service.retryImportRow(
+        jobId,
+        fixture.userAId,
+        { rowIndex: 3, sheetId: 'productos', correctedData },
+        OrgRole.ADMIN,
+      );
+
+    expect((await correct({ name: 'Nuevo' })).errors[0].field).toBe('stock');
+    expect((await correct({ stock: '4' })).errorCount).toBe(0);
+
+    expect(await stored('NUEVO')).toMatchObject({ name: 'Nuevo', stock: 4 });
   });
 
   it('S10 reads a catalogue of thousands of products', async () => {

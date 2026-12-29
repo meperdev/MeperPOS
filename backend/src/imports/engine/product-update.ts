@@ -321,13 +321,15 @@ export function summarizeExisting(
 
 /**
  * Whether a failed write is known to have stored nothing: the service refused
- * it, or the database answered with an error. A lost connection (P1xxx) or
- * anything else leaves it unknown, and the row must not be applied again.
+ * it, or the database answered with an error. A lost connection (P1xxx), a
+ * transaction that expired (P2028: its commit may have reached the database)
+ * or anything else leaves it unknown, and the row must not be applied again.
  */
 export function isCertainRollback(error: unknown): boolean {
   return (
     error instanceof HttpException ||
     (error instanceof Prisma.PrismaClientKnownRequestError &&
-      !error.code.startsWith('P1'))
+      !error.code.startsWith('P1') &&
+      error.code !== 'P2028')
   );
 }

@@ -51,6 +51,8 @@ export interface ImportRowError extends RowError {
   editableFields: string[];
   retried: boolean;
   retriedSuccess?: boolean;
+  /** What the person has written in the retries so far; never sent back. */
+  corrected?: Record<string, unknown>;
 }
 
 /** Per-sheet counters and sub-status tracked on an import job. */
