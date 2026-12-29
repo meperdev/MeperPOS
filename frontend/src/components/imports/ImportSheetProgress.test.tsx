@@ -11,9 +11,11 @@ function makeSheet(overrides: Partial<ImportSheetStatus> = {}): ImportSheetStatu
     processedRows: 5,
     imported: 4,
     skipped: 0,
+    updated: 0,
+    unchanged: 0,
     errors: 1,
     warnings: 0,
-    rowErrors: [],
+    notices: [],
     ...overrides,
   };
 }
@@ -42,9 +44,9 @@ describe("ImportSheetProgress", () => {
       />,
     );
 
-    expect(screen.getByText(/Importados: 7/)).toBeInTheDocument();
+    expect(screen.getByText(/Creados: 7/)).toBeInTheDocument();
     expect(screen.getByText(/Errores: 2/)).toBeInTheDocument();
-    expect(screen.getByText(/Omitidos: 1/)).toBeInTheDocument();
+    expect(screen.getByText(/Como estaban: 1/)).toBeInTheDocument();
   });
 
   it("computes a progress percentage from processed/total rows", () => {
@@ -69,7 +71,7 @@ describe("ImportSheetProgress", () => {
       />,
     );
 
-    for (const label of ["Importados: 0", "Omitidos: 0", "Avisos: 0"]) {
+    for (const label of ["Creados: 0", "Avisos: 0"]) {
       expect(screen.getByText(label).className).not.toMatch(
         /text-(success|warning|danger|primary)-text/,
       );

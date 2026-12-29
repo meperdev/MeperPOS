@@ -3,6 +3,7 @@ import {
   NotFoundException,
   ConflictException,
   BadRequestException,
+  HttpException,
 } from '@nestjs/common';
 import {
   LocationType,
@@ -29,6 +30,7 @@ import { CreateProductDto, UpdateProductDto } from './dto/product.dto';
 import { StockAdjustmentDto } from './dto/stock-adjustment.dto';
 import {
   applySiteStockDelta,
+  keepsReservations,
   resolveDefaultSiteWithin,
 } from '../inventory/site-stock';
 import { resolveWritableSiteWithin } from '../locations/authorized-site';
@@ -244,12 +246,361 @@ function assertReservationCompatible(
   }
 }
 
+/**
+ * The tax columns an edit writes, with the opt-in invariant of create:
+ * `taxable=true` requires a positive rate; `taxable=false` forces the stored
+ * rate back to 0 and clears the tribute code. Keeping a code on a non-taxable
+ * product is rejected, exactly like a rate would be meaningless there.
+ */
+function toTaxWrite(
+  existing: { taxable: boolean; taxRate: Prisma.Decimal | number },
+  dto: Pick<UpdateProductDto, 'taxable' | 'taxRate' | 'taxCode'>,
+) {
+  const resultingTaxable = dto.taxable ?? existing.taxable;
+  if (!resultingTaxable && dto.taxCode != null) {
+    throw new BadRequestException(
+      'taxCode cannot be set when taxable is false',
+    );
+  }
+  const taxData =
+    dto.taxable === true
+      ? (() => {
+          const rate = dto.taxRate ?? existing.taxRate;
+          if (rate == null || Number(rate) <= 0) {
+            throw new BadRequestException(
+              'Taxable products require a tax rate greater than 0',
+            );
+          }
+          return { taxable: true, taxRate: Number(rate) };
+        })()
+      : dto.taxable === false
+        ? { taxable: false, taxRate: 0, taxCode: null }
+        : {};
+  // Omitted means "leave whatever the row already stores"; an explicit null
+  // is a request to clear the code.
+  const taxCodeData = dto.taxCode === undefined ? {} : { taxCode: dto.taxCode };
+  return { ...taxData, ...taxCodeData };
+}
+
 function assertNoReservationInput(dto: object): void {
   if ('reservedStock' in dto) {
     throw new BadRequestException(
       'El inventario reservado no se puede modificar desde productos',
     );
   }
+}
+
+/** An empty barcode is null, so the PostgreSQL unique constraint ignores it. */
+function normalizeBarcode(barcode: string | undefined): string | null {
+  return barcode?.trim() || null;
+}
+
+/**
+ * The row a new product is stored as: every rule a create applies to what it
+ * was asked for, short of what only the database can answer.
+ */
+function toProductRow(dto: CreateProductDto, organizationId: string) {
+  assertNoReservationInput(dto);
+  const {
+    barcode,
+    categoryId,
+    taxRate,
+    taxable,
+    taxCode,
+    type: rawType,
+    stock,
+    tracksStock: rawTracksStock,
+    ...rest
+  } = dto;
+
+  // Tax is opt-in: a taxable product must carry a positive rate; otherwise
+  // the rate is forced to 0 and the effective rate is resolved at read time
+  // (product.taxable → category.taxable → 0).
+  const resolvedTaxable = taxable ?? false;
+  let resolvedTaxRate: number;
+  if (resolvedTaxable) {
+    if (taxRate == null || Number(taxRate) <= 0) {
+      throw new BadRequestException(
+        'Taxable products require a tax rate greater than 0',
+      );
+    }
+    resolvedTaxRate = Number(taxRate);
+  } else {
+    resolvedTaxRate = 0;
+  }
+  // Same precedent, second field: a tribute code may only exist on a taxable
+  // product. A taxable product may omit it and resolve to IVA at read time.
+  if (!resolvedTaxable && taxCode != null) {
+    throw new BadRequestException(
+      'taxCode cannot be set when taxable is false',
+    );
+  }
+
+  // A service carries no stock. Whatever the payload asked for is normalised away
+  // rather than stored, so neither the inventory valuation nor the kárdex can be
+  // inflated by an invented number.
+  const resolvedType = rawType ?? ProductType.PRODUCT;
+  // The invariant is enforced here, at the write boundary, so no invalid combination can ever
+  // be stored: a service is never tracked, whatever the payload says. An absent flag means
+  // tracked, matching the column default.
+  const resolvedTracksStock =
+    resolvedType === ProductType.SERVICE ? false : (rawTracksStock ?? true);
+  const resolvedSubject = {
+    type: resolvedType,
+    tracksStock: resolvedTracksStock,
+  };
+  const resolvedStock = normalizeStock(resolvedSubject, stock);
+
+  assertValidPromotion(
+    dto.promotionType,
+    dto.promotionValue,
+    Number(dto.salePrice),
+  );
+
+  return {
+    ...rest,
+    barcode: normalizeBarcode(barcode),
+    categoryId,
+    organizationId,
+    taxable: resolvedTaxable,
+    taxRate: resolvedTaxRate,
+    taxCode: resolvedTaxable ? (taxCode ?? null) : null,
+    type: resolvedType,
+    stock: resolvedStock,
+    tracksStock: resolvedTracksStock,
+  };
+}
+
+/** One kárdex line, as it is stored. */
+function inventoryMovementRow(
+  productId: string,
+  type:
+    | 'PURCHASE'
+    | 'SALE'
+    | 'ADJUSTMENT_IN'
+    | 'ADJUSTMENT_OUT'
+    | 'DAMAGE'
+    | 'RETURN',
+  previousStock: number,
+  newStock: number,
+  reason: string,
+  userId: string,
+  organizationId: string,
+  saleId?: string,
+  locationId?: string,
+) {
+  return {
+    productId,
+    type,
+    quantity: newStock - previousStock,
+    previousStock,
+    newStock,
+    reason,
+    userId,
+    organizationId,
+    saleId,
+    ...(locationId ? { locationId } : {}),
+  };
+}
+
+/** The movement that explains the stock a product is created with, if any. */
+function initialMovementRow(
+  product: StockSubject & { id: string; stock: number },
+  userId: string,
+  organizationId: string,
+  locationId: string,
+) {
+  const movement = resolveInitialStockMovement(product, product.stock);
+  return (
+    movement &&
+    inventoryMovementRow(
+      product.id,
+      movement.type,
+      0,
+      movement.quantity,
+      'Initial stock',
+      userId,
+      organizationId,
+      undefined,
+      locationId,
+    )
+  );
+}
+
+/** The only fields a batched edit writes; an absent one keeps what is stored. */
+export type ProductFieldChange = Pick<
+  UpdateProductDto,
+  | 'name'
+  | 'barcode'
+  | 'description'
+  | 'costPrice'
+  | 'salePrice'
+  | 'taxable'
+  | 'taxRate'
+  | 'taxCode'
+  | 'minStock'
+  | 'categoryId'
+>;
+
+export interface ProductBatchChange {
+  id: string;
+  fields: ProductFieldChange;
+  /** Units to add to, or leave at, the site of {@link ProductBatchStock}. */
+  quantity?: number;
+}
+
+export type ProductBatchStock =
+  | { mode: 'keep' }
+  | { mode: 'add' | 'replace'; locationId: string };
+
+export const BATCH_STOCK_REASONS = {
+  add: 'Importación: suma de existencias',
+  replace: 'Importación: conteo físico',
+};
+
+export type ProductRefusal =
+  | 'MISSING'
+  | 'CATEGORY'
+  | 'BARCODE'
+  | 'TAX'
+  | 'PROMOTION'
+  | 'UNTRACKED'
+  | 'RESERVED';
+
+/** Why one row of a batched edit cannot be written; the batch writes nothing. */
+export class ProductChangeRejected extends HttpException {
+  constructor(
+    readonly productId: string,
+    readonly refusal: ProductRefusal,
+    cause: HttpException,
+  ) {
+    super(cause.getResponse(), cause.getStatus(), { cause });
+  }
+}
+
+/** What a stored product holds that the rules of an edit read. */
+export type StoredProduct = Pick<
+  Product,
+  | 'id'
+  | 'name'
+  | 'barcode'
+  | 'description'
+  | 'costPrice'
+  | 'salePrice'
+  | 'taxable'
+  | 'taxRate'
+  | 'taxCode'
+  | 'minStock'
+  | 'categoryId'
+  | 'type'
+  | 'tracksStock'
+  | 'active'
+  | 'stock'
+  | 'reservedStock'
+  | 'promotionType'
+  | 'promotionValue'
+>;
+
+/** A number as its DECIMAL(10,2) or DECIMAL(5,2) column will hold it. */
+function toStoredDecimal(value: number): Prisma.Decimal {
+  return new Prisma.Decimal(value).toDecimalPlaces(2);
+}
+
+/**
+ * What an edit of a batch does to a stored product, or why it is refused: the
+ * rules of `update` for the fields and of `adjustSiteStock` for the units.
+ * Writes nothing, so a preview answers exactly what the write will.
+ */
+export function resolveProductChange(
+  stored: StoredProduct,
+  fields: ProductFieldChange,
+  stock: {
+    mode: ProductBatchStock['mode'];
+    quantity?: number;
+    /** Balance at the target site; a site without a row holds nothing. */
+    balance?: { stock: number; reservedStock: number };
+  },
+) {
+  const rule = <T>(refusal: ProductRefusal, check: () => T): T => {
+    try {
+      return check();
+    } catch (error) {
+      if (error instanceof HttpException) {
+        throw new ProductChangeRejected(stored.id, refusal, error);
+      }
+      throw error;
+    }
+  };
+  rule('MISSING', () => {
+    if (!stored.active) throw new NotFoundException('Product not found');
+  });
+
+  const tax = rule('TAX', () => toTaxWrite(stored, fields));
+  const money = (value: number | undefined, current: Prisma.Decimal) =>
+    value === undefined ? current : toStoredDecimal(value);
+  const next = {
+    name: fields.name ?? stored.name,
+    barcode:
+      fields.barcode === undefined
+        ? stored.barcode
+        : normalizeBarcode(fields.barcode),
+    description: fields.description ?? stored.description,
+    costPrice: money(fields.costPrice, stored.costPrice),
+    salePrice: money(fields.salePrice, stored.salePrice),
+    taxable: fields.taxable ?? stored.taxable,
+    taxRate: money(
+      'taxRate' in tax ? tax.taxRate : fields.taxRate,
+      stored.taxRate,
+    ),
+    taxCode: 'taxCode' in tax ? (tax.taxCode ?? null) : stored.taxCode,
+    minStock: fields.minStock ?? stored.minStock,
+    categoryId: fields.categoryId ?? stored.categoryId,
+  };
+  const changed = (Object.keys(next) as Array<keyof typeof next>).filter(
+    (key) => {
+      const value = next[key];
+      return value instanceof Prisma.Decimal
+        ? !value.equals(stored[key] as Prisma.Decimal)
+        : value !== stored[key];
+    },
+  );
+
+  const { mode, quantity, balance = { stock: 0, reservedStock: 0 } } = stock;
+  let stockDelta = 0;
+  if (mode !== 'keep' && quantity !== undefined) {
+    if (tracksStock(stored)) {
+      stockDelta = mode === 'add' ? quantity : quantity - balance.stock;
+    } else if (quantity !== 0) {
+      rule('UNTRACKED', () => {
+        throw new BadRequestException(SITE_ADJUSTMENT_NEEDS_TRACKED_PRODUCT);
+      });
+    }
+  }
+
+  if (changed.length > 0) {
+    rule('RESERVED', () => assertReservationCompatible(stored, stored));
+  }
+  // A stored promotion must still fit the price it is left with.
+  if (
+    changed.includes('salePrice') &&
+    stored.promotionType &&
+    stored.promotionValue != null
+  ) {
+    rule('PROMOTION', () =>
+      assertValidPromotion(
+        stored.promotionType,
+        Number(stored.promotionValue),
+        Number(next.salePrice),
+      ),
+    );
+  }
+  if (!keepsReservations(balance, stockDelta)) {
+    rule('RESERVED', () => {
+      throw new ConflictException(SITE_ADJUSTMENT_REFUSED);
+    });
+  }
+
+  return { next, changed, stockDelta };
 }
 
 @Injectable()
@@ -271,20 +622,8 @@ export class ProductsService {
       );
     }
     assertNoReservationInput(createProductDto);
-    const {
-      sku,
-      barcode: rawBarcode,
-      categoryId,
-      taxRate,
-      taxable,
-      taxCode,
-      type: rawType,
-      stock,
-      tracksStock: rawTracksStock,
-      ...rest
-    } = createProductDto;
-    // Normalize empty barcode to null so PostgreSQL unique constraint ignores it
-    const barcode = rawBarcode?.trim() || null;
+    const { sku, categoryId } = createProductDto;
+    const barcode = normalizeBarcode(createProductDto.barcode);
 
     const category = await this.prisma.category.findFirst({
       where: { id: categoryId, organizationId },
@@ -312,49 +651,7 @@ export class ProductsService {
       }
     }
 
-    // Tax is opt-in: a taxable product must carry a positive rate; otherwise
-    // the rate is forced to 0 and the effective rate is resolved at read time
-    // (product.taxable → category.taxable → 0).
-    const resolvedTaxable = taxable ?? false;
-    let resolvedTaxRate: number;
-    if (resolvedTaxable) {
-      if (taxRate == null || Number(taxRate) <= 0) {
-        throw new BadRequestException(
-          'Taxable products require a tax rate greater than 0',
-        );
-      }
-      resolvedTaxRate = Number(taxRate);
-    } else {
-      resolvedTaxRate = 0;
-    }
-    // Same precedent, second field: a tribute code may only exist on a taxable
-    // product. A taxable product may omit it and resolve to IVA at read time.
-    if (!resolvedTaxable && taxCode != null) {
-      throw new BadRequestException(
-        'taxCode cannot be set when taxable is false',
-      );
-    }
-
-    // A service carries no stock. Whatever the payload asked for is normalised away
-    // rather than stored, so neither the inventory valuation nor the kárdex can be
-    // inflated by an invented number.
-    const resolvedType = rawType ?? ProductType.PRODUCT;
-    // The invariant is enforced here, at the write boundary, so no invalid combination can ever
-    // be stored: a service is never tracked, whatever the payload says. An absent flag means
-    // tracked, matching the column default.
-    const resolvedTracksStock =
-      resolvedType === ProductType.SERVICE ? false : (rawTracksStock ?? true);
-    const resolvedSubject = {
-      type: resolvedType,
-      tracksStock: resolvedTracksStock,
-    };
-    const resolvedStock = normalizeStock(resolvedSubject, stock);
-
-    assertValidPromotion(
-      createProductDto.promotionType,
-      createProductDto.promotionValue,
-      Number(createProductDto.salePrice),
-    );
+    const data = toProductRow(createProductDto, organizationId);
 
     // The insert, the site balance its trigger opens and the movement that
     // explains that opening are one write: a failure after the insert must not
@@ -371,44 +668,18 @@ export class ProductsService {
         organizationId,
       );
       const created = await tx.product.create({
-        data: {
-          ...rest,
-          sku,
-          barcode,
-          categoryId,
-          organizationId,
-          taxable: resolvedTaxable,
-          taxRate: resolvedTaxRate,
-          taxCode: resolvedTaxable ? (taxCode ?? null) : null,
-          type: resolvedType,
-          stock: resolvedStock,
-          tracksStock: resolvedTracksStock,
-        },
+        data,
         include: { category: true },
       });
 
-      const initialMovement = resolveInitialStockMovement(
-        created,
-        created.stock,
-      );
-
-      if (initialMovement) {
-        // The insert opened the default-site row through the database trigger, so
-        // the movement that explains the opening balance belongs to that site and
-        // to the transaction that wrote it.
+      // The insert opened the default-site row through the database trigger, so
+      // the movement that explains the opening balance belongs to that site and
+      // to the transaction that wrote it.
+      if (resolveInitialStockMovement(created, created.stock)) {
         const siteId = await resolveDefaultSiteWithin(tx, organizationId);
-        await this.createInventoryMovement(
-          created.id,
-          initialMovement.type,
-          0,
-          initialMovement.quantity,
-          'Initial stock',
-          userId,
-          organizationId,
-          undefined,
-          siteId,
-          tx.inventoryMovement,
-        );
+        await tx.inventoryMovement.create({
+          data: initialMovementRow(created, userId, organizationId, siteId)!,
+        });
       }
 
       return created;
@@ -419,6 +690,312 @@ export class ProductsService {
     this.planLimitService.invalidateCache('products', organizationId);
 
     return this.enrichProduct(product);
+  }
+
+  /**
+   * {@link create} for many products in one transaction, with a fixed number
+   * of queries: all of them are stored or none. A taken SKU or barcode is
+   * refused by its unique constraint, not read beforehand.
+   */
+  async createBatch(
+    dtos: CreateProductDto[],
+    userId: string,
+    organizationId: string | undefined,
+  ): Promise<void> {
+    if (!organizationId) {
+      throw new BadRequestException(
+        'Organization ID is required for this operation',
+      );
+    }
+    const rows = dtos.map((dto) => toProductRow(dto, organizationId));
+
+    const categoryIds = [...new Set(rows.map((row) => row.categoryId))];
+    const categories = await this.prisma.category.findMany({
+      where: { id: { in: categoryIds }, organizationId },
+      select: { id: true },
+    });
+    if (categories.length !== categoryIds.length) {
+      throw new NotFoundException('Category not found');
+    }
+
+    await this.prisma.$transaction(async (tx) => {
+      await this.planLimitService.assertCanCreateWithinTx(
+        tx,
+        'products',
+        organizationId,
+        rows.length,
+      );
+      const created = await tx.product.createManyAndReturn({
+        data: rows,
+        select: { id: true, type: true, tracksStock: true, stock: true },
+      });
+
+      const opened = created.filter((product) =>
+        resolveInitialStockMovement(product, product.stock),
+      );
+      if (opened.length > 0) {
+        const siteId = await resolveDefaultSiteWithin(tx, organizationId);
+        await tx.inventoryMovement.createMany({
+          data: opened.map(
+            (product) =>
+              initialMovementRow(product, userId, organizationId, siteId)!,
+          ),
+        });
+      }
+    }, PLAN_LIMIT_TRANSACTION_OPTIONS);
+
+    this.planLimitService.invalidateCache('products', organizationId);
+  }
+
+  /**
+   * The edits of `update` and the site adjustments of `adjustSiteStock` for
+   * many products in one transaction, with a fixed number of queries: every
+   * row is stored or none. Answers, per change, whether it wrote anything.
+   */
+  async updateBatch(
+    changes: ProductBatchChange[],
+    stock: ProductBatchStock,
+    actor: RequestUser,
+  ): Promise<boolean[]> {
+    const { organizationId, userId } = actor;
+    if (!organizationId) {
+      throw new BadRequestException(
+        'Organization ID is required for this operation',
+      );
+    }
+    const ids = changes.map(({ id }) => id);
+    if (new Set(ids).size !== ids.length) {
+      throw new BadRequestException('A product appears twice in one batch');
+    }
+
+    return this.prisma.$transaction(
+      async (tx) => {
+        const locationId =
+          stock.mode === 'keep'
+            ? undefined
+            : (await resolveWritableSiteWithin(tx, actor, stock.locationId))
+                .locationId;
+        // The order of every site writer: the site rows, then the products.
+        // NO KEY UPDATE is what their own updates take; a plain FOR UPDATE
+        // would deadlock with a sale whose new line already pins the product.
+        // Joined to the ids, each balance is found by its key: with a plain
+        // IN, PostgreSQL reads every balance of the site for each batch.
+        const lockBalances = async (): Promise<
+          Array<{ productId: string; stock: number; reservedStock: number }>
+        > =>
+          locationId
+            ? tx.$queryRaw`
+                SELECT s."productId", s."stock", s."reservedStock"
+                FROM unnest(${ids}::text[]) AS wanted(id)
+                JOIN "ProductStock" AS s
+                  ON s."productId" = wanted.id AND s."locationId" = ${locationId}
+                WHERE s."organizationId" = ${organizationId}
+                ORDER BY s."productId" FOR UPDATE OF s`
+            : [];
+        await lockBalances();
+        await tx.$queryRaw`
+          SELECT 1 FROM "Product"
+          WHERE "organizationId" = ${organizationId}
+            AND "id" IN (${Prisma.join(ids)})
+          ORDER BY "id" FOR NO KEY UPDATE`;
+        // Read once the products are held: a site that carried nothing had no row
+        // to lock, and another writer may have opened it while this one waited.
+        // None can from here on, because its trigger needs the product.
+        const balances = new Map(
+          (await lockBalances()).map((balance) => [balance.productId, balance]),
+        );
+
+        const stored = new Map(
+          (
+            await tx.product.findMany({
+              where: { organizationId, id: { in: ids } },
+            })
+          ).map((product) => [product.id, product]),
+        );
+        const categoryIds = changes.flatMap(
+          ({ fields }) => fields.categoryId ?? [],
+        );
+        const categories = new Set(
+          categoryIds.length === 0
+            ? []
+            : (
+                await tx.category.findMany({
+                  where: { organizationId, id: { in: categoryIds } },
+                  select: { id: true },
+                })
+              ).map(({ id }) => id),
+        );
+        const barcodes = changes.flatMap(
+          ({ fields }) => normalizeBarcode(fields.barcode) ?? [],
+        );
+        // Who holds each barcode: a stored product, then the rows before.
+        const holders = new Map(
+          barcodes.length === 0
+            ? []
+            : (
+                await tx.product.findMany({
+                  where: { organizationId, barcode: { in: barcodes } },
+                  select: { id: true, barcode: true },
+                })
+              ).map(({ id, barcode }) => [barcode, id]),
+        );
+
+        const rows = changes.map(({ id, fields, quantity }) => {
+          const refuse = (refusal: ProductRefusal, cause: HttpException) => {
+            throw new ProductChangeRejected(id, refusal, cause);
+          };
+          const product = stored.get(id);
+          if (!product) {
+            return refuse(
+              'MISSING',
+              new NotFoundException('Product not found'),
+            );
+          }
+          if (fields.categoryId && !categories.has(fields.categoryId)) {
+            return refuse(
+              'CATEGORY',
+              new NotFoundException('Category not found'),
+            );
+          }
+          const change = resolveProductChange(product, fields, {
+            mode: stock.mode,
+            quantity,
+            balance: balances.get(id),
+          });
+          const barcode = change.changed.includes('barcode')
+            ? change.next.barcode
+            : null;
+          if (barcode) {
+            if ((holders.get(barcode) ?? id) !== id) {
+              refuse(
+                'BARCODE',
+                new ConflictException('Barcode already exists'),
+              );
+            }
+            holders.set(barcode, id);
+          }
+          return { id, previousStock: product.stock, ...change };
+        });
+
+        const written = rows.filter(
+          (row) => row.changed.length > 0 || row.stockDelta !== 0,
+        );
+        const moved = rows.filter((row) => row.stockDelta !== 0);
+        if (moved.length > 0) {
+          // A site that never carried a product opens its row here; the
+          // trigger moves the organization aggregate either way.
+          await tx.$executeRaw`
+            INSERT INTO "ProductStock"
+              ("productId", "locationId", "organizationId", "stock", "reservedStock")
+            VALUES ${Prisma.join(
+              moved.map(
+                (row) =>
+                  Prisma.sql`(${row.id}, ${locationId}, ${organizationId}, ${row.stockDelta}::int, 0)`,
+              ),
+            )}
+            ON CONFLICT ("productId", "locationId") DO UPDATE
+            SET "stock" = "ProductStock"."stock" + EXCLUDED."stock"
+            WHERE "ProductStock"."organizationId" = ${organizationId}`;
+        }
+        if (written.length > 0) {
+          // No unique column is listed here: with the aggregate guard trigger,
+          // naming one locks the row FOR UPDATE even when its value is the same.
+          await tx.$executeRaw`
+            UPDATE "Product" AS p SET
+              "name" = v.name,
+              "description" = v.description,
+              "costPrice" = v.cost_price,
+              "salePrice" = v.sale_price,
+              "taxable" = v.taxable,
+              "taxRate" = v.tax_rate,
+              "taxCode" = v.tax_code::"DianTaxCode",
+              "minStock" = v.min_stock,
+              "categoryId" = v.category_id,
+              "version" = p."version" + 1,
+              "updatedAt" = ${new Date()}
+            FROM (VALUES ${Prisma.join(
+              written.map(
+                ({ id, next }) => Prisma.sql`(
+                  ${id}, ${next.name}, ${next.description}::text,
+                  ${next.costPrice.toString()}::numeric,
+                  ${next.salePrice.toString()}::numeric,
+                  ${next.taxable}::boolean,
+                  ${next.taxRate.toString()}::numeric,
+                  ${next.taxCode}::text, ${next.minStock}::int,
+                  ${next.categoryId})`,
+              ),
+            )}) AS v(id, name, description, cost_price, sale_price, taxable,
+              tax_rate, tax_code, min_stock, category_id)
+            WHERE p."id" = v.id AND p."organizationId" = ${organizationId}`;
+        }
+        const recoded = written.filter((row) =>
+          row.changed.includes('barcode'),
+        );
+        if (recoded.length > 0) {
+          await tx.$executeRaw`
+            UPDATE "Product" AS p SET "barcode" = v.barcode
+            FROM (VALUES ${Prisma.join(
+              recoded.map(
+                ({ id, next }) => Prisma.sql`(${id}, ${next.barcode}::text)`,
+              ),
+            )}) AS v(id, barcode)
+            WHERE p."id" = v.id AND p."organizationId" = ${organizationId}`;
+        }
+        if (stock.mode !== 'keep' && moved.length > 0) {
+          await tx.inventoryMovement.createMany({
+            data: moved.map((row) =>
+              inventoryMovementRow(
+                row.id,
+                row.stockDelta > 0 ? 'ADJUSTMENT_IN' : 'ADJUSTMENT_OUT',
+                row.previousStock,
+                row.previousStock + row.stockDelta,
+                BATCH_STOCK_REASONS[stock.mode],
+                userId,
+                organizationId,
+                undefined,
+                locationId,
+              ),
+            ),
+          });
+        }
+        // The entries `AuditInterceptor` leaves on the two routes these edits
+        // stand for, written with them.
+        const audit = (action: string, id: string, fields: string[]) => ({
+          userId,
+          organizationId,
+          action,
+          resource: 'Products',
+          resourceId: id,
+          metadata: {
+            summary: `${action} via import (${fields.join(', ')})`,
+            timestamp: new Date().toISOString(),
+          },
+        });
+        const entries = written.flatMap(({ id, changed, stockDelta }) => [
+          ...(changed.length > 0 ? [audit('PRODUCT_UPDATE', id, changed)] : []),
+          ...(stockDelta !== 0
+            ? [
+                audit('PRODUCT_STOCK_ADJUST', id, [
+                  'locationId',
+                  'quantity',
+                  'reason',
+                ]),
+              ]
+            : []),
+        ]);
+        if (entries.length > 0) {
+          await tx.auditLog.createMany({ data: entries });
+        }
+
+        return rows.map(
+          (row) => row.changed.length > 0 || row.stockDelta !== 0,
+        );
+      },
+      {
+        ...PLAN_LIMIT_TRANSACTION_OPTIONS,
+        isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted,
+      },
+    );
   }
 
   async findAll(
@@ -505,10 +1082,12 @@ export class ProductsService {
 
     // 'name' keeps the inventory list's alphabetical presentation coherent
     // across page boundaries; 'createdAt' (default) preserves the legacy order.
+    // The id settles ties, which would repeat and skip rows between pages: the
+    // products of an import batch share one creation time.
     const orderByClause =
       orderBy === 'name'
         ? { name: 'asc' as const }
-        : { createdAt: 'desc' as const };
+        : [{ createdAt: 'desc' as const }, { id: 'desc' as const }];
 
     const [products, total, unfilteredLowStockTotal] = await Promise.all([
       this.prisma.product.findMany({
@@ -1016,35 +1595,10 @@ export class ProductsService {
       }
     }
 
-    // Apply the same opt-in tax invariant as create: `taxable=true` requires a
-    // positive rate; `taxable=false` forces the stored rate back to 0 and clears
-    // the tribute code. Keeping a code on a non-taxable product is rejected,
-    // exactly like a rate would be meaningless there.
-    const resultingTaxable =
-      updateProductDto.taxable ?? existingProduct.taxable;
-    if (!resultingTaxable && requestedTaxCode != null) {
-      throw new BadRequestException(
-        'taxCode cannot be set when taxable is false',
-      );
-    }
-    const taxData =
-      updateProductDto.taxable === true
-        ? (() => {
-            const rate = updateProductDto.taxRate ?? existingProduct.taxRate;
-            if (rate == null || Number(rate) <= 0) {
-              throw new BadRequestException(
-                'Taxable products require a tax rate greater than 0',
-              );
-            }
-            return { taxable: true, taxRate: Number(rate) };
-          })()
-        : updateProductDto.taxable === false
-          ? { taxable: false, taxRate: 0, taxCode: null }
-          : {};
-    // Omitted means "leave whatever the row already stores"; an explicit null
-    // is a request to clear the code.
-    const taxCodeData =
-      requestedTaxCode === undefined ? {} : { taxCode: requestedTaxCode };
+    const taxWrite = toTaxWrite(existingProduct, {
+      ...updateProductDto,
+      taxCode: requestedTaxCode,
+    });
 
     assertValidPromotion(
       updateProductDto.promotionType,
@@ -1105,8 +1659,7 @@ export class ProductsService {
         },
         data: {
           ...updateFields,
-          ...taxData,
-          ...taxCodeData,
+          ...taxWrite,
           tracksStock: effectiveTracksStock,
           barcode: normalizedBarcode,
           version: { increment: 1 },
@@ -1600,18 +2153,17 @@ export class ProductsService {
     movementDelegate = this.prisma.inventoryMovement,
   ) {
     await movementDelegate.create({
-      data: {
+      data: inventoryMovementRow(
         productId,
         type,
-        quantity: newStock - previousStock,
         previousStock,
         newStock,
         reason,
         userId,
         organizationId,
         saleId,
-        ...(locationId ? { locationId } : {}),
-      },
+        locationId,
+      ),
     });
   }
 

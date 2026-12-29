@@ -3,9 +3,11 @@ import * as ExcelJS from 'exceljs';
 import type { Response } from 'express';
 import type { SheetId } from './engine/import-sheet-handler.interface';
 import {
+  DISPLAY_HEADERS,
   SHEET_COLUMN_ALIASES,
   SHEET_REQUIRED_FIELDS,
 } from './helpers/column-detector';
+import { PASSWORD_MIN_LENGTH } from '../common/validators/password.policy';
 
 /** Human readable name of each importable sheet used on the template. */
 export const SHEET_DISPLAY_NAMES: Record<SheetId, string> = {
@@ -22,33 +24,7 @@ export const TEMPLATE_SHEET_ORDER: SheetId[] = [
   'usuarios',
 ];
 
-/** Spanish display header for each importable field key. */
-const DISPLAY_HEADERS: Record<string, string> = {
-  name: 'Nombre',
-  sku: 'SKU',
-  barcode: 'Codigo de Barras',
-  category: 'Categoria',
-  salePrice: 'Precio Venta',
-  costPrice: 'Precio Costo',
-  stock: 'Stock',
-  minStock: 'Stock Minimo',
-  taxRate: 'Impuesto',
-  description: 'Descripcion',
-  documentType: 'Tipo de Documento',
-  documentNumber: 'Documento',
-  email: 'Email',
-  phone: 'Telefono',
-  segment: 'Segmento',
-  password: 'Contraseña',
-  role: 'Rol',
-  address: 'Direccion',
-  contactName: 'Nombre de Contacto',
-  bank: 'Banco',
-  accountNumber: 'Numero de Cuenta',
-  accountType: 'Tipo de Cuenta',
-};
-
-/** Example value shown in the template's sample row. */
+/** Example value of each field, shown on the Instrucciones sheet. */
 const EXAMPLE_VALUES: Record<string, string | number> = {
   name: 'Ejemplo',
   sku: 'IMP-001',
@@ -65,13 +41,17 @@ const EXAMPLE_VALUES: Record<string, string | number> = {
   email: 'ejemplo@correo.com',
   phone: '3001234567',
   segment: 'OCCASIONAL',
-  password: 'ContrasenaSegura123',
   role: 'CASHIER',
   address: 'Calle 123 #45-67',
   contactName: 'Juan Perez',
   bank: 'Bancolombia',
   accountNumber: '1234567890',
   accountType: 'SAVINGS',
+  referencia: 'Frente al parque',
+  placaMoto: 'ABC12D',
+  type: 'Producto',
+  tracksStock: 'Sí',
+  taxCode: 'IVA',
 };
 
 export interface TemplateColumn {
@@ -115,8 +95,8 @@ export function buildTemplateDefinitions(): SheetTemplateDefinition[] {
 /**
  * Generates the multi-sheet import template workbook on the fly. It contains
  * the four entity sheets (Productos, Clientes, Proveedores, Usuarios) with a
- * marked header row and a sample row, plus an Instrucciones sheet describing
- * required columns, markers and retry guidance.
+ * marked header row only, so nothing in them can be imported by mistake, plus
+ * an Instrucciones sheet with required columns, examples and retry guidance.
  */
 @Injectable()
 export class TemplateService {
@@ -131,7 +111,6 @@ export class TemplateService {
         column.required ? `${column.header} *` : column.header,
       );
       worksheet.addRow(headerRow);
-      worksheet.addRow(definition.columns.map((column) => column.example));
       worksheet.columns.forEach((column) => {
         column.width = 18;
       });
@@ -173,7 +152,7 @@ export class TemplateService {
 
     lines.push(
       '(*) indica columna requerida para importar esa hoja.',
-      'Descarga la plantilla, completa cada hoja y subela en /imports.',
+      'Descarga la plantilla, completa cada hoja y súbela en Administración > Importar y exportar.',
       '',
     );
 
@@ -185,9 +164,21 @@ export class TemplateService {
       lines.push(`${definition.sheetName} - Columnas requeridas: ${required}.`);
     }
 
+    lines.push('');
+    for (const definition of definitions) {
+      // No password on the example line: whatever stood there could be copied.
+      const example = definition.columns
+        .filter((column) => column.key !== 'password')
+        .map((column) => `${column.header}: ${column.example}`)
+        .join('; ');
+      lines.push(`${definition.sheetName} - Ejemplo: ${example}.`);
+    }
+
     lines.push(
+      `Usuarios - La contraseña debe tener mínimo ${PASSWORD_MIN_LENGTH} caracteres y no ser una contraseña común.`,
       '',
       'Cada fila se crea mediante el servicio de creacion de la entidad.',
+      'Productos - Un producto que ya existe (mismo SKU o código de barras) se deja como está, salvo que elijas actualizarlo antes de confirmar. Una celda vacía no borra nada y para cambiar precios basta con el SKU y la columna que cambia.',
       'Puedes corregir errores y reintentar fila por fila desde la interfaz.',
     );
 

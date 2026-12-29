@@ -80,9 +80,11 @@ function makeSheet(overrides: Partial<ImportSheetStatus> = {}): ImportSheetStatu
     processedRows: 10,
     imported: 10,
     skipped: 0,
+    updated: 0,
+    unchanged: 0,
     errors: 0,
     warnings: 0,
-    rowErrors: [],
+    notices: [],
     ...overrides,
   };
 }
@@ -98,9 +100,12 @@ function makeFullStatus(
     processedRows: 19,
     importedCount: 18,
     skippedCount: 0,
+    updated: 0,
+    unchanged: 0,
     errorCount: 1,
     warningCount: 0,
-    sheets: [makeSheet(), makeSheet({ sheetId: "clientes", errors: 1, rowErrors: [makeRow()] })],
+    ignoredSheets: [],
+    sheets: [makeSheet(), makeSheet({ sheetId: "clientes", errors: 1 })],
     errors: [makeRow()],
     ...overrides,
   };
@@ -108,7 +113,10 @@ function makeFullStatus(
 
 function makeImportResult(status: ImportFullJobStatus | undefined) {
   return {
-    startImport: { mutateAsync: vi.fn().mockResolvedValue({ jobId: "job-1" }), isPending: false },
+    previewImport: { mutate: vi.fn(), isPending: false },
+    preview: null,
+    confirmImport: { mutate: vi.fn(), isPending: false },
+    discardPreview: vi.fn(),
     statusQuery: { data: status, isLoading: false },
     startData: status ? { jobId: status.jobId, totalRows: status.totalRows, detectedColumns: [], columnMapping: {} } : null,
     retryRow: { mutateAsync: vi.fn().mockResolvedValue(status), isPending: false },
@@ -139,7 +147,7 @@ describe("ImportDataSettingsPage", () => {
     expect(screen.getByText("Importación multi-hoja")).toBeInTheDocument();
     expect(screen.getByText(/Arrastra un archivo o haz clic para subir/i)).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /Plantilla/i })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /Iniciar importación/i })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Revisar archivo" })).toBeInTheDocument();
   });
 
   it("requires an .xlsx file before starting", async () => {
@@ -153,24 +161,23 @@ describe("ImportDataSettingsPage", () => {
     fireEvent.change(input, { target: { files: [file] } });
 
     expect(toastError).toHaveBeenCalledWith("Formato no soportado. Usa un archivo .xlsx");
-    expect(screen.getByRole("button", { name: /Iniciar importación/i })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Revisar archivo" })).toBeDisabled();
   });
 
-  it("starts a full import when a valid .xlsx file is selected and submitted", async () => {
+  it("asks for a preview, not a start, when a valid .xlsx file is submitted", () => {
     const result = makeImportResult(undefined);
     useImportMock.mockReturnValue(result);
-    const mutateAsync = result.startImport.mutateAsync;
 
     render(<ImportDataSettingsPage />);
 
     const file = new File(["xlsx"], "import.xlsx", { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" });
     const input = document.querySelector('input[type="file"]') as HTMLInputElement;
     fireEvent.change(input, { target: { files: [file] } });
-    fireEvent.click(screen.getByRole("button", { name: /Iniciar importación/i }));
+    fireEvent.click(screen.getByRole("button", { name: "Revisar archivo" }));
 
-    await waitFor(() => expect(mutateAsync).toHaveBeenCalledOnce());
-    expect(mutateAsync).toHaveBeenCalledWith(file);
-    await waitFor(() => expect(toastSuccess).toHaveBeenCalledWith("Importación iniciada correctamente"));
+    expect(result.previewImport.mutate).toHaveBeenCalledOnce();
+    expect(result.previewImport.mutate).toHaveBeenCalledWith(file, expect.anything());
+    expect(result.confirmImport.mutate).not.toHaveBeenCalled();
   });
 
   it("renders the per-sheet progress and errors after an import completes", () => {
@@ -198,7 +205,7 @@ describe("ImportDataSettingsPage", () => {
       render(<ImportDataSettingsPage />);
       expect(screen.getByText("Importación no encontrada")).toBeInTheDocument();
       expect(screen.queryByRole("button", { name: "Reintentar" })).toBeNull();
-      expect(screen.queryByText(/Procesados:|Importados:|Ninguna hoja reconocida/)).toBeNull();
+      expect(screen.queryByText(/Procesados:|Creados:|Ninguna hoja reconocida/)).toBeNull();
       fireEvent.click(screen.getByRole("button", { name: /Nueva importación/i }));
       expect(result.reset).toHaveBeenCalledOnce();
     },
@@ -363,7 +370,7 @@ describe("ImportDataSettingsPage", () => {
 
     render(<ImportDataSettingsPage />);
 
-    for (const label of ["Importados: 0", "Omitidos: 0", "Errores: 0"]) {
+    for (const label of ["Creados: 0", "Errores: 0"]) {
       expect(screen.getByText(label).className).not.toMatch(
         /text-(success|warning|danger)-text/,
       );
@@ -385,8 +392,8 @@ describe("ImportDataSettingsPage", () => {
 
     render(<ImportDataSettingsPage />);
 
-    expect(screen.getByText("Importados: 18").className).toContain("text-success-text");
-    expect(screen.getByText("Omitidos: 2").className).toContain("text-warning-text");
+    expect(screen.getByText("Creados: 18").className).toContain("text-success-text");
+    expect(screen.getByText("Como estaban: 2").className).toContain("text-warning-text");
     expect(screen.getByText("Errores: 1").className).toContain("text-danger-text");
   });
 
@@ -412,7 +419,8 @@ describe("ImportDataSettingsPage", () => {
     fireEvent.click(screen.getByRole("button", { name: "Reintentar" }));
     expect(refetch).toHaveBeenCalledTimes(1);
     expect(result.reset).not.toHaveBeenCalled();
-    expect(result.startImport.mutateAsync).not.toHaveBeenCalled();
+    expect(result.previewImport.mutate).not.toHaveBeenCalled();
+    expect(result.confirmImport.mutate).not.toHaveBeenCalled();
   });
 
   it("lists the exports as divided rows, not boxes inside the card", () => {

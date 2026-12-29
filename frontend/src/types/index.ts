@@ -540,23 +540,148 @@ export interface ImportSheetStatus {
   skipped: number;
   errors: number;
   warnings: number;
+  /** Existing products changed. */
+  updated: number;
+  /** Existing products the file left equal. */
+  unchanged: number;
+  notices: ImportNotice[];
   missingRequiredFields?: string[];
   planLimitRejected?: boolean;
   planLimitMessage?: string;
-  rowErrors: ImportSheetRowError[];
+  roleRejected?: boolean;
+  roleRejectedMessage?: string;
+}
+
+export type ImportNoticeCode =
+  | "UNKNOWN_COLUMNS"
+  | "DUPLICATE_COLUMNS"
+  | "DISABLED_COLUMNS"
+  | "COST_INFERRED"
+  | "SKU_GENERATED"
+  | "CATEGORY_CREATED"
+  | "CATEGORY_REACTIVATED"
+  | "TAX_INHERITED"
+  | "NOT_UPDATED_FIELDS";
+
+/** Something a sheet ignored or assumed, aggregated over its rows. */
+export interface ImportNotice {
+  code: ImportNoticeCode;
+  /** Spanish, sentence case, complete: rendered as is. */
+  message: string;
+  /** Rows affected, or number of columns or categories. */
+  count: number;
+  /** First 5 Excel row numbers; empty when it is about columns. */
+  rows: number[];
+  /** Column headers or category names, first 20. */
+  items: string[];
+}
+
+export interface ImportPreviewSheet {
+  sheetId: ImportSheetId;
+  totalRows: number;
+  /** 0 when the sheet is rejected. */
+  willCreate: number;
+  errorCount: number;
+  rejected: boolean;
+  rejectionMessage?: string;
+  missingRequiredFields: string[];
+  /** A null field is an ignored column. */
+  columns: { header: string; field: string | null }[];
+  notices: ImportNotice[];
+  /** First 100 rows that would fail. */
+  errors: { row: number; code: string; message: string; field?: string }[];
+  /** First 5 creatable rows, field -> value as it will be saved. */
+  sample: { row: number; values: Record<string, string> }[];
+  /** Rows whose product already exists; null when there is none. */
+  existing: ImportExisting | null;
+}
+
+/** What an update does with the stock the file writes. */
+export type ImportStockChoice = "keep" | "add" | "replace";
+
+/** What the person chose for the products that already exist. */
+export interface ImportProductChoice {
+  existing: "skip" | "update";
+  stock: ImportStockChoice;
+  /** Only set when there are several sites. */
+  locationId?: string;
+}
+
+export interface ImportSite {
+  id: string;
+  name: string;
+  isDefault: boolean;
+}
+
+export interface ImportExisting {
+  matched: number;
+  /** At least one written field differs, stock aside. */
+  withChanges: number;
+  /** A written quantity on a tracked product. */
+  withStock: number;
+  /** First 100 rows that would fail if updating, and with which choices. */
+  blocked: {
+    row: number;
+    code: string;
+    message: string;
+    field?: string;
+    choices: ImportStockChoice[];
+  }[];
+  blockedCount: Record<ImportStockChoice, number>;
+  /** Rows that would change something, at the default site. */
+  willUpdate: Record<ImportStockChoice, number>;
+  /** Created or reactivated only if updating; first 20. */
+  newCategories: string[];
+  /** Writable by the person; one entry means there is nothing to choose. */
+  sites: ImportSite[];
+  /** First 20 rows that change, for each site and stock choice. */
+  changes: {
+    row: number;
+    name: string;
+    sku: string;
+    fields: { field: string; before: string; after: string }[];
+    /** `current` is the balance by site id. */
+    stock?: { file: number; current: Record<string, number> };
+    /** By site id, the stock choices with which the row changes something. */
+    choices: Record<string, ImportStockChoice[]>;
+  }[];
+}
+
+/** What importing a file would do; nothing is written until it is confirmed. */
+export interface ImportPreview {
+  jobId: string;
+  fileName: string;
+  totalRows: number;
+  willCreate: number;
+  errorCount: number;
+  /** Rows of products that exist. */
+  existingCount: number;
+  ignoredSheets: string[];
+  /** Only recognised sheets. */
+  sheets: ImportPreviewSheet[];
+}
+
+/** What starting a multi-sheet import answers. */
+export interface ImportConfirmResponse {
+  jobId: string;
+  totalRows: number;
+  sheets: { sheetId: ImportSheetId; status: ImportSheetSubStatus; totalRows: number }[];
 }
 
 /** Full (multi-sheet) import job status: global counters + per-sheet breakdown. */
 export interface ImportFullJobStatus {
   jobId: string;
-  status: "PARSING" | "PROCESSING" | "COMPLETED" | "FAILED";
+  status: "PREVIEW" | "PARSING" | "PROCESSING" | "COMPLETED" | "FAILED";
   fileName?: string;
   totalRows: number;
   processedRows: number;
   importedCount: number;
   skippedCount: number;
+  updated: number;
+  unchanged: number;
   errorCount: number;
   warningCount: number;
+  ignoredSheets: string[];
   sheets: ImportSheetStatus[];
   errors: ImportSheetRowError[];
 }

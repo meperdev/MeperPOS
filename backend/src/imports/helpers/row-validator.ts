@@ -1,3 +1,16 @@
+import type { RowError } from '../engine/import-sheet-handler.interface';
+
+/** The values a spreadsheet shows in a cell it could not compute. */
+const EXCEL_ERRORS = new Set([
+  '#N/A',
+  '#REF!',
+  '#VALUE!',
+  '#DIV/0!',
+  '#NAME?',
+  '#NUM!',
+  '#NULL!',
+]);
+
 export interface ParsedImportRowData {
   name: string;
   sku: string;
@@ -19,6 +32,32 @@ export function normalizeText(value: unknown): string {
   }
 
   return String(value).trim();
+}
+
+/**
+ * The error of a row whose mapped cells hold an Excel error. It keeps every
+ * mapped value, so a retry neither defaults nor forgets another field.
+ */
+export function findExcelError(
+  mapped: Record<string, unknown>,
+): RowError | undefined {
+  const field = Object.keys(mapped).find((key) =>
+    EXCEL_ERRORS.has(normalizeText(mapped[key])),
+  );
+  if (!field) {
+    return undefined;
+  }
+
+  // Nothing a password cell holds is ever repeated back.
+  const shown =
+    field === 'password' ? '' : ` (${normalizeText(mapped[field])})`;
+
+  return {
+    errorCode: 'INVALID_CELL',
+    message: `La celda tiene un error de Excel${shown}. Corrígelo para importar la fila.`,
+    field,
+    mappedData: { ...mapped },
+  };
 }
 
 export function normalizeLookupKey(value: string): string {
@@ -43,43 +82,50 @@ export function toTitleCase(value: string): string {
     .join(' ');
 }
 
+/**
+ * The accepted shapes of a written number, each with its thousands separator:
+ * dots, commas or spaces in groups of three, or none. What is left after
+ * removing it holds at most one dot or comma, the decimal one.
+ */
+const NUMBER_SHAPES: ReadonlyArray<[shape: RegExp, thousands: RegExp]> = [
+  [/^[1-9]\d{0,2}(?:\.\d{3})+(?:,\d+)?$/, /\./g],
+  [/^[1-9]\d{0,2}(?:,\d{3})+(?:\.\d+)?$/, /,/g],
+  [/^[1-9]\d{0,2}(?:\s\d{3})+(?:[.,]\d+)?$/, /\s/g],
+  [/^\d+(?:[.,]\d+)?$/, /(?!)/],
+];
+
+/**
+ * A numeric cell keeps its value. Text may wrap one number in words or symbols
+ * (`$ 1.500`, `10 unidades`); anything else is `null`, never a guess.
+ */
 export function parseDecimal(value: unknown): number | null {
   if (typeof value === 'number') {
     return Number.isFinite(value) ? value : null;
   }
 
-  const text = normalizeText(value);
-  if (!text) {
+  const [, prefix, body, suffix] =
+    /^(\D*)(\d(?:[\s\S]*\d)?)(\D*)$/.exec(normalizeText(value)) ?? [];
+  // A mark glued before the digits (`.5`), or a sign (`1500-`) or a scale
+  // (`25 mil`, `10K`) after them.
+  if (
+    body === undefined ||
+    /[.,]$/.test(prefix) ||
+    /-|^\s*(?:k|mil|mill[oó]n(?:es)?)(?![a-z])/i.test(suffix)
+  ) {
     return null;
   }
 
-  const cleaned = text.replace(/[^\d,.-]/g, '');
-  if (!cleaned) {
+  const match = NUMBER_SHAPES.find(([shape]) => shape.test(body));
+  if (!match) {
     return null;
   }
 
-  const hasComma = cleaned.includes(',');
-  const hasDot = cleaned.includes('.');
-
-  let normalized = cleaned;
-
-  if (hasComma && hasDot) {
-    const lastComma = cleaned.lastIndexOf(',');
-    const lastDot = cleaned.lastIndexOf('.');
-    const decimalSeparator = lastComma > lastDot ? ',' : '.';
-    const thousandSeparator = decimalSeparator === ',' ? '.' : ',';
-
-    normalized = cleaned
-      .replace(new RegExp(`\\${thousandSeparator}`, 'g'), '')
-      .replace(decimalSeparator, '.');
-  } else if (hasComma) {
-    normalized = cleaned.replace(/\./g, '').replace(',', '.');
-  } else {
-    normalized = cleaned.replace(/,/g, '');
+  const parsed = Number(body.replace(match[1], '').replace(',', '.'));
+  if (!Number.isFinite(parsed)) {
+    return null;
   }
 
-  const parsed = Number.parseFloat(normalized);
-  return Number.isFinite(parsed) ? parsed : null;
+  return prefix.includes('-') ? -parsed : parsed;
 }
 
 export function parseInteger(value: unknown): number | null {

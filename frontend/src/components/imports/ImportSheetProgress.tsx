@@ -3,7 +3,8 @@
 import { Badge } from "@/components/ui/Badge";
 import { LoadingState } from "@/components/ui/LoadingState";
 import { FileSpreadsheet } from "lucide-react";
-import { sheetLabel } from "./labels";
+import { ImportNotices } from "./ImportNotices";
+import { missingColumnsMessage, sheetLabel } from "./labels";
 import type {
   ImportSheetStatus,
   ImportSheetSubStatus,
@@ -27,6 +28,46 @@ const statusVariant: Record<
   REJECTED: "danger",
   FAILED: "danger",
 };
+
+/** The status carries no rejection message: it is built from what it does say. */
+function rejectionReason(sheet: ImportSheetStatus): string | undefined {
+  if (sheet.roleRejected) return sheet.roleRejectedMessage;
+  if (sheet.planLimitRejected) return sheet.planLimitMessage;
+  return sheet.missingRequiredFields?.length
+    ? missingColumnsMessage(sheet.missingRequiredFields)
+    : undefined;
+}
+
+/** What happened to products that existed; a zero says nothing, so it is left out. */
+export function ExistingCounts({
+  updated,
+  unchanged,
+  skipped,
+}: {
+  updated: number;
+  unchanged: number;
+  skipped: number;
+}) {
+  return (
+    <>
+      {!!updated && (
+        <Badge variant="success" className="justify-center">
+          Actualizados: {updated}
+        </Badge>
+      )}
+      {!!unchanged && (
+        <Badge variant="secondary" className="justify-center">
+          Sin cambios: {unchanged}
+        </Badge>
+      )}
+      {!!skipped && (
+        <Badge variant="warning" className="justify-center">
+          Como estaban: {skipped}
+        </Badge>
+      )}
+    </>
+  );
+}
 
 interface ImportSheetProgressProps {
   sheets: ImportSheetStatus[];
@@ -63,6 +104,8 @@ export function ImportSheetProgress({
             ? Math.round((sheet.processedRows / sheet.totalRows) * 100)
             : 0;
 
+        const reason = rejectionReason(sheet);
+
         return (
           <div
             key={sheet.sheetId}
@@ -76,6 +119,8 @@ export function ImportSheetProgress({
                 {statusLabels[sheet.status]}
               </Badge>
             </div>
+
+            {reason && <p className="text-sm text-danger-text">{reason}</p>}
 
             <div>
               <div className="flex justify-between text-[13px] text-muted-foreground tabular-nums mb-1">
@@ -94,14 +139,13 @@ export function ImportSheetProgress({
 
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 tabular-nums">
               <Badge variant="secondary" className="justify-center">
-                Importados: {sheet.imported}
+                Creados: {sheet.imported}
               </Badge>
-              <Badge
-                variant={sheet.skipped ? "warning" : "secondary"}
-                className="justify-center"
-              >
-                Omitidos: {sheet.skipped}
-              </Badge>
+              <ExistingCounts
+                updated={sheet.updated}
+                unchanged={sheet.unchanged}
+                skipped={sheet.skipped}
+              />
               <Badge
                 variant={sheet.errors ? "danger" : "secondary"}
                 className="justify-center"
@@ -115,6 +159,8 @@ export function ImportSheetProgress({
                 Avisos: {sheet.warnings}
               </Badge>
             </div>
+
+            <ImportNotices notices={sheet.notices} />
           </div>
         );
       })}

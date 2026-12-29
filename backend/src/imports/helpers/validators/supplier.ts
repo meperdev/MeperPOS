@@ -1,10 +1,20 @@
 import type { RowError } from '../../engine/import-sheet-handler.interface';
-import { normalizeLookupKey, normalizeText } from '../row-validator';
+import {
+  findExcelError,
+  normalizeLookupKey,
+  normalizeText,
+} from '../row-validator';
+import { lookupLabel, valueLabels } from '../labels';
 
 /** Recognized supplier account types (mirrors the `SupplierAccountType` enum). */
 export const SUPPLIER_ACCOUNT_TYPES = ['SAVINGS', 'CHECKING'] as const;
 
 export type SupplierAccountType = (typeof SUPPLIER_ACCOUNT_TYPES)[number];
+
+const ACCOUNT_TYPE_LABELS = valueLabels<SupplierAccountType>({
+  SAVINGS: ['Ahorros'],
+  CHECKING: ['Corriente'],
+});
 
 /** Normalized supplier import data after validation. */
 export interface SupplierImportData {
@@ -34,6 +44,11 @@ export function validateSupplierRow(
   mapped: Record<string, unknown>,
   existingDocuments: Set<string>,
 ): SupplierValidationResult {
+  const excelError = findExcelError(mapped);
+  if (excelError) {
+    return { ok: false, error: excelError };
+  }
+
   const name = normalizeText(mapped.name);
   const documentNumber = normalizeText(mapped.documentNumber);
   const email = normalizeText(mapped.email) || undefined;
@@ -42,6 +57,7 @@ export function validateSupplierRow(
   const contactName = normalizeText(mapped.contactName) || undefined;
   const bank = normalizeText(mapped.bank) || undefined;
   const accountNumber = normalizeText(mapped.accountNumber) || undefined;
+  const rawAccountType = normalizeText(mapped.accountType);
 
   const mappedData: Record<string, unknown> = {
     name,
@@ -52,6 +68,7 @@ export function validateSupplierRow(
     contactName,
     bank,
     accountNumber,
+    accountType: rawAccountType,
   };
 
   if (!name) {
@@ -71,7 +88,7 @@ export function validateSupplierRow(
       ok: false,
       error: {
         errorCode: 'EMPTY_DOCUMENT',
-        message: 'Numero de documento requerido',
+        message: 'Número de documento requerido',
         field: 'documentNumber',
         mappedData,
       },
@@ -84,30 +101,27 @@ export function validateSupplierRow(
       ok: false,
       error: {
         errorCode: 'DUPLICATE_DOCUMENT',
-        message: 'Ya existe un proveedor con ese numero de documento',
+        message: 'Ya existe un proveedor con ese número de documento',
         field: 'documentNumber',
         mappedData,
       },
     };
   }
 
-  const rawAccountType = normalizeText(mapped.accountType);
-  let accountType: SupplierAccountType | undefined;
+  const accountType = rawAccountType
+    ? lookupLabel(ACCOUNT_TYPE_LABELS, rawAccountType)
+    : undefined;
 
-  if (rawAccountType) {
-    const normalized = rawAccountType.toUpperCase() as SupplierAccountType;
-    if (!SUPPLIER_ACCOUNT_TYPES.includes(normalized)) {
-      return {
-        ok: false,
-        error: {
-          errorCode: 'INVALID_ACCOUNT_TYPE',
-          message: 'Tipo de cuenta invalido (use SAVINGS o CHECKING)',
-          field: 'accountType',
-          mappedData: { ...mappedData },
-        },
-      };
-    }
-    accountType = normalized;
+  if (rawAccountType && !accountType) {
+    return {
+      ok: false,
+      error: {
+        errorCode: 'INVALID_ACCOUNT_TYPE',
+        message: 'Tipo de cuenta inválido (use Ahorros o Corriente)',
+        field: 'accountType',
+        mappedData: { ...mappedData },
+      },
+    };
   }
 
   return {

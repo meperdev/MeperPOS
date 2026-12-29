@@ -17,6 +17,7 @@ import {
   ApiBearerAuth,
   ApiBody,
   ApiConsumes,
+  ApiCreatedResponse,
   ApiOkResponse,
   ApiOperation,
   ApiTags,
@@ -36,7 +37,27 @@ import { TemplateService } from './template.service';
 import {
   RetryImportRowDto,
   ImportJobStatusResponseDto,
+  ImportPreviewDto,
+  ImportStartedDto,
+  ConfirmImportDto,
 } from './dto/import.dto';
+
+/** The upload of the multi-sheet routes: same field, same limit. */
+const multiSheetFilePipe = () =>
+  new ParseFilePipeBuilder()
+    .addMaxSizeValidator({ maxSize: 5 * 1024 * 1024 })
+    .build({
+      fileIsRequired: true,
+      errorHttpStatusCode: HttpStatus.UNPROCESSABLE_ENTITY,
+    });
+
+const MULTI_SHEET_FILE_BODY = {
+  schema: {
+    type: 'object',
+    required: ['file'],
+    properties: { file: { type: 'string', format: 'binary' } },
+  },
+};
 
 @ApiTags('Imports')
 @Controller('imports')
@@ -51,14 +72,14 @@ export class ImportsController {
   ) {}
 
   @Get('products/template')
-  @Roles(OrgRole.ADMIN, OrgRole.CASHIER)
+  @Roles(OrgRole.ADMIN)
   @ApiOperation({ summary: 'Download products import template' })
   async downloadTemplate(@Res() res: any): Promise<void> {
     return this.importsService.downloadTemplate(res);
   }
 
   @Post('products')
-  @Roles(OrgRole.ADMIN, OrgRole.CASHIER)
+  @Roles(OrgRole.ADMIN)
   @UseInterceptors(FileInterceptor('file'))
   @ApiConsumes('multipart/form-data')
   @ApiBody({
@@ -96,38 +117,20 @@ export class ImportsController {
   }
 
   @Get('full-template')
-  @Roles(OrgRole.ADMIN, OrgRole.CASHIER)
+  @Roles(OrgRole.ADMIN)
   @ApiOperation({ summary: 'Download multi-sheet import template' })
   async downloadFullTemplate(@Res() res: any): Promise<void> {
     return this.templateService.downloadTemplate(res);
   }
 
   @Post('full')
-  @Roles(OrgRole.ADMIN, OrgRole.CASHIER)
+  @Roles(OrgRole.ADMIN)
   @UseInterceptors(FileInterceptor('file'))
   @ApiConsumes('multipart/form-data')
-  @ApiBody({
-    schema: {
-      type: 'object',
-      required: ['file'],
-      properties: {
-        file: {
-          type: 'string',
-          format: 'binary',
-        },
-      },
-    },
-  })
+  @ApiBody(MULTI_SHEET_FILE_BODY)
   @ApiOperation({ summary: 'Upload multi-sheet Excel file (.xlsx)' })
   async startFullImport(
-    @UploadedFile(
-      new ParseFilePipeBuilder()
-        .addMaxSizeValidator({ maxSize: 5 * 1024 * 1024 })
-        .build({
-          fileIsRequired: true,
-          errorHttpStatusCode: HttpStatus.UNPROCESSABLE_ENTITY,
-        }),
-    )
+    @UploadedFile(multiSheetFilePipe())
     file: Express.Multer.File,
     @CurrentUser() user: RequestUser,
     @Request() req: { requestId?: string } = {},
@@ -141,8 +144,50 @@ export class ImportsController {
     );
   }
 
+  @Post('full/preview')
+  @Roles(OrgRole.ADMIN)
+  @UseInterceptors(FileInterceptor('file'))
+  @ApiConsumes('multipart/form-data')
+  @ApiBody(MULTI_SHEET_FILE_BODY)
+  @ApiCreatedResponse({ type: ImportPreviewDto })
+  @ApiOperation({
+    summary: 'Preview a multi-sheet file without writing anything',
+  })
+  async previewFullImport(
+    @UploadedFile(multiSheetFilePipe())
+    file: Express.Multer.File,
+    @CurrentUser() user: RequestUser,
+    @Request() req: { requestId?: string } = {},
+  ): Promise<ImportPreviewDto> {
+    return this.multiSheetImportService.startPreview(
+      file,
+      user.userId,
+      user.organizationId,
+      user.role,
+      ...(req.requestId ? [req.requestId] : []),
+    );
+  }
+
+  @Post(':jobId/confirm')
+  @Roles(OrgRole.ADMIN)
+  @ApiCreatedResponse({ type: ImportStartedDto })
+  @ApiOperation({ summary: 'Start a previewed import' })
+  confirmImport(
+    @Param('jobId') jobId: string,
+    @CurrentUser() user: RequestUser,
+    @Body() dto?: ConfirmImportDto,
+  ): Promise<ImportStartedDto> {
+    return this.multiSheetImportService.confirmImport(
+      jobId,
+      user.userId,
+      user.organizationId,
+      user.role,
+      ...(dto?.products ? [{ products: dto.products, actor: user }] : []),
+    );
+  }
+
   @Get(':jobId/status')
-  @Roles(OrgRole.ADMIN, OrgRole.CASHIER)
+  @Roles(OrgRole.ADMIN)
   @ApiOkResponse({ type: ImportJobStatusResponseDto })
   @ApiOperation({ summary: 'Get import job status for polling' })
   getImportStatus(
@@ -161,7 +206,7 @@ export class ImportsController {
   }
 
   @Post(':jobId/retry-row')
-  @Roles(OrgRole.ADMIN, OrgRole.CASHIER)
+  @Roles(OrgRole.ADMIN)
   @ApiOkResponse({ type: ImportJobStatusResponseDto })
   @ApiOperation({ summary: 'Retry a failed row with corrected data' })
   async retryImportRow(

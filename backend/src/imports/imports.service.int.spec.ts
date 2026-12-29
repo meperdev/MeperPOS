@@ -8,7 +8,10 @@ import {
 } from '../testing/two-org-fixture';
 
 // Handlers are stubbed: isolation specs exercise job ownership, not imports.
-const productsServiceStub = { create: jest.fn() };
+const productsServiceStub = {
+  create: jest.fn(),
+  createBatch: jest.fn().mockResolvedValue(undefined),
+};
 const planLimitsStub = {
   invalidateCache: jest.fn(),
   getLimitStatus: jest
@@ -16,7 +19,7 @@ const planLimitsStub = {
     .mockResolvedValue({ current: 0, limit: -1, exceeded: false }),
 };
 
-const NOT_FOUND_MESSAGE = 'No se encontró la importacion solicitada';
+const NOT_FOUND_MESSAGE = 'No se encontró la importación solicitada';
 
 const PRODUCTS_CSV = [
   'Nombre,SKU,Categoria,Precio Venta,Precio Costo,Stock,Stock Minimo',
@@ -53,6 +56,7 @@ describe('ImportsService — Integration (Two-Org Isolation)', () => {
       fixture.prisma as never,
       planLimitsStub as never,
       productsServiceStub as never,
+      {} as never,
       {} as never,
       {} as never,
       {} as never,
@@ -114,5 +118,26 @@ describe('ImportsService — Integration (Two-Org Isolation)', () => {
     expect(() =>
       multiSheetService.getImportStatus(multiSheetJobAId, fixture.userBId),
     ).toThrow(NotFoundException);
+  });
+
+  it('confirming another organization preview is 404 and writes nothing', async () => {
+    const preview = await multiSheetService.startPreview(
+      await buildMultiSheetFile(),
+      fixture.userAId,
+      fixture.orgAId,
+      'ADMIN',
+    );
+
+    await expect(
+      multiSheetService.confirmImport(
+        preview.jobId,
+        fixture.userAId,
+        fixture.orgBId,
+        'ADMIN',
+      ),
+    ).rejects.toThrow(NotFoundException);
+    expect(
+      multiSheetService.getImportStatus(preview.jobId, fixture.userAId).status,
+    ).toBe('PREVIEW');
   });
 });

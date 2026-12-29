@@ -363,6 +363,33 @@ describe('ImportsService', () => {
     expect(status.errors[0].sheetId).toBe('productos');
   });
 
+  // The parser is shared: what it now keeps for a retry must still do here.
+  it('keeps the generated SKU and the inferred cost of a retried row', async () => {
+    const buffer = await buildXlsxBuffer([
+      ['Pan', '', 5000, '', 'x', '', 0, ''],
+    ]);
+    const started = await service.startProductsImport(
+      makeFile(buffer),
+      'user-1',
+      'org-1',
+    );
+    await flush();
+
+    const status = await service.retryImportRow(started.jobId, 'user-1', {
+      rowIndex: 2,
+      correctedData: { stock: 3 },
+    });
+
+    expect(productsService.create).toHaveBeenCalledWith(
+      expect.objectContaining({ sku: 'IMP-001', costPrice: 5000, stock: 3 }),
+      'user-1',
+      'org-1',
+    );
+    expect(status.warnings).toEqual([
+      expect.objectContaining({ row: 2, code: 'COST_INFERRED' }),
+    ]);
+  });
+
   it('reports PLAN_LIMIT_EXCEEDED on the row when a retry arrives at a full quota and creates nothing', async () => {
     planLimits.getLimitStatus.mockResolvedValue({
       current: 0,
@@ -399,13 +426,13 @@ describe('ImportsService', () => {
     expect(status.errors[0]).toMatchObject({
       row: 2,
       code: 'PLAN_LIMIT_EXCEEDED',
-      message: 'Supera el limite del plan',
+      message: 'Supera el límite del plan',
       retried: true,
       retriedSuccess: false,
     });
     expect(status.sheets[0].rowErrors?.[0]).toMatchObject({
       code: 'PLAN_LIMIT_EXCEEDED',
-      message: 'Supera el limite del plan',
+      message: 'Supera el límite del plan',
       retriedSuccess: false,
     });
   });
@@ -438,11 +465,11 @@ describe('ImportsService', () => {
     expect(status.errors[0]).toMatchObject({
       row: 2,
       code: 'PLAN_LIMIT_EXCEEDED',
-      message: 'Supera el limite del plan',
+      message: 'Supera el límite del plan',
     });
     expect(status.sheets[0].rowErrors?.[0]).toMatchObject({
       code: 'PLAN_LIMIT_EXCEEDED',
-      message: 'Supera el limite del plan',
+      message: 'Supera el límite del plan',
     });
   });
 
@@ -481,7 +508,7 @@ describe('ImportsService', () => {
     expect(status.errors[0]).toMatchObject({
       row: 2,
       code: 'PLAN_LIMIT_EXCEEDED',
-      message: 'Supera el limite del plan',
+      message: 'Supera el límite del plan',
       retried: true,
       retriedSuccess: false,
     });
@@ -685,6 +712,67 @@ describe('ImportsService', () => {
       ]);
     });
 
+    it('keeps the exact value of numeric cells, also on a retry', async () => {
+      const buffer = await buildXlsxBuffer([
+        ['Uno', 'A', 2.375, 1.125, 10, '', 0, ''],
+        ['Dos', 'A', 2.375, 1.125, 10, '', 0, ''],
+      ]);
+      const jobId = await importFile(buffer);
+
+      await service.retryImportRow(jobId, 'user-1', {
+        rowIndex: 3,
+        correctedData: { sku: 'B' },
+      });
+
+      expect(
+        createdProducts().map(({ sku, salePrice, costPrice }) => [
+          sku,
+          salePrice,
+          costPrice,
+        ]),
+      ).toEqual([
+        ['A', 2.375, 1.125],
+        ['B', 2.375, 1.125],
+      ]);
+    });
+
+    // The product-only importer skips a row without a name, not a broken one.
+    it('reports an Excel error cell and imports the row once corrected', async () => {
+      const workbook = new ExcelJS.Workbook();
+      const worksheet = workbook.addWorksheet('Productos');
+      worksheet.addRow(['Nombre', 'SKU', 'Precio Venta', 'Stock']);
+      worksheet.addRow([
+        '',
+        'A',
+        { formula: 'NA()', result: { error: '#N/A' } },
+      ]);
+      const jobId = await importFile(
+        Buffer.from(await workbook.xlsx.writeBuffer()),
+      );
+
+      expect(service.getImportStatus(jobId, 'user-1')).toMatchObject({
+        importedCount: 0,
+        skippedCount: 0,
+        errorCount: 1,
+        errors: [{ row: 2, code: 'INVALID_CELL', field: 'salePrice' }],
+      });
+      expect(productsService.create).not.toHaveBeenCalled();
+      expect(prisma.category.create).not.toHaveBeenCalled();
+
+      await service.retryImportRow(jobId, 'user-1', {
+        rowIndex: 2,
+        correctedData: { name: 'Pan', salePrice: '$ 1.500', stock: '1.000' },
+      });
+
+      expect(service.getImportStatus(jobId, 'user-1')).toMatchObject({
+        importedCount: 1,
+        errorCount: 0,
+      });
+      expect(createdProducts()).toEqual([
+        expect.objectContaining({ salePrice: 1500, stock: 1000 }),
+      ]);
+    });
+
     it('serves a template whose SKU and barcode columns are text', async () => {
       const send = jest.fn();
       await service.downloadTemplate({ setHeader: jest.fn(), send });
@@ -703,6 +791,28 @@ describe('ImportsService', () => {
         sheet.getColumn(headers.indexOf('Precio Venta')).numFmt,
       ).toBeUndefined();
     });
+  });
+
+  it('creates nothing from the untouched products template', async () => {
+    const send = jest.fn();
+    await service.downloadTemplate({ setHeader: jest.fn(), send });
+    const buffer = send.mock.calls[0][0] as Buffer;
+
+    await expect(
+      service.startProductsImport(makeFile(buffer), 'user-1', 'org-1'),
+    ).rejects.toThrow(
+      'El archivo no contiene filas de productos para importar',
+    );
+    expect(productsService.create).not.toHaveBeenCalled();
+    expect(prisma.category.create).not.toHaveBeenCalled();
+
+    const workbook = new ExcelJS.Workbook();
+    await workbook.xlsx.load(send.mock.calls[0][0]);
+    const examples = workbook
+      .getWorksheet('Instrucciones')!
+      .getColumn(1)
+      .values.join('\n');
+    expect(examples).toContain('Productos - Ejemplo: Nombre: ');
   });
 
   it('turns parser failures into a safe import exception and protected diagnostic', async () => {

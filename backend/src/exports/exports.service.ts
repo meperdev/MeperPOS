@@ -52,7 +52,8 @@ export class ExportsService {
         where: where as never,
         skip,
         take: limit,
-        orderBy: { createdAt: 'desc' },
+        // The id settles ties: an import batch shares one creation time.
+        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
         // This organization-wide feed keeps its existing JSON contract.
         omit: { locationId: true },
         include: {

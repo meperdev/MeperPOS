@@ -6,6 +6,7 @@ import {
 import { OrgRole } from '@prisma/client';
 import * as ExcelJS from 'exceljs';
 import { MultiSheetImportService } from './multi-sheet-import.service';
+import { TemplateService } from './template.service';
 import * as protectedDiagnostics from '../common/errors/protected-diagnostics';
 
 type PlanLimitResult = {
@@ -17,8 +18,14 @@ type PlanLimitResult = {
 interface SheetFixture {
   name: string;
   headers: string[];
-  rows: Array<Array<string | number>>;
+  rows: ExcelJS.CellValue[][];
 }
+
+/** The row errors the status lists for one sheet. */
+const errorsOf = <T extends { sheetId: string }>(
+  { errors }: { errors: T[] },
+  sheetId: string,
+) => errors.filter((error) => error.sheetId === sheetId);
 
 async function buildWorkbookBuffer(sheets: SheetFixture[]): Promise<Buffer> {
   const workbook = new ExcelJS.Workbook();
@@ -41,6 +48,12 @@ function makeFile(buffer: Buffer, name = 'import.xlsx'): Express.Multer.File {
   } as Express.Multer.File;
 }
 
+/** A batch of the fake services creates its rows, one `create` each. */
+const batching = (create: jest.Mock) =>
+  jest.fn(async (rows: unknown[], ...context: unknown[]) => {
+    for (const row of rows) await create(row, ...context);
+  });
+
 describe('MultiSheetImportService', () => {
   let service: MultiSheetImportService;
   let prisma: any;
@@ -50,18 +63,25 @@ describe('MultiSheetImportService', () => {
     invalidateCache: jest.Mock;
     checkLimit: jest.Mock;
   };
-  let productsService: { create: jest.Mock };
-  let customersService: { create: jest.Mock };
-  let suppliersService: { create: jest.Mock };
+  let productsService: { create: jest.Mock; createBatch: jest.Mock };
+  let customersService: { create: jest.Mock; createBatch: jest.Mock };
+  let suppliersService: { create: jest.Mock; createBatch: jest.Mock };
   let usersService: { create: jest.Mock };
 
   beforeEach(() => {
     prisma = {
       product: { findMany: jest.fn().mockResolvedValue([]) },
+      productStock: { findMany: jest.fn().mockResolvedValue([]) },
       customer: { findMany: jest.fn().mockResolvedValue([]) },
       supplier: { findMany: jest.fn().mockResolvedValue([]) },
-      organizationUser: { findMany: jest.fn().mockResolvedValue([]) },
+      organizationUser: {
+        findMany: jest.fn().mockResolvedValue([]),
+        findFirst: jest.fn().mockResolvedValue({ isPrimaryOwner: true }),
+      },
+      // The users dry run asks which emails are registered anywhere.
+      user: { findMany: jest.fn().mockResolvedValue([]) },
       category: {
+        findMany: jest.fn().mockResolvedValue([]),
         findFirst: jest
           .fn()
           .mockResolvedValue({ id: 'cat-1', name: 'General', active: true }),
@@ -81,9 +101,21 @@ describe('MultiSheetImportService', () => {
         .fn()
         .mockResolvedValue({ allowed: true, current: 0, limit: -1 }),
     };
-    productsService = { create: jest.fn().mockResolvedValue(undefined) };
-    customersService = { create: jest.fn().mockResolvedValue(undefined) };
-    suppliersService = { create: jest.fn().mockResolvedValue(undefined) };
+    const productsCreate = jest.fn().mockResolvedValue(undefined);
+    productsService = {
+      create: productsCreate,
+      createBatch: batching(productsCreate),
+    };
+    const customersCreate = jest.fn().mockResolvedValue(undefined);
+    customersService = {
+      create: customersCreate,
+      createBatch: batching(customersCreate),
+    };
+    const suppliersCreate = jest.fn().mockResolvedValue(undefined);
+    suppliersService = {
+      create: suppliersCreate,
+      createBatch: batching(suppliersCreate),
+    };
     usersService = { create: jest.fn().mockResolvedValue(undefined) };
 
     service = new MultiSheetImportService(
@@ -93,6 +125,7 @@ describe('MultiSheetImportService', () => {
       customersService as never,
       suppliersService as never,
       usersService as never,
+      { isEnabled: jest.fn().mockResolvedValue(true) } as never,
     );
   });
 
@@ -335,7 +368,7 @@ describe('MultiSheetImportService', () => {
       expect(productos?.planLimitRejected).not.toBe(true);
       expect(productos?.imported).toBe(1);
       expect(productos?.errors).toBe(2);
-      expect(productos?.rowErrors.map((error) => error.code)).toEqual([
+      expect(errorsOf(status, 'productos').map((error) => error.code)).toEqual([
         'DUPLICATE_SKU',
         'INVALID_PRICE',
       ]);
@@ -381,14 +414,13 @@ describe('MultiSheetImportService', () => {
         OrgRole.ADMIN,
       );
       await flush();
-      const productos = service
-        .getImportStatus(started.jobId, 'user-1')
-        .sheets.find((s) => s.sheetId === 'productos');
+      const status = service.getImportStatus(started.jobId, 'user-1');
+      const productos = status.sheets.find((s) => s.sheetId === 'productos');
       expect(productos?.status).toBe('COMPLETED');
       expect(productos?.planLimitRejected).not.toBe(true);
       expect(productos?.imported).toBe(1);
-      expect(productos?.rowErrors.map((e) => e.code)).toEqual([
-        'DUPLICATE_BARCODE',
+      expect(errorsOf(status, 'productos').map((e) => e.code)).toEqual([
+        'MATCH_CONFLICT',
       ]);
     });
 
@@ -426,7 +458,7 @@ describe('MultiSheetImportService', () => {
       expect(usuarios?.planLimitRejected).not.toBe(true);
       expect(usuarios?.imported).toBe(1);
       expect(usuarios?.errors).toBe(1);
-      expect(usuarios?.rowErrors.map((e) => e.code)).toEqual([
+      expect(errorsOf(status, 'usuarios').map((e) => e.code)).toEqual([
         'DUPLICATE_EMAIL',
       ]);
       expect(usersService.create).toHaveBeenCalledTimes(1);
@@ -513,7 +545,7 @@ describe('MultiSheetImportService', () => {
       expect(productos?.status).toBe('REJECTED');
       expect(productos?.planLimitRejected).toBe(true);
       expect(productos?.planLimitMessage).toBe(
-        'Supera el limite del plan (100/100)',
+        'Supera el límite del plan (100/100)',
       );
       expect(productos?.imported).toBe(0);
       expect(productsService.create).not.toHaveBeenCalled();
@@ -571,10 +603,10 @@ describe('MultiSheetImportService', () => {
       const clientes = status.sheets.find((s) => s.sheetId === 'clientes');
       expect(clientes?.status).toBe('COMPLETED');
       expect(clientes?.errors).toBe(1);
-      expect(clientes?.rowErrors[0]).toMatchObject({
+      expect(errorsOf(status, 'clientes')[0]).toMatchObject({
         row: 2,
         code: 'PLAN_LIMIT_EXCEEDED',
-        message: 'Supera el limite del plan',
+        message: 'Supera el límite del plan',
         retried: true,
         retriedSuccess: false,
       });
@@ -613,14 +645,14 @@ describe('MultiSheetImportService', () => {
       expect(productos?.planLimitRejected).not.toBe(true);
       expect(productos?.imported).toBe(0);
       expect(productos?.errors).toBe(1);
-      expect(productos?.rowErrors[0]).toMatchObject({
+      expect(errorsOf(status, 'productos')[0]).toMatchObject({
         row: 2,
         code: 'PLAN_LIMIT_EXCEEDED',
-        message: 'Supera el limite del plan',
+        message: 'Supera el límite del plan',
       });
       expect(status.errors[0]).toMatchObject({
         code: 'PLAN_LIMIT_EXCEEDED',
-        message: 'Supera el limite del plan',
+        message: 'Supera el límite del plan',
       });
     });
 
@@ -667,10 +699,10 @@ describe('MultiSheetImportService', () => {
       expect(status.errorCount).toBe(1);
       const clientes = status.sheets.find((s) => s.sheetId === 'clientes');
       expect(clientes?.status).toBe('COMPLETED');
-      expect(clientes?.rowErrors[0]).toMatchObject({
+      expect(errorsOf(status, 'clientes')[0]).toMatchObject({
         row: 2,
         code: 'PLAN_LIMIT_EXCEEDED',
-        message: 'Supera el limite del plan',
+        message: 'Supera el límite del plan',
         retried: true,
         retriedSuccess: false,
       });
@@ -764,8 +796,8 @@ describe('MultiSheetImportService', () => {
       const sheet = status.sheets.find((s) => s.sheetId === 'productos');
       expect(sheet?.imported).toBe(1);
       expect(sheet?.errors).toBe(1);
-      expect(sheet?.rowErrors).toHaveLength(1);
-      expect(sheet?.rowErrors[0].code).toBe('INVALID_PRICE');
+      expect(errorsOf(status, 'productos')).toHaveLength(1);
+      expect(errorsOf(status, 'productos')[0].code).toBe('INVALID_PRICE');
     });
   });
 
@@ -923,6 +955,238 @@ describe('MultiSheetImportService', () => {
     );
   });
 
+  describe('cells read from the file', () => {
+    async function importSheets(sheets: SheetFixture[]) {
+      const started = await service.startFullImport(
+        makeFile(await buildWorkbookBuffer(sheets)),
+        'user-1',
+        'org-1',
+        OrgRole.ADMIN,
+      );
+      await flush();
+      return started.jobId;
+    }
+
+    const retry = (
+      jobId: string,
+      sheetId: 'productos' | 'clientes' | 'proveedores' | 'usuarios',
+      correctedData: Record<string, unknown>,
+    ) =>
+      service.retryImportRow(
+        jobId,
+        'user-1',
+        { rowIndex: 2, sheetId, correctedData },
+        OrgRole.ADMIN,
+      );
+
+    const excelError = (code: string) => ({ error: code }) as ExcelJS.CellValue;
+    const formula = (result: unknown) =>
+      ({ formula: 'A1', result }) as ExcelJS.CellValue;
+
+    const productHeaders = [
+      'Nombre',
+      'SKU',
+      'Precio Venta',
+      'Precio Costo',
+      'Stock',
+      'Descripcion',
+    ];
+
+    it('keeps the exact value of numeric cells, also on a retry', async () => {
+      const jobId = await importSheets([
+        {
+          name: 'Productos',
+          headers: productHeaders,
+          rows: [
+            ['Uno', 'A', 2.375, formula(1.125), 10, ''],
+            ['', 'B', 2.375, formula(1.125), 10, ''],
+          ],
+        },
+      ]);
+
+      await service.retryImportRow(
+        jobId,
+        'user-1',
+        { rowIndex: 3, sheetId: 'productos', correctedData: { name: 'Dos' } },
+        OrgRole.ADMIN,
+      );
+
+      expect(
+        productsService.create.mock.calls.map(([dto]) => [
+          dto.name,
+          dto.salePrice,
+          dto.costPrice,
+        ]),
+      ).toEqual([
+        ['Uno', 2.375, 1.125],
+        ['Dos', 2.375, 1.125],
+      ]);
+    });
+
+    it('reads a formula as its result, including 0, false and empty text', async () => {
+      await importSheets([
+        {
+          name: 'Productos',
+          headers: productHeaders,
+          rows: [
+            [
+              formula(0),
+              formula(''),
+              5000,
+              formula(0),
+              formula(0),
+              formula(false),
+            ],
+          ],
+        },
+      ]);
+
+      expect(productsService.create.mock.calls.map(([dto]) => dto)).toEqual([
+        expect.objectContaining({
+          name: '0',
+          sku: 'IMP-001',
+          costPrice: 0,
+          stock: 0,
+          description: 'false',
+        }),
+      ]);
+    });
+
+    it('reads the text of a hyperlink made of rich text', async () => {
+      await importSheets([
+        {
+          name: 'Productos',
+          headers: productHeaders,
+          rows: [
+            [
+              {
+                text: { richText: [{ text: 'Pan ' }, { text: 'integral' }] },
+                hyperlink: 'https://example.com',
+              } as unknown as ExcelJS.CellValue,
+              'A',
+              5000,
+              '',
+              10,
+              '',
+            ],
+          ],
+        },
+      ]);
+
+      expect(
+        productsService.create.mock.calls.map(([dto]) => dto.name),
+      ).toEqual(['Pan integral']);
+    });
+
+    it.each([
+      '#N/A',
+      '#REF!',
+      '#VALUE!',
+      '#DIV/0!',
+      '#NAME?',
+      '#NUM!',
+      '#NULL!',
+    ])('reports a %s cell instead of using a default', async (code) => {
+      const jobId = await importSheets([
+        {
+          name: 'Productos',
+          headers: productHeaders,
+          rows: [['Pan', 'A', 5000, excelError(code), 10, '']],
+        },
+      ]);
+
+      expect(service.getImportStatus(jobId, 'user-1')).toMatchObject({
+        importedCount: 0,
+        errorCount: 1,
+        errors: [
+          {
+            row: 2,
+            code: 'INVALID_CELL',
+            field: 'costPrice',
+            message: `La celda tiene un error de Excel (${code}). Corrígelo para importar la fila.`,
+          },
+        ],
+      });
+      expect(productsService.create).not.toHaveBeenCalled();
+      expect(prisma.category.create).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      {
+        sheetId: 'productos' as const,
+        sheet: {
+          name: 'Productos',
+          headers: ['Nombre', 'SKU', 'Precio Venta', 'Stock'],
+          rows: [['Pan', formula({ error: '#N/A' }), 5000, 10]],
+        },
+        field: 'sku',
+        value: 'PAN-1',
+        service: () => productsService,
+        created: { name: 'Pan', sku: 'PAN-1' },
+      },
+      {
+        sheetId: 'clientes' as const,
+        sheet: {
+          name: 'Clientes',
+          headers: ['Nombre', 'Tipo de Documento', 'Documento', 'Segmento'],
+          rows: [[excelError('#N/A'), 'CC', '111', 'VIP']],
+        },
+        field: 'name',
+        value: 'Ana',
+        service: () => customersService,
+        created: { name: 'Ana', documentNumber: '111', segment: 'VIP' },
+      },
+      {
+        sheetId: 'proveedores' as const,
+        sheet: {
+          name: 'Proveedores',
+          headers: ['Nombre', 'Documento', 'Telefono', 'Tipo de Cuenta'],
+          rows: [['Acme', '900', formula({ error: '#REF!' }), 'SAVINGS']],
+        },
+        field: 'phone',
+        value: '300',
+        service: () => suppliersService,
+        created: { phone: '300', accountType: 'SAVINGS' },
+      },
+      {
+        sheetId: 'usuarios' as const,
+        sheet: {
+          name: 'Usuarios',
+          headers: ['Correo', 'Contraseña', 'Nombre', 'Rol'],
+          rows: [
+            [
+              'new@example.com',
+              'correct-horse-battery-staple',
+              excelError('#VALUE!'),
+              'INVENTORY_USER',
+            ],
+          ],
+        },
+        field: 'name',
+        value: 'Nuevo',
+        service: () => usersService,
+        created: { name: 'Nuevo', role: 'INVENTORY_USER' },
+      },
+    ])(
+      'reports an Excel error in the $sheetId sheet and imports the row once corrected',
+      async ({ sheetId, sheet, field, value, service: target, created }) => {
+        const jobId = await importSheets([sheet]);
+
+        expect(service.getImportStatus(jobId, 'user-1')).toMatchObject({
+          importedCount: 0,
+          errorCount: 1,
+          errors: [{ row: 2, sheetId, code: 'INVALID_CELL', field }],
+        });
+        expect(target().create).not.toHaveBeenCalled();
+
+        const status = await retry(jobId, sheetId, { [field]: value });
+
+        expect(status).toMatchObject({ importedCount: 1, errorCount: 0 });
+        expect(target().create.mock.calls[0][0]).toMatchObject(created);
+      },
+    );
+  });
+
   describe('sheet-aware retry', () => {
     it('retries a failed clientes row against the customer handler and reconciles counters', async () => {
       const buffer = await buildWorkbookBuffer([
@@ -961,8 +1225,7 @@ describe('MultiSheetImportService', () => {
       expect(status.errorCount).toBe(0);
       expect(status.importedCount).toBe(1);
       expect(customersService.create).toHaveBeenCalledTimes(1);
-      const clientes = status.sheets.find((s) => s.sheetId === 'clientes');
-      expect(clientes?.rowErrors[0].retriedSuccess).toBe(true);
+      expect(errorsOf(status, 'clientes')[0].retriedSuccess).toBe(true);
     });
 
     it('delegates retry to the correct sheet handler by sheetId', async () => {
@@ -1004,6 +1267,181 @@ describe('MultiSheetImportService', () => {
 
       expect(suppliersService.create).toHaveBeenCalledTimes(1);
       expect(customersService.create).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('keys of a product row that was not created', () => {
+    const headers = [
+      'Nombre',
+      'SKU',
+      'Codigo de Barras',
+      'Precio Venta',
+      'Stock',
+    ];
+    const bread = ['Pan', 'PAN-1', '7700000000001', 5000, 10];
+
+    async function importProducts(rows: SheetFixture['rows']) {
+      const started = await service.startFullImport(
+        makeFile(
+          await buildWorkbookBuffer([{ name: 'Productos', headers, rows }]),
+        ),
+        'user-1',
+        'org-1',
+        OrgRole.ADMIN,
+      );
+      await flush();
+      return started.jobId;
+    }
+
+    const retry = (
+      jobId: string,
+      rowIndex: number,
+      correctedData: Record<string, unknown> = {},
+    ) =>
+      service.retryImportRow(
+        jobId,
+        'user-1',
+        { rowIndex, sheetId: 'productos', correctedData },
+        OrgRole.ADMIN,
+      );
+
+    const imported = { importedCount: 1, errorCount: 0 };
+    const failed = (code: string) => ({
+      importedCount: 0,
+      errorCount: 1,
+      errors: [{ row: 2, code, retried: true, retriedSuccess: false }],
+    });
+
+    it('imports the row on retry after it failed to save', async () => {
+      productsService.createBatch.mockRejectedValueOnce(new Error('db down'));
+      productsService.create.mockRejectedValueOnce(new Error('db down'));
+      const jobId = await importProducts([bread]);
+
+      expect(await retry(jobId, 2)).toMatchObject(imported);
+    });
+
+    it('imports the row on retry after a retry failed to save', async () => {
+      productsService.createBatch.mockRejectedValueOnce(new Error('db down'));
+      productsService.create
+        .mockRejectedValueOnce(new Error('db down'))
+        .mockRejectedValueOnce(new Error('db down'));
+      const jobId = await importProducts([bread]);
+
+      expect(await retry(jobId, 2)).toMatchObject(failed('IMPORT_ROW_FAILED'));
+      expect(await retry(jobId, 2)).toMatchObject(imported);
+    });
+
+    it('imports the row on retry after the plan limit refused a retry', async () => {
+      productsService.createBatch.mockRejectedValueOnce(new Error('db down'));
+      productsService.create.mockRejectedValueOnce(new Error('db down'));
+      const jobId = await importProducts([bread]);
+      planLimits.getLimitStatus.mockResolvedValueOnce({
+        current: 10,
+        limit: 10,
+        exceeded: true,
+      });
+
+      expect(await retry(jobId, 2)).toMatchObject(
+        failed('PLAN_LIMIT_EXCEEDED'),
+      );
+      expect(productsService.create).toHaveBeenCalledTimes(1);
+      expect(await retry(jobId, 2)).toMatchObject(imported);
+    });
+
+    it('lets a later row use the codes of a row that failed to save', async () => {
+      productsService.createBatch.mockRejectedValueOnce(new Error('db down'));
+      productsService.create.mockRejectedValueOnce(new Error('db down'));
+      const jobId = await importProducts([bread, bread]);
+
+      expect(service.getImportStatus(jobId, 'user-1')).toMatchObject({
+        importedCount: 1,
+        errors: [{ row: 2, code: 'IMPORT_ROW_FAILED' }],
+      });
+      // Row 3 was created with them, so row 2 is now the duplicate.
+      expect(await retry(jobId, 2)).toMatchObject({
+        importedCount: 1,
+        errors: [{ row: 2, code: 'DUPLICATE_SKU' }],
+      });
+    });
+
+    it('keeps the codes of a created row as duplicates', async () => {
+      const jobId = await importProducts([
+        bread,
+        ['', 'LEC-1', '7700000000002', 4000, 5],
+      ]);
+
+      expect(
+        await retry(jobId, 3, { name: 'Leche', sku: 'PAN-1' }),
+      ).toMatchObject({ errors: [{ code: 'DUPLICATE_SKU' }] });
+      expect(
+        await retry(jobId, 3, { sku: 'LEC-1', barcode: '7700000000001' }),
+      ).toMatchObject({ errors: [{ code: 'DUPLICATE_BARCODE' }] });
+      expect(productsService.create).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  describe('the template samples', () => {
+    it('creates nothing from the untouched template', async () => {
+      const buffer = await new TemplateService()
+        .buildWorkbook()
+        .xlsx.writeBuffer();
+
+      await expect(
+        service.startFullImport(
+          makeFile(Buffer.from(buffer)),
+          'user-1',
+          'org-1',
+          OrgRole.ADMIN,
+        ),
+      ).rejects.toThrow('El archivo no contiene filas para importar');
+      for (const target of [
+        productsService,
+        customersService,
+        suppliersService,
+        usersService,
+      ]) {
+        expect(target.create).not.toHaveBeenCalled();
+      }
+    });
+
+    it('refuses the password published in older templates', async () => {
+      const started = await service.startFullImport(
+        makeFile(
+          await buildWorkbookBuffer([
+            {
+              name: 'Usuarios',
+              headers: ['Email', 'Contraseña', 'Nombre', 'Rol'],
+              rows: [
+                [
+                  'ejemplo@correo.com',
+                  'ContrasenaSegura123',
+                  'Ejemplo',
+                  'CASHIER',
+                ],
+              ],
+            },
+          ]),
+        ),
+        'user-1',
+        'org-1',
+        OrgRole.ADMIN,
+      );
+      await flush();
+
+      expect(service.getImportStatus(started.jobId, 'user-1')).toMatchObject({
+        importedCount: 0,
+        errorCount: 1,
+        errors: [
+          {
+            row: 2,
+            code: 'INVALID_PASSWORD',
+            field: 'password',
+            message:
+              'Esa contraseña es la de ejemplo de la plantilla y es pública. Elige otra.',
+          },
+        ],
+      });
+      expect(usersService.create).not.toHaveBeenCalled();
     });
   });
 
@@ -1061,6 +1499,7 @@ describe('MultiSheetImportService', () => {
 
   it('sanitizes unexpected row, event, and job diagnostics in multi-sheet status', async () => {
     const marker = 'sensitive-multi-sheet-db-marker';
+    productsService.createBatch.mockRejectedValueOnce(new Error(marker));
     productsService.create.mockRejectedValueOnce(new Error(marker));
     const recordDiagnostic = jest.spyOn(
       protectedDiagnostics,
@@ -1194,7 +1633,7 @@ describe('MultiSheetImportService', () => {
         expect(usuarios).toMatchObject({
           status: 'REJECTED',
           roleRejected: true,
-          roleRejectedMessage: 'La hoja usuarios requiere rol ADMIN',
+          roleRejectedMessage: 'Solo un administrador puede importar la hoja Usuarios',
           imported: 0,
         });
 

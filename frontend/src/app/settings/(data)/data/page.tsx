@@ -1,9 +1,15 @@
 "use client";
 
 import { useState } from "react";
+import { isAxiosError } from "axios";
+import { ImportPreviewReview } from "@/components/imports/ImportPreviewReview";
+import { ignoredSheetsMessage } from "@/components/imports/labels";
 import { ImportUpload } from "@/components/imports/ImportUpload";
 import { TemplateDownloadButton } from "@/components/imports/TemplateDownloadButton";
-import { ImportSheetProgress } from "@/components/imports/ImportSheetProgress";
+import {
+  ExistingCounts,
+  ImportSheetProgress,
+} from "@/components/imports/ImportSheetProgress";
 import { ImportSheetErrors } from "@/components/imports/ImportSheetErrors";
 import { useFullImport } from "@/contexts/ImportContext";
 import { useToast } from "@/contexts/ToastContext";
@@ -12,6 +18,7 @@ import { Button } from "@/components/ui/Button";
 import { Badge } from "@/components/ui/Badge";
 import { Select } from "@/components/ui/Select";
 import { ErrorState } from "@/components/ui/ErrorState";
+import { LoadingState } from "@/components/ui/LoadingState";
 import { Input } from "@/components/ui/Input";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { SettingsCard } from "../../_components/SettingsCard";
@@ -160,7 +167,12 @@ function ExportTile({ type, title, description, hasDates }: ExportTileDefinition
 export default function ImportDataSettingsPage() {
   const toast = useToast();
   const {
-    startImport,
+    previewImport,
+    preview,
+    productChoice,
+    setProductChoice,
+    confirmImport,
+    discardPreview,
     jobMissing,
     statusQuery,
     startData,
@@ -171,6 +183,7 @@ export default function ImportDataSettingsPage() {
 
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [showExportSection, setShowExportSection] = useState(false);
+  const [backToFile, setBackToFile] = useState(false);
 
   const status = jobMissing ? undefined : statusQuery.data;
   const hasStarted = !!startData;
@@ -188,18 +201,40 @@ export default function ImportDataSettingsPage() {
     setSelectedFile(file);
   };
 
-  const handleStartImport = async () => {
-    if (!selectedFile) {
-      toast.error("Selecciona un archivo para iniciar la importación");
-      return;
-    }
+  // Per-call callbacks do not run once the job is reset for another session.
+  const handleReview = () => {
+    if (!selectedFile) return;
 
-    try {
-      await startImport.mutateAsync(selectedFile);
-      toast.success("Importación iniciada correctamente");
-    } catch (error) {
-      toast.error(getApiErrorMessage(error, "No se pudo iniciar la importación"));
-    }
+    previewImport.mutate(selectedFile, {
+      onError: (error) =>
+        toast.error(getApiErrorMessage(error, "No se pudo revisar el archivo")),
+    });
+  };
+
+  const handleConfirm = () => {
+    if (!preview) return;
+
+    confirmImport.mutate(preview, {
+      onSuccess: () => toast.success("Importación iniciada correctamente"),
+      onError: (error) => {
+        const code = isAxiosError(error) ? error.response?.status : undefined;
+        // Already confirmed: the screen moves on to its status.
+        if (code === 409) return;
+        if (code === 404) {
+          setSelectedFile(null);
+          setBackToFile(true);
+          toast.error("La revisión venció. Elige el archivo de nuevo.");
+          return;
+        }
+        toast.error(getApiErrorMessage(error, "No se pudo iniciar la importación"));
+      },
+    });
+  };
+
+  const handleChooseAnother = () => {
+    discardPreview();
+    setSelectedFile(null);
+    setBackToFile(true);
   };
 
   const handleDownloadTemplate = async () => {
@@ -247,21 +282,18 @@ export default function ImportDataSettingsPage() {
         icon={<Database className="w-4 h-4" />}
       >
         <div className="space-y-4">
-          {!hasStarted && (
+          {!hasStarted && !preview && !previewImport.isPending && (
             <>
               <ImportUpload
                 selectedFile={selectedFile}
                 onFileSelected={onFileSelected}
                 onClear={() => setSelectedFile(null)}
+                focusOnMount={backToFile}
               />
 
               <div className="flex flex-wrap items-center gap-2">
-                <Button
-                  onClick={handleStartImport}
-                  disabled={!selectedFile}
-                  loading={startImport.isPending}
-                >
-                  Iniciar importación
+                <Button onClick={handleReview} disabled={!selectedFile}>
+                  Revisar archivo
                 </Button>
                 <TemplateDownloadButton
                   onDownload={handleDownloadTemplate}
@@ -269,6 +301,36 @@ export default function ImportDataSettingsPage() {
                 />
               </div>
             </>
+          )}
+
+          <div role="status" className="empty:sr-only">
+            {previewImport.isPending && (
+              <LoadingState
+                icon={<FileSpreadsheet />}
+                message="Analizando el archivo…"
+                className="min-h-0 py-6"
+              />
+            )}
+            {!hasStarted && preview && (
+              <p className="sr-only">
+                Revisión lista:{" "}
+                {preview.willCreate === 1
+                  ? "1 fila se creará."
+                  : `${preview.willCreate.toLocaleString("es-CO")} filas se crearán.`}
+              </p>
+            )}
+          </div>
+
+          {!hasStarted && preview && (
+            <ImportPreviewReview
+              key={preview.jobId}
+              preview={preview}
+              choice={productChoice}
+              onChoiceChange={setProductChoice}
+              confirming={confirmImport.isPending}
+              onConfirm={handleConfirm}
+              onChooseAnother={handleChooseAnother}
+            />
           )}
 
           {statusUnavailable && (
@@ -320,14 +382,13 @@ export default function ImportDataSettingsPage() {
                     variant={status?.importedCount ? "success" : "secondary"}
                     className="justify-center"
                   >
-                    Importados: {status?.importedCount ?? 0}
+                    Creados: {status?.importedCount ?? 0}
                   </Badge>
-                  <Badge
-                    variant={status?.skippedCount ? "warning" : "secondary"}
-                    className="justify-center"
-                  >
-                    Omitidos: {status?.skippedCount ?? 0}
-                  </Badge>
+                  <ExistingCounts
+                    updated={status?.updated ?? 0}
+                    unchanged={status?.unchanged ?? 0}
+                    skipped={status?.skippedCount ?? 0}
+                  />
                   <Badge
                     variant={status?.errorCount ? "danger" : "secondary"}
                     className="justify-center"
@@ -336,6 +397,12 @@ export default function ImportDataSettingsPage() {
                   </Badge>
                 </div>
               </div>
+
+              {!!status?.ignoredSheets.length && (
+                <p className="text-[13px] text-muted-foreground">
+                  {ignoredSheetsMessage(status.ignoredSheets)}
+                </p>
+              )}
 
               <ImportSheetProgress
                 sheets={status?.sheets ?? []}
@@ -374,6 +441,8 @@ export default function ImportDataSettingsPage() {
             <span>
               El archivo debe contener las hojas Productos, Clientes, Proveedores y
               Usuarios. Descarga la plantilla para conocer las columnas requeridas.
+              Al revisar el archivo no se guarda nada: la importación empieza cuando
+              la confirmas.
             </span>
           </div>
         </div>

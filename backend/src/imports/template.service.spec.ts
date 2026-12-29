@@ -117,19 +117,31 @@ describe('TemplateService', () => {
       expect(headers[skuIndex]).toBe('SKU');
     });
 
-    it('adds example rows beneath the header row for each entity sheet', () => {
-      const workbook = service.buildWorkbook();
-      const clientes = workbook.getWorksheet('Clientes')!;
-      const def = buildTemplateDefinitions().find(
-        (item) => item.sheetId === 'clientes',
-      )!;
-      const exampleRow = clientes.getRow(2);
-      const exampleCells: { value: ExcelJS.CellValue }[] = [];
-      for (let i = 1; i <= def.columns.length; i += 1) {
-        exampleCells.push({ value: exampleRow.getCell(i).value });
+    it('leaves only the header row on each entity sheet', async () => {
+      const buffer = await service.buildWorkbook().xlsx.writeBuffer();
+      const workbook = new ExcelJS.Workbook();
+      await workbook.xlsx.load(buffer);
+
+      for (const { sheetName } of buildTemplateDefinitions()) {
+        expect(workbook.getWorksheet(sheetName)!.actualRowCount).toBe(1);
       }
-      const example = readRow(exampleCells);
-      expect(example[0].length).toBeGreaterThan(0);
+    });
+
+    it('shows one example line per sheet in Instrucciones, without a usable password', () => {
+      const text = readAllRowsText(
+        service.buildWorkbook().getWorksheet('Instrucciones')!,
+      );
+
+      expect(text).toContain('Productos - Ejemplo: Nombre: Ejemplo; ');
+      expect(text).toContain('Clientes - Ejemplo: Nombre: Ejemplo; ');
+      expect(text).toContain('Proveedores - Ejemplo: Nombre: Ejemplo; ');
+      expect(text).toContain('Usuarios - Ejemplo: Email: ejemplo@correo.com; ');
+      // The example line leaves the password out: nothing there to copy.
+      expect(text).not.toContain('Contraseña: (');
+      expect(text).toContain(
+        'Usuarios - La contraseña debe tener mínimo 10 caracteres y no ser una contraseña común.',
+      );
+      expect(text).not.toContain('ContrasenaSegura123');
     });
 
     it('formats the Productos SKU and barcode columns as text', async () => {

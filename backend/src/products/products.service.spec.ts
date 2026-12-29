@@ -1654,7 +1654,7 @@ describe('ProductsService — Opt-in tax resolution', () => {
 
       expect(prismaMock.product.findMany).toHaveBeenCalledWith(
         expect.objectContaining({
-          orderBy: { createdAt: 'desc' },
+          orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
           where: expect.not.objectContaining({ stock: expect.anything() }),
         }),
       );

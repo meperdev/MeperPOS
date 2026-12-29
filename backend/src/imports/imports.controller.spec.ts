@@ -11,6 +11,8 @@ describe('ImportsController', () => {
   };
   const multiSheetImportServiceMock = {
     startFullImport: jest.fn(),
+    startPreview: jest.fn(),
+    confirmImport: jest.fn(),
     getImportStatus: jest.fn(),
     retryImportRow: jest.fn(),
   };
@@ -38,20 +40,26 @@ describe('ImportsController', () => {
     );
   });
 
+  it.each([
+    'downloadTemplate',
+    'startProductsImport',
+    'downloadFullTemplate',
+    'startFullImport',
+    'previewFullImport',
+    'confirmImport',
+    'getImportStatus',
+    'retryImportRow',
+  ] as const)('restricts %s to ADMIN', (route) => {
+    expect(
+      Reflect.getMetadata(ROLES_KEY, ImportsController.prototype[route]),
+    ).toEqual([OrgRole.ADMIN]);
+  });
+
   describe('full template endpoint', () => {
     it('streams the multi-sheet template via TemplateService', async () => {
       const res = { setHeader: jest.fn(), send: jest.fn() };
       await controller.downloadFullTemplate(res as never);
       expect(templateServiceMock.downloadTemplate).toHaveBeenCalledWith(res);
-    });
-
-    it('is restricted to ADMIN and CASHIER', () => {
-      const requiredRoles = Reflect.getMetadata(
-        ROLES_KEY,
-        ImportsController.prototype.downloadFullTemplate,
-      );
-      expect(requiredRoles).toContain(OrgRole.ADMIN);
-      expect(requiredRoles).toContain(OrgRole.CASHIER);
     });
   });
 
@@ -80,21 +88,38 @@ describe('ImportsController', () => {
         'request-full-1',
       );
     });
+  });
 
-    it('is restricted to ADMIN and CASHIER', () => {
-      const requiredRoles = Reflect.getMetadata(
-        ROLES_KEY,
-        ImportsController.prototype.startFullImport,
+  describe('preview and confirm endpoints', () => {
+    it('previews with the JWT user, organization and role', async () => {
+      const file = { originalname: 'a.xlsx' } as Express.Multer.File;
+      await controller.previewFullImport(file, cashierUser, {
+        requestId: 'request-preview-1',
+      } as never);
+      expect(multiSheetImportServiceMock.startPreview).toHaveBeenCalledWith(
+        file,
+        'cashier-1',
+        'org-1',
+        OrgRole.CASHIER,
+        'request-preview-1',
       );
-      expect(requiredRoles).toContain(OrgRole.ADMIN);
-      expect(requiredRoles).toContain(OrgRole.CASHIER);
+    });
+
+    it('confirms with the JWT user, organization and role', () => {
+      controller.confirmImport('job-1', cashierUser);
+      expect(multiSheetImportServiceMock.confirmImport).toHaveBeenCalledWith(
+        'job-1',
+        'cashier-1',
+        'org-1',
+        OrgRole.CASHIER,
+      );
     });
   });
 
   describe('sheet-aware status dispatch', () => {
     it('falls back to the multi-sheet service when the product service does not own the job', () => {
       importsServiceMock.getImportStatus.mockImplementation(() => {
-        throw new NotFoundException('No se encontró la importacion solicitada');
+        throw new NotFoundException('No se encontró la importación solicitada');
       });
       multiSheetImportServiceMock.getImportStatus.mockReturnValue({
         jobId: 'full-job',
@@ -131,6 +156,20 @@ describe('ImportsController', () => {
       ).not.toHaveBeenCalled();
       expect(result.jobId).toBe('product-job');
     });
+  });
+
+  it('passes the chosen treatment of existing products, with who chose it', () => {
+    const products = { existing: 'update', stock: 'add' } as const;
+
+    controller.confirmImport('job-1', cashierUser, { products });
+
+    expect(multiSheetImportServiceMock.confirmImport).toHaveBeenCalledWith(
+      'job-1',
+      cashierUser.userId,
+      cashierUser.organizationId,
+      cashierUser.role,
+      { products, actor: cashierUser },
+    );
   });
 
   describe('sheet-aware retry dispatch', () => {

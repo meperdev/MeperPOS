@@ -2,6 +2,7 @@ import { Injectable } from '@nestjs/common';
 import type {
   ImportSheetHandler,
   ParsedFileRow,
+  RowOutcome,
   SheetRowContext,
   ValidationResult,
 } from '../import-sheet-handler.interface';
@@ -12,6 +13,8 @@ import {
 } from '../../helpers/column-detector';
 import { validateSupplierRow } from '../../helpers/validators/supplier';
 import { normalizeLookupKey } from '../../helpers/row-validator';
+import { findDtoError } from '../../helpers/dto-check';
+import { CreateSupplierDto } from '../../../suppliers/dto/create-supplier.dto';
 import { SuppliersService } from '../../../suppliers/suppliers.service';
 
 const SUPPLIER_EDITABLE_FIELDS = [
@@ -57,6 +60,13 @@ export class SupplierHandler implements ImportSheetHandler {
       return { ok: false, error: result.error };
     }
 
+    const invalid = findDtoError(CreateSupplierDto, result.data, {
+      ...result.data,
+    });
+    if (invalid) {
+      return { ok: false, error: invalid };
+    }
+
     ctx.existingKeys.add(normalizeLookupKey(result.data.documentNumber));
     return { ok: true, data: { ...result.data } };
   }
@@ -66,5 +76,13 @@ export class SupplierHandler implements ImportSheetHandler {
     ctx: SheetRowContext,
   ): Promise<void> {
     await this.suppliersService.create(data as never, ctx.organizationId);
+  }
+
+  async createBatch(
+    rows: Record<string, unknown>[],
+    ctx: SheetRowContext,
+  ): Promise<RowOutcome[]> {
+    await this.suppliersService.createBatch(rows as never, ctx.organizationId);
+    return rows.map(() => ({}));
   }
 }

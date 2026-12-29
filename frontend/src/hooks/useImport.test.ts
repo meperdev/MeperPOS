@@ -44,7 +44,7 @@ function makeRowError(
     rowIndex: 5,
     sheetId: "productos",
     errorCode: "INVALID_PRICE",
-    message: "Precio de venta invalido",
+    message: "Precio de venta inválido",
     mappedData: { name: "Coca Cola", salePrice: "abc" },
     editableFields: ["name", "salePrice"],
     retried: false,
@@ -61,9 +61,11 @@ function makeSheet(overrides: Partial<ImportSheetStatus> = {}): ImportSheetStatu
     processedRows: 10,
     imported: 9,
     skipped: 0,
+    updated: 0,
+    unchanged: 0,
     errors: 1,
     warnings: 0,
-    rowErrors: [makeRowError()],
+    notices: [],
     ...overrides,
   };
 }
@@ -79,9 +81,12 @@ function makeFullStatus(
     processedRows: 20,
     importedCount: 18,
     skippedCount: 1,
+    updated: 0,
+    unchanged: 0,
     errorCount: 1,
     warningCount: 0,
-    sheets: [makeSheet(), makeSheet({ sheetId: "clientes", errors: 0, rowErrors: [] })],
+    ignoredSheets: [],
+    sheets: [makeSheet(), makeSheet({ sheetId: "clientes", errors: 0 })],
     errors: [makeRowError({ sheetId: "clientes" })],
     ...overrides,
   };
@@ -197,6 +202,28 @@ describe("useImport", () => {
       expect(job.result.current.jobId).toBeNull();
       expect(job.result.current.startData).toBeNull();
       expect(apiMock.get).not.toHaveBeenCalled();
+    });
+
+    it("polls a running job every 2 seconds", async () => {
+      const app = setup();
+      const job = renderHook(() => useFullImport(), { wrapper: app.session });
+      app.setStatus(makeFullStatus({ status: "PROCESSING" }));
+      await act(async () => {
+        await job.result.current.startImport.mutateAsync(new File([], "data.xlsx"));
+      });
+      await waitFor(() => expect(job.result.current.statusQuery.data?.status).toBe("PROCESSING"));
+      vi.useFakeTimers();
+      try {
+        // The interval in place was timed with real timers: restart it.
+        await act(async () => { await job.result.current.statusQuery.refetch(); });
+        apiMock.get.mockClear();
+        await act(async () => { await vi.advanceTimersByTimeAsync(1900); });
+        expect(apiMock.get).not.toHaveBeenCalled();
+        await act(async () => { await vi.advanceTimersByTimeAsync(200); });
+        expect(apiMock.get).toHaveBeenCalledTimes(1);
+      } finally {
+        vi.useRealTimers();
+      }
     });
 
     it("stops polling when a processing job disappears from the server", async () => {
@@ -373,6 +400,20 @@ describe("useImport", () => {
       expect(app.products).toHaveBeenCalledTimes(2);
     });
 
+    it("replaces the list after an import that only updated products", async () => {
+      const app = setup();
+      const list = app.list();
+      await waitFor(() => expect(list.result.current).toEqual(["Pan"]));
+      app.addProduct();
+      app.setStatus(makeFullStatus({ sheets: [makeSheet({ imported: 0, updated: 3 })] }));
+      const job = renderHook(() => useImport({ mode: "full" }), { wrapper: app.wrapper });
+      await act(async () => {
+        await job.result.current.startImport.mutateAsync(new File([], "data.xlsx"));
+      });
+      await waitFor(() => expect(list.result.current).toEqual(["Pan", "Leche"]));
+      expect(app.products).toHaveBeenCalledTimes(2);
+    });
+
     it("ignores other sheets and a retry that still failed despite HTTP success", async () => {
       const app = setup();
       const list = app.list();
@@ -392,6 +433,114 @@ describe("useImport", () => {
       });
       expect(list.result.current).toEqual(["Pan"]);
       expect(app.products).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  describe("preview and confirm", () => {
+    const preview = {
+      jobId: "job-1", fileName: "data.xlsx", totalRows: 2, willCreate: 2,
+      errorCount: 0, existingCount: 0, ignoredSheets: [], sheets: [],
+    };
+
+    function setup() {
+      const client = makeQueryClient();
+      const view = renderHook(() => ({
+        job: useFullImport(),
+        results: useMutationState({ select: (mutation) => mutation.state.data }),
+      }), {
+        wrapper: ({ children }: { children: ReactNode }) =>
+          createElement(QueryClientProvider, { client },
+            createElement(ImportProvider, null, children),
+          ),
+      });
+      return { client, view };
+    }
+
+    function deferred(mock: ReturnType<typeof vi.fn>, data: unknown) {
+      let finish!: () => void;
+      mock.mockImplementationOnce(() => new Promise((resolve) => {
+        finish = () => resolve({ data });
+      }));
+      return () => finish();
+    }
+
+    it.each(["logout", "organization"] as const)(
+      "clears the preview and its cached answer on %s",
+      async (change) => {
+        const user = auth.user;
+        apiMock.postWithFormData.mockResolvedValue({ data: preview });
+        const { view } = setup();
+        await act(async () => {
+          await view.result.current.job.previewImport.mutateAsync(new File([], "data.xlsx"));
+        });
+        expect(view.result.current.job.preview).toEqual(preview);
+        expect(view.result.current.job.jobId).toBeNull();
+
+        auth.user = change === "logout" ? null : { id: "u", organizationId: "b" };
+        view.rerender();
+        auth.user = user;
+        view.rerender();
+
+        expect(view.result.current.job.preview).toBeNull();
+        await waitFor(() => expect(view.result.current.results).toEqual([]));
+        expect(apiMock.get).not.toHaveBeenCalled();
+      },
+    );
+
+    it.each(["logout", "organization"] as const)(
+      "does not show a preview answered after %s",
+      async (change) => {
+        const user = auth.user;
+        const finish = deferred(apiMock.postWithFormData, preview);
+        const { view } = setup();
+        await act(async () => {
+          view.result.current.job.previewImport.mutate(new File([], "data.xlsx"));
+        });
+        auth.user = change === "logout" ? null : { id: "u", organizationId: "b" };
+        view.rerender();
+        auth.user = user;
+        view.rerender();
+        await act(async () => finish());
+
+        expect(view.result.current.job.preview).toBeNull();
+      },
+    );
+
+    it("does not show a preview answered for the organization a SuperAdmin left", async () => {
+      const user = auth.user;
+      const initialScope = readOrganizationScope();
+      auth.user = { id: "admin", organizationId: "home", role: "SUPER_ADMIN" };
+      const finish = deferred(apiMock.postWithFormData, preview);
+      const { client, view } = setup();
+      try {
+        act(() => { applyOrganizationScope(client, "a"); });
+        await act(async () => {
+          view.result.current.job.previewImport.mutate(new File([], "data.xlsx"));
+        });
+        act(() => { applyOrganizationScope(client, "b"); });
+        await act(async () => finish());
+        expect(view.result.current.job.preview).toBeNull();
+      } finally {
+        view.unmount();
+        applyOrganizationScope(client, initialScope);
+        auth.user = user;
+      }
+    });
+
+    it("does not follow a confirm answered after the organization changes", async () => {
+      const user = auth.user;
+      const finish = deferred(apiMock.post, { jobId: "job-1", totalRows: 2, sheets: [] });
+      const { view } = setup();
+      await act(async () => {
+        view.result.current.job.confirmImport.mutate(preview);
+      });
+      auth.user = { id: "u", organizationId: "b" };
+      view.rerender();
+      await act(async () => finish());
+      auth.user = user;
+
+      expect(view.result.current.job.jobId).toBeNull();
+      expect(apiMock.get).not.toHaveBeenCalled();
     });
   });
 
