@@ -6,6 +6,8 @@ import { api } from "@/lib/api";
 import { formatCurrency } from "@/lib/utils";
 import { ImportProvider } from "@/contexts/ImportContext";
 import type {
+  ImportExisting,
+  ImportStockChoice,
   ImportFullJobStatus,
   ImportPreview,
   ImportPreviewSheet,
@@ -45,6 +47,7 @@ function previewSheet(overrides: Partial<ImportPreviewSheet> = {}): ImportPrevie
     notices: [],
     errors: [],
     sample: [],
+    existing: null,
     ...overrides,
   };
 }
@@ -107,6 +110,7 @@ function makePreview(
     totalRows: sum("totalRows"),
     willCreate: sum("willCreate"),
     errorCount: sum("errorCount"),
+    existingCount: sheets.reduce((total, sheet) => total + (sheet.existing?.matched ?? 0), 0),
     ignoredSheets: [],
     sheets,
     ...overrides,
@@ -121,6 +125,8 @@ function statusSheet(overrides: Partial<ImportSheetStatus> = {}): ImportSheetSta
     processedRows: 3,
     imported: 3,
     skipped: 0,
+    updated: 0,
+    unchanged: 0,
     errors: 0,
     warnings: 0,
     notices: [],
@@ -136,6 +142,8 @@ function makeStatus(overrides: Partial<ImportFullJobStatus> = {}): ImportFullJob
     processedRows: 3,
     importedCount: 3,
     skippedCount: 0,
+    updated: 0,
+    unchanged: 0,
     errorCount: 0,
     warningCount: 0,
     ignoredSheets: [],
@@ -190,7 +198,7 @@ async function review() {
   return file;
 }
 
-const importButton = () => screen.getByRole("button", { name: /^Importar \S+ filas?$/ });
+const importButton = () => screen.getByRole("button", { name: /^(Crear|Actualizar) / });
 const sheetRegion = (name: string) => screen.getByRole("region", { name });
 const fileChoice = () => document.querySelector('input[type="file"]') as HTMLInputElement;
 
@@ -223,7 +231,7 @@ describe("import preview", () => {
     expect(screen.getByText(/puedes corregirlas en el archivo/i)).toHaveTextContent(
       /una por una después de importar/,
     );
-    expect(importButton()).toHaveTextContent("Importar 480 filas");
+    expect(importButton()).toHaveTextContent("Crear 480 filas");
     expect(screen.getByText("Revisión lista: 480 filas se crearán.")).toBeInTheDocument();
     expect(screen.queryByTestId("import-dropzone")).toBeNull();
   });
@@ -389,7 +397,7 @@ describe("import preview", () => {
     renderPage();
     await review();
 
-    expect(importButton()).toHaveTextContent("Importar 0 filas");
+    expect(importButton()).toHaveTextContent("Crear 0 filas");
     expect(importButton()).toBeDisabled();
     expect(importButton()).toHaveAccessibleDescription(reason);
     fireEvent.click(importButton());
@@ -414,7 +422,7 @@ describe("import preview", () => {
     expect(apiPost).toHaveBeenCalledWith("/imports/job-1/confirm");
 
     await act(async () => finish());
-    await screen.findAllByText("Importados: 3");
+    await screen.findAllByText("Creados: 3");
     expect(apiGet).toHaveBeenCalledWith("/imports/job-1/status");
     expect(toast.success).toHaveBeenCalledWith("Importación iniciada correctamente");
     expect(screen.queryByRole("heading", { name: "Revisión del archivo" })).toBeNull();
@@ -459,7 +467,7 @@ describe("import preview", () => {
     await review();
     fireEvent.click(importButton());
 
-    await screen.findAllByText("Importados: 3");
+    await screen.findAllByText("Creados: 3");
     expect(apiGet).toHaveBeenCalledWith("/imports/job-1/status");
     expect(screen.queryByRole("heading", { name: "Revisión del archivo" })).toBeNull();
     expect(toast.error).not.toHaveBeenCalled();
@@ -490,7 +498,7 @@ describe("import preview", () => {
     navigate();
 
     expect(screen.getByRole("heading", { name: "Revisión del archivo" })).toBeInTheDocument();
-    expect(importButton()).toHaveTextContent("Importar 480 filas");
+    expect(importButton()).toHaveTextContent("Crear 480 filas");
     expect(apiUpload).toHaveBeenCalledTimes(1);
   });
 
@@ -533,7 +541,7 @@ describe("import preview", () => {
     await review();
     fireEvent.click(importButton());
 
-    await screen.findAllByText("Importados: 3");
+    await screen.findAllByText("Creados: 3");
     const assumed = screen.getByRole("group", { name: "Se asume" });
     expect(assumed).toHaveTextContent("1 producto sin SKU");
     expect(assumed).toHaveTextContent("Fila 7");
@@ -545,5 +553,384 @@ describe("import preview", () => {
     expect(
       screen.getByText("Se ignora una hoja que el importador no reconoce: «Notas»."),
     ).toBeInTheDocument();
+  });
+});
+
+const reserved = {
+  row: 9,
+  code: "STOCK_BELOW_RESERVED",
+  message: "En «Sede principal» hay 4 unidades reservadas.",
+  field: "stock",
+  choices: ["replace" as const],
+};
+const inactive = {
+  row: 7,
+  code: "INACTIVE_PRODUCT",
+  message: "«Filtro» está desactivado: no se actualiza ni se reactiva.",
+  choices: ["keep" as const, "add" as const, "replace" as const],
+};
+const every: ImportStockChoice[] = ["keep", "add", "replace"];
+const main = { id: "s1", name: "Sede principal", isDefault: true };
+const warehouse = { id: "s2", name: "Bodega", isDefault: false };
+
+function makeExisting(overrides: Partial<ImportExisting> = {}): ImportExisting {
+  return {
+    matched: 320,
+    withChanges: 300,
+    withStock: 320,
+    blocked: [inactive, reserved],
+    blockedCount: { keep: 1, add: 1, replace: 2 },
+    willUpdate: { keep: 300, add: 315, replace: 310 },
+    newCategories: ["Lubricantes"],
+    sites: [main],
+    changes: [
+      {
+        row: 3,
+        name: "Aceite 4T",
+        sku: "A-1",
+        fields: [
+          { field: "salePrice", before: "1000", after: "1500" },
+          { field: "taxRate", before: "0", after: "19" },
+          { field: "barcode", before: "", after: "770" },
+        ],
+        stock: { file: 5, current: { s1: 12, s2: 2 } },
+        choices: { s1: every, s2: every },
+      },
+      {
+        row: 4,
+        name: "Bujía",
+        sku: "B-2",
+        fields: [],
+        stock: { file: 5, current: { s1: 5, s2: 1 } },
+        choices: { s1: ["add"], s2: ["add", "replace"] },
+      },
+      {
+        row: 9,
+        name: "Reservado",
+        sku: "R-1",
+        fields: [],
+        stock: { file: 1, current: { s1: 8, s2: 0 } },
+        choices: { s1: ["add"], s2: ["add", "replace"] },
+      },
+    ],
+    ...overrides,
+  };
+}
+
+const notUpdated = {
+  code: "NOT_UPDATED_FIELDS" as const,
+  message: "En 1 producto que ya existe no se cambia lo escrito en «Tipo».",
+  count: 1,
+  rows: [3],
+  items: ["Tipo"],
+};
+
+function withExisting(
+  existing: Partial<ImportExisting> = {},
+  sheet: Partial<ImportPreviewSheet> = {},
+  jobId = "job-1",
+) {
+  return makePreview(
+    [
+      previewSheet({
+        totalRows: 381,
+        willCreate: 61,
+        notices: [notUpdated],
+        existing: makeExisting(existing),
+        ...sheet,
+      }),
+    ],
+    { jobId },
+  );
+}
+
+async function reviewExisting(preview = withExisting()) {
+  apiUpload.mockResolvedValueOnce({ data: preview } as never);
+  renderPage();
+  await review();
+}
+
+const radio = (name: string) => screen.getByRole("radio", { name });
+const choose = (name: string) => fireEvent.click(radio(name));
+const changeRows = () =>
+  within(screen.getByRole("group", { name: "Antes y después" })).getAllByRole("listitem");
+const changeRow = (name: string) => changeRows().find((item) => item.textContent!.includes(name))!;
+const failing = () => screen.queryByRole("group", { name: /^Filas que fallarían/ });
+
+describe("products that already exist", () => {
+  it("leaves them as they are by default and sends no body", async () => {
+    await reviewExisting();
+
+    expect(
+      screen.getByRole("group", { name: "Qué hacer con los productos que ya existen" }),
+    ).toBeInTheDocument();
+    expect(radio("Dejarlos como están")).toBeChecked();
+    expect(radio("Actualizarlos")).not.toBeChecked();
+    // Native radios of one name: the arrow keys move between them.
+    expect(radio("Dejarlos como están")).toHaveAttribute(
+      "name",
+      radio("Actualizarlos").getAttribute("name")!,
+    );
+    expect(screen.getByRole("heading", { name: "320 productos ya existen" })).toBeInTheDocument();
+    const summary = screen.getByText("320 productos ya existen y quedan como están.");
+    expect(summary.closest("[aria-live]")).toHaveAttribute("aria-live", "polite");
+    expect(screen.getByTestId("preview-existing")).toHaveTextContent("320");
+    expect(screen.getByTestId("preview-will-not-create")).toHaveTextContent("0");
+    expect(importButton()).toHaveTextContent("Crear 61 filas");
+
+    expect(screen.queryByRole("radio", { name: "No tocar el stock" })).toBeNull();
+    expect(screen.queryByRole("group", { name: "Antes y después" })).toBeNull();
+    expect(failing()).toBeNull();
+    expect(screen.queryByText(/Lubricantes/)).toBeNull();
+    expect(screen.queryByText(/no se cambia lo escrito/)).toBeNull();
+
+    fireEvent.click(importButton());
+    await waitFor(() => expect(apiPost).toHaveBeenCalledTimes(1));
+    expect(apiPost.mock.calls[0]).toEqual(["/imports/job-1/confirm"]);
+  });
+
+  it.each([
+    ["No tocar el stock", "keep", "Crear 61 y actualizar 300", [7]],
+    ["Sumar lo del archivo", "add", "Crear 61 y actualizar 315", [7]],
+    ["Reemplazar por lo del archivo", "replace", "Crear 61 y actualizar 310", [7, 9]],
+  ])("updates with «%s»", async (label, stock, button, rows) => {
+    await reviewExisting();
+    choose("Actualizarlos");
+    expect(radio("No tocar el stock")).toBeChecked();
+    choose(label);
+
+    expect(importButton()).toHaveTextContent(button);
+    for (const row of [7, 9]) {
+      expect(within(failing()!).queryByText(`Fila ${row}`) !== null).toBe(rows.includes(row));
+    }
+    expect(screen.getByRole("group", { name: "Se ignora" })).toHaveTextContent(
+      "no se cambia lo escrito en «Tipo»",
+    );
+    expect(screen.getByText(/Lubricantes/)).toBeInTheDocument();
+    // Only one site: there is nothing to choose.
+    expect(screen.queryByRole("button", { name: "Sede del stock" })).toBeNull();
+
+    fireEvent.click(importButton());
+    await waitFor(() => expect(apiPost).toHaveBeenCalledTimes(1));
+    expect(apiPost).toHaveBeenCalledWith("/imports/job-1/confirm", {
+      products: { existing: "update", stock },
+    });
+  });
+
+  it("shows before and after, with the stock line of the choice", async () => {
+    await reviewExisting();
+    choose("Actualizarlos");
+
+    let row = changeRow("Aceite 4T");
+    expect(row.textContent).toContain("Fila 3");
+    expect(row.textContent).toContain(`${formatCurrency(1000)} → ${formatCurrency(1500)}`);
+    expect(row.textContent).toContain("0 % → 19 %");
+    expect(row.textContent).toContain("Vacío → 770");
+    expect(row.textContent).not.toContain("Stock");
+    // Without the stock, a row with only a quantity changes nothing.
+    expect(changeRows().filter((item) => item.textContent!.startsWith("Fila"))).toHaveLength(1);
+    expect(screen.getByText("y 299 productos más con cambios.")).toBeInTheDocument();
+
+    choose("Sumar lo del archivo");
+    expect(changeRow("Aceite 4T").textContent).toContain("12 + 5 = 17");
+    expect(changeRow("Bujía").textContent).toContain("5 + 5 = 10");
+    expect(changeRow("Reservado").textContent).toContain("8 + 1 = 9");
+    expect(screen.getByText("y 312 productos más con cambios.")).toBeInTheDocument();
+
+    choose("Reemplazar por lo del archivo");
+    row = changeRow("Aceite 4T");
+    expect(row.textContent).toContain("12 → 5");
+    // 5 → 5 changes nothing, and row 9 would fail.
+    expect(screen.queryByText("Bujía")).toBeNull();
+    expect(screen.queryByText("Reservado")).toBeNull();
+  });
+
+  it("lists the rows the server says change with the choice at the site, up to 20", async () => {
+    // Row 500 fails when replacing at the main site: past the 100 blocked rows listed.
+    const listed = (row: number, s1: ImportStockChoice[]) => ({
+      row,
+      name: `Producto ${row}`,
+      sku: `P-${row}`,
+      fields: [{ field: "salePrice", before: "1000", after: "1500" }],
+      choices: { s1, s2: every },
+    });
+    await reviewExisting(
+      withExisting({
+        sites: [main, warehouse],
+        blocked: [],
+        changes: [
+          listed(500, ["keep", "add"]),
+          ...Array.from({ length: 21 }, (_, index) => listed(600 + index, every)),
+        ],
+      }),
+    );
+    choose("Actualizarlos");
+    expect(changeRows()).toHaveLength(20);
+    expect(screen.getByText("Producto 500")).toBeInTheDocument();
+
+    choose("Reemplazar por lo del archivo");
+    expect(screen.queryByText("Producto 500")).toBeNull();
+    expect(changeRows()).toHaveLength(20);
+    expect(screen.getByText("Producto 619")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Sede del stock" }));
+    fireEvent.click(screen.getByRole("option", { name: "Bodega" }));
+    expect(screen.getByText("Producto 500")).toBeInTheDocument();
+  });
+
+  it("warns that adding again adds again", async () => {
+    await reviewExisting();
+    choose("Actualizarlos");
+    const warning = /importas este mismo archivo otra vez, las cantidades se suman otra vez/;
+    expect(screen.queryByText(warning)).toBeNull();
+    choose("Sumar lo del archivo");
+    expect(screen.getByText(warning)).toBeInTheDocument();
+    choose("Reemplazar por lo del archivo");
+    expect(screen.queryByText(warning)).toBeNull();
+  });
+
+  it("does not ask about stock when the file writes none", async () => {
+    await reviewExisting(withExisting({ withStock: 0 }));
+    choose("Actualizarlos");
+    expect(screen.queryByRole("radio", { name: "No tocar el stock" })).toBeNull();
+    expect(importButton()).toHaveTextContent("Crear 61 y actualizar 300");
+  });
+
+  it("asks for the site only to add or replace with several sites", async () => {
+    await reviewExisting(withExisting({ sites: [main, warehouse] }));
+    const site = () => screen.queryByRole("button", { name: "Sede del stock" });
+    choose("Actualizarlos");
+    expect(site()).toBeNull();
+
+    choose("Sumar lo del archivo");
+    expect(site()).toHaveTextContent("Sede principal");
+    expect(importButton()).toHaveTextContent("Crear 61 y actualizar 315");
+
+    fireEvent.click(site()!);
+    fireEvent.click(screen.getByRole("option", { name: "Bodega" }));
+    // The counts are of the default site: elsewhere, only a ceiling is known.
+    expect(importButton()).toHaveTextContent("Crear 61 y actualizar hasta 319");
+    expect(screen.getByText(/se calcularon con la sede principal/)).toBeInTheDocument();
+    expect(changeRow("Aceite 4T").textContent).toContain("2 + 5 = 7");
+
+    fireEvent.click(importButton());
+    await waitFor(() => expect(apiPost).toHaveBeenCalledTimes(1));
+    expect(apiPost).toHaveBeenCalledWith("/imports/job-1/confirm", {
+      products: { existing: "update", stock: "add", locationId: "s2" },
+    });
+  });
+
+  it("sends the default site when several exist and none was picked", async () => {
+    await reviewExisting(withExisting({ sites: [warehouse, main] }));
+    choose("Actualizarlos");
+    choose("Reemplazar por lo del archivo");
+    fireEvent.click(importButton());
+    await waitFor(() => expect(apiPost).toHaveBeenCalledTimes(1));
+    expect(apiPost).toHaveBeenCalledWith("/imports/job-1/confirm", {
+      products: { existing: "update", stock: "replace", locationId: "s1" },
+    });
+  });
+
+  it("says why nothing would change, and names what an update-only file does", async () => {
+    await reviewExisting(withExisting({}, { willCreate: 0, totalRows: 320 }));
+    expect(importButton()).toBeDisabled();
+    expect(importButton()).toHaveAccessibleDescription(/elige «Actualizarlos»/);
+
+    choose("Actualizarlos");
+    expect(importButton()).toBeEnabled();
+    expect(importButton()).toHaveTextContent("Actualizar 300 productos");
+  });
+
+  it.each([
+    [1, 1, "Actualizar 1 producto"],
+    [1, 0, "Crear 1 fila"],
+    [0, 0, "Crear 0 filas"],
+  ])("counts in singular (%i update, then %i)", async (willUpdate, update, label) => {
+    const count = { keep: update, add: update, replace: update };
+    await reviewExisting(
+      withExisting(
+        { matched: 1, blocked: [], blockedCount: { keep: 0, add: 0, replace: 0 }, willUpdate: count },
+        { willCreate: willUpdate && !update ? 1 : 0, totalRows: 2 },
+      ),
+    );
+    expect(screen.getByRole("heading", { name: "1 producto ya existe" })).toBeInTheDocument();
+    expect(screen.getByText("1 producto ya existe y queda como está.")).toBeInTheDocument();
+    choose("Actualizarlos");
+    expect(importButton()).toHaveTextContent(label);
+    if (!update && !willUpdate) {
+      expect(importButton()).toBeDisabled();
+      expect(importButton()).toHaveAccessibleDescription(/No hay nada que cambiar/);
+    }
+  });
+
+  it("lists at most what was sent of the failing rows and counts the rest", async () => {
+    const blocked = Array.from({ length: 100 }, (_, index) => ({ ...inactive, row: index + 2 }));
+    await reviewExisting(
+      withExisting({ blocked, blockedCount: { keep: 130, add: 130, replace: 130 } }),
+    );
+    choose("Actualizarlos");
+    expect(failing()).toHaveAccessibleName("Filas que fallarían al actualizar (130)");
+    expect(
+      within(failing()!).getByText("Se muestran 100 de 130 errores; faltan 30 en esta lista."),
+    ).toBeInTheDocument();
+  });
+
+  it("keeps the preview and the choice when the server refuses the choice", async () => {
+    apiPost.mockRejectedValueOnce(
+      httpError(400, "La sede seleccionada no es válida para aplicar el stock"),
+    );
+    await reviewExisting();
+    choose("Actualizarlos");
+    choose("Sumar lo del archivo");
+    fireEvent.click(importButton());
+
+    await waitFor(() =>
+      expect(toast.error).toHaveBeenCalledWith(
+        "La sede seleccionada no es válida para aplicar el stock",
+      ),
+    );
+    expect(screen.getByRole("heading", { name: "Revisión del archivo" })).toBeInTheDocument();
+    expect(radio("Sumar lo del archivo")).toBeChecked();
+    expect(importButton()).toBeEnabled();
+  });
+
+  it("keeps the choice across navigation and drops it with another file", async () => {
+    await reviewExisting();
+    choose("Actualizarlos");
+    choose("Sumar lo del archivo");
+    navigate();
+    navigate();
+    expect(radio("Sumar lo del archivo")).toBeChecked();
+
+    fireEvent.click(screen.getByRole("button", { name: "Elegir otro archivo" }));
+    apiUpload.mockResolvedValueOnce({ data: withExisting({}, {}, "job-2") } as never);
+    await review();
+    expect(radio("Dejarlos como están")).toBeChecked();
+    choose("Actualizarlos");
+    expect(radio("No tocar el stock")).toBeChecked();
+  });
+
+  it("counts apart what the import did, hiding the counts that are zero", async () => {
+    apiGet.mockResolvedValue({
+      data: makeStatus({
+        importedCount: 61,
+        updated: 300,
+        unchanged: 15,
+        skippedCount: 4,
+        sheets: [
+          statusSheet({ imported: 61, updated: 300, unchanged: 15, skipped: 4 }),
+          statusSheet({ sheetId: "clientes", imported: 2 }),
+        ],
+      }),
+    } as never);
+    await reviewExisting();
+    fireEvent.click(importButton());
+
+    await screen.findAllByText("Creados: 61");
+    for (const label of ["Actualizados: 300", "Sin cambios: 15", "Como estaban: 4"]) {
+      // Once for the whole import and once for its sheet, never for clientes.
+      expect(screen.getAllByText(label)).toHaveLength(2);
+    }
+    expect(screen.queryByText(/(Actualizados|Sin cambios|Como estaban): 0/)).toBeNull();
   });
 });

@@ -80,6 +80,8 @@ function makeSheet(overrides: Partial<ImportSheetStatus> = {}): ImportSheetStatu
     processedRows: 10,
     imported: 10,
     skipped: 0,
+    updated: 0,
+    unchanged: 0,
     errors: 0,
     warnings: 0,
     notices: [],
@@ -98,6 +100,8 @@ function makeFullStatus(
     processedRows: 19,
     importedCount: 18,
     skippedCount: 0,
+    updated: 0,
+    unchanged: 0,
     errorCount: 1,
     warningCount: 0,
     ignoredSheets: [],
@@ -201,7 +205,7 @@ describe("ImportDataSettingsPage", () => {
       render(<ImportDataSettingsPage />);
       expect(screen.getByText("Importación no encontrada")).toBeInTheDocument();
       expect(screen.queryByRole("button", { name: "Reintentar" })).toBeNull();
-      expect(screen.queryByText(/Procesados:|Importados:|Ninguna hoja reconocida/)).toBeNull();
+      expect(screen.queryByText(/Procesados:|Creados:|Ninguna hoja reconocida/)).toBeNull();
       fireEvent.click(screen.getByRole("button", { name: /Nueva importación/i }));
       expect(result.reset).toHaveBeenCalledOnce();
     },
@@ -366,7 +370,7 @@ describe("ImportDataSettingsPage", () => {
 
     render(<ImportDataSettingsPage />);
 
-    for (const label of ["Importados: 0", "Omitidos: 0", "Errores: 0"]) {
+    for (const label of ["Creados: 0", "Errores: 0"]) {
       expect(screen.getByText(label).className).not.toMatch(
         /text-(success|warning|danger)-text/,
       );
@@ -388,8 +392,8 @@ describe("ImportDataSettingsPage", () => {
 
     render(<ImportDataSettingsPage />);
 
-    expect(screen.getByText("Importados: 18").className).toContain("text-success-text");
-    expect(screen.getByText("Omitidos: 2").className).toContain("text-warning-text");
+    expect(screen.getByText("Creados: 18").className).toContain("text-success-text");
+    expect(screen.getByText("Como estaban: 2").className).toContain("text-warning-text");
     expect(screen.getByText("Errores: 1").className).toContain("text-danger-text");
   });
 

@@ -5,12 +5,14 @@ import { isAxiosError } from "axios";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
 import { invalidateAfterWrite } from "./invalidateAfterWrite";
+import { confirmBody, initialChoice, KEEP_EXISTING } from "@/components/imports/existing";
 import type { UseQueryResult } from "@tanstack/react-query";
 import type {
   ImportConfirmResponse,
   ImportFullJobStatus,
   ImportJobStatus,
   ImportPreview,
+  ImportProductChoice,
   ImportSheetId,
   ImportStartResponse,
 } from "@/types";
@@ -55,6 +57,8 @@ export function useImport<TMode extends ImportMode = "products">(
     scope: string | null | undefined;
   } | null>(null);
   const [preview, setPreview] = useState<ImportPreview | null>(null);
+  // Lives with the preview: each new one starts changing nothing.
+  const [productChoice, setProductChoice] = useState<ImportProductChoice>(KEEP_EXISTING);
   const startData = job?.data ?? null;
   const jobId = startData?.jobId ?? null;
   // Resetting a mutation does not stop a late onSuccess from running.
@@ -86,17 +90,24 @@ export function useImport<TMode extends ImportMode = "products">(
         .postWithFormData<ImportPreview>("/imports/full/preview", fileForm(file))
         .then((res) => res.data),
     onSuccess: (data, _file, started) => {
-      if (started === generation.current) setPreview(data);
+      if (started !== generation.current) return;
+      setPreview(data);
+      setProductChoice(initialChoice(data));
     },
   });
 
   const confirmImport = useMutation({
     mutationKey: ["imports", mode, "confirm"],
     onMutate: () => ({ generation: generation.current, scope: options.readScope?.() }),
-    mutationFn: ({ jobId }: ImportPreview) =>
-      api
-        .post<ImportConfirmResponse>(`/imports/${jobId}/confirm`)
-        .then((res) => res.data),
+    mutationFn: ({ jobId }: ImportPreview) => {
+      const url = `/imports/${jobId}/confirm`;
+      const body = confirmBody(productChoice);
+      return (
+        body
+          ? api.post<ImportConfirmResponse>(url, body)
+          : api.post<ImportConfirmResponse>(url)
+      ).then((res) => res.data);
+    },
     onSuccess: (data, _preview, started) => {
       if (started?.generation !== generation.current) return;
       setJob({ data, scope: started.scope });
@@ -131,20 +142,24 @@ export function useImport<TMode extends ImportMode = "products">(
     },
   });
 
-  // Both the status poll and retry-row report cumulative creations. Only a
+  // Both the status poll and retry-row report cumulative writes. Only a
   // terminal job counts: another sheet's success must not refresh products.
   const status = statusQuery.data;
-  const importedProducts =
+  const products =
+    status && "sheets" in status
+      ? status.sheets.find((sheet) => sheet.sheetId === "productos")
+      : undefined;
+  const writtenProducts =
     status?.status === "COMPLETED" || status?.status === "FAILED"
       ? "sheets" in status
-        ? status.sheets.find((sheet) => sheet.sheetId === "productos")?.imported ?? 0
+        ? (products?.imported ?? 0) + (products?.updated ?? 0)
         : status.importedCount
       : 0;
   useEffect(() => {
-    if (importedProducts > 0) {
+    if (writtenProducts > 0) {
       invalidateAfterWrite(queryClient, { queryKey: ["products"] });
     }
-  }, [queryClient, jobId, importedProducts]);
+  }, [queryClient, jobId, writtenProducts]);
 
   const retryRow = useMutation({
     mutationKey: ["imports", mode, "retry-row"],
@@ -203,6 +218,8 @@ export function useImport<TMode extends ImportMode = "products">(
     startImport,
     previewImport,
     preview,
+    productChoice,
+    setProductChoice,
     confirmImport,
     discardPreview: () => setPreview(null),
     jobMissing: isMissingJob(statusQuery.error),

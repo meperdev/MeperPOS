@@ -38,6 +38,37 @@ function rejectionReason(sheet: ImportSheetStatus): string | undefined {
     : undefined;
 }
 
+/** What happened to products that existed; a zero says nothing, so it is left out. */
+export function ExistingCounts({
+  updated,
+  unchanged,
+  skipped,
+}: {
+  updated: number;
+  unchanged: number;
+  skipped: number;
+}) {
+  return (
+    <>
+      {!!updated && (
+        <Badge variant="success" className="justify-center">
+          Actualizados: {updated}
+        </Badge>
+      )}
+      {!!unchanged && (
+        <Badge variant="secondary" className="justify-center">
+          Sin cambios: {unchanged}
+        </Badge>
+      )}
+      {!!skipped && (
+        <Badge variant="warning" className="justify-center">
+          Como estaban: {skipped}
+        </Badge>
+      )}
+    </>
+  );
+}
+
 interface ImportSheetProgressProps {
   sheets: ImportSheetStatus[];
   isLoading?: boolean;
@@ -108,14 +139,13 @@ export function ImportSheetProgress({
 
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 tabular-nums">
               <Badge variant="secondary" className="justify-center">
-                Importados: {sheet.imported}
+                Creados: {sheet.imported}
               </Badge>
-              <Badge
-                variant={sheet.skipped ? "warning" : "secondary"}
-                className="justify-center"
-              >
-                Omitidos: {sheet.skipped}
-              </Badge>
+              <ExistingCounts
+                updated={sheet.updated}
+                unchanged={sheet.unchanged}
+                skipped={sheet.skipped}
+              />
               <Badge
                 variant={sheet.errors ? "danger" : "secondary"}
                 className="justify-center"

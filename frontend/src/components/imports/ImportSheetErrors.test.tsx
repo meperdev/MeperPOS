@@ -96,4 +96,25 @@ describe("ImportSheetErrors", () => {
 
     expect(screen.queryByRole("button", { name: /Editar/i })).not.toBeInTheDocument();
   });
+
+  it.each([
+    ["MATCH_CONFLICT", "Códigos de productos distintos"],
+    ["INACTIVE_PRODUCT", "Producto desactivado"],
+    ["DUPLICATE_NAME", "Nombre ya registrado"],
+    ["STOCK_BELOW_RESERVED", "Stock menor a lo reservado"],
+    ["UNCONFIRMED", "Sin confirmar"],
+  ])("labels %s", (code, label) => {
+    render(<ImportSheetErrors errors={[makeError({ code })]} onRetry={vi.fn()} />);
+    expect(screen.getByText(label)).toBeInTheDocument();
+  });
+
+  it("offers no edit for a row that may already be saved", () => {
+    render(
+      <ImportSheetErrors
+        errors={[makeError({ code: "UNCONFIRMED", field: undefined, editableFields: [] })]}
+        onRetry={vi.fn()}
+      />,
+    );
+    expect(screen.queryByRole("button", { name: /Editar/i })).toBeNull();
+  });
 });

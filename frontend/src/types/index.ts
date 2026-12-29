@@ -540,6 +540,10 @@ export interface ImportSheetStatus {
   skipped: number;
   errors: number;
   warnings: number;
+  /** Existing products changed. */
+  updated: number;
+  /** Existing products the file left equal. */
+  unchanged: number;
   notices: ImportNotice[];
   missingRequiredFields?: string[];
   planLimitRejected?: boolean;
@@ -556,7 +560,8 @@ export type ImportNoticeCode =
   | "SKU_GENERATED"
   | "CATEGORY_CREATED"
   | "CATEGORY_REACTIVATED"
-  | "TAX_INHERITED";
+  | "TAX_INHERITED"
+  | "NOT_UPDATED_FIELDS";
 
 /** Something a sheet ignored or assumed, aggregated over its rows. */
 export interface ImportNotice {
@@ -587,6 +592,59 @@ export interface ImportPreviewSheet {
   errors: { row: number; code: string; message: string; field?: string }[];
   /** First 5 creatable rows, field -> value as it will be saved. */
   sample: { row: number; values: Record<string, string> }[];
+  /** Rows whose product already exists; null when there is none. */
+  existing: ImportExisting | null;
+}
+
+/** What an update does with the stock the file writes. */
+export type ImportStockChoice = "keep" | "add" | "replace";
+
+/** What the person chose for the products that already exist. */
+export interface ImportProductChoice {
+  existing: "skip" | "update";
+  stock: ImportStockChoice;
+  /** Only set when there are several sites. */
+  locationId?: string;
+}
+
+export interface ImportSite {
+  id: string;
+  name: string;
+  isDefault: boolean;
+}
+
+export interface ImportExisting {
+  matched: number;
+  /** At least one written field differs, stock aside. */
+  withChanges: number;
+  /** A written quantity on a tracked product. */
+  withStock: number;
+  /** First 100 rows that would fail if updating, and with which choices. */
+  blocked: {
+    row: number;
+    code: string;
+    message: string;
+    field?: string;
+    choices: ImportStockChoice[];
+  }[];
+  blockedCount: Record<ImportStockChoice, number>;
+  /** Rows that would change something, at the default site. */
+  willUpdate: Record<ImportStockChoice, number>;
+  /** Created or reactivated only if updating; first 20. */
+  newCategories: string[];
+  /** Writable by the person; one entry means there is nothing to choose. */
+  sites: ImportSite[];
+  /** First 20 rows that change, for each site and stock choice. */
+  changes: {
+    row: number;
+    name: string;
+    sku: string;
+    fields: { field: string; before: string; after: string }[];
+    /** `current` is the balance by site id. */
+    stock?: { file: number; current: Record<string, number> };
+    /** By site id, the stock choices with which the row changes something. */
+    choices: Record<string, ImportStockChoice[]>;
+  }[];
 }
 
 /** What importing a file would do; nothing is written until it is confirmed. */
@@ -596,6 +654,8 @@ export interface ImportPreview {
   totalRows: number;
   willCreate: number;
   errorCount: number;
+  /** Rows of products that exist. */
+  existingCount: number;
   ignoredSheets: string[];
   /** Only recognised sheets. */
   sheets: ImportPreviewSheet[];
@@ -617,6 +677,8 @@ export interface ImportFullJobStatus {
   processedRows: number;
   importedCount: number;
   skippedCount: number;
+  updated: number;
+  unchanged: number;
   errorCount: number;
   warningCount: number;
   ignoredSheets: string[];

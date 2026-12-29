@@ -56,13 +56,20 @@ function ErrorList({ errors }: { errors: ImportPreviewSheet["errors"] }) {
   );
 }
 
-function RowErrors({ sheet }: { sheet: ImportPreviewSheet }) {
-  const rest = sheet.errors.slice(VISIBLE_ERRORS);
-  const unsent = sheet.errorCount - sheet.errors.length;
+/** `total` counts the failing rows, those the server did not send included. */
+export function RowErrors({
+  errors,
+  total,
+}: {
+  errors: ImportPreviewSheet["errors"];
+  total: number;
+}) {
+  const rest = errors.slice(VISIBLE_ERRORS);
+  const unsent = total - errors.length;
 
   return (
     <div className="overflow-hidden rounded-lg border border-danger/30 bg-danger/5">
-      <ErrorList errors={sheet.errors.slice(0, VISIBLE_ERRORS)} />
+      <ErrorList errors={errors.slice(0, VISIBLE_ERRORS)} />
       {rest.length > 0 && (
         <details className="border-t border-danger/10">
           <summary className="cursor-pointer px-3 py-2 text-[13px] font-medium text-foreground">
@@ -73,7 +80,7 @@ function RowErrors({ sheet }: { sheet: ImportPreviewSheet }) {
       )}
       {unsent > 0 && (
         <p className="border-t border-danger/10 px-3 py-2 text-[13px] text-muted-foreground">
-          Se muestran {count(sheet.errors.length)} de {count(sheet.errorCount)} errores;
+          Se muestran {count(errors.length)} de {count(total)} errores;
           faltan {count(unsent)} en esta lista.
         </p>
       )}
@@ -164,7 +171,13 @@ function ColumnTable({ sheet }: { sheet: ImportPreviewSheet }) {
   );
 }
 
-export function ImportPreviewSheetCard({ sheet }: { sheet: ImportPreviewSheet }) {
+export function ImportPreviewSheetCard({
+  sheet,
+  children,
+}: {
+  sheet: ImportPreviewSheet;
+  children?: React.ReactNode;
+}) {
   const titleId = useId();
   const [open, setOpen] = useState({ sample: false, columns: false });
 
@@ -183,7 +196,8 @@ export function ImportPreviewSheetCard({ sheet }: { sheet: ImportPreviewSheet })
       />
     </Button>
   );
-  const hasBody = sheet.rejected || sheet.notices.length > 0 || sheet.errors.length > 0;
+  const hasBody =
+    sheet.rejected || sheet.notices.length > 0 || sheet.errors.length > 0 || !!children;
 
   return (
     <section aria-labelledby={titleId}>
@@ -202,7 +216,10 @@ export function ImportPreviewSheetCard({ sheet }: { sheet: ImportPreviewSheet })
               <p className="text-sm text-danger-text">{sheet.rejectionMessage}</p>
             )}
             <ImportNotices notices={sheet.notices} />
-            {sheet.errors.length > 0 && <RowErrors sheet={sheet} />}
+            {sheet.errors.length > 0 && (
+              <RowErrors errors={sheet.errors} total={sheet.errorCount} />
+            )}
+            {children}
           </div>
         )}
 

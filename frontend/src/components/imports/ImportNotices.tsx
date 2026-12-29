@@ -7,6 +7,7 @@ export const IGNORED_CODES = new Set<ImportNoticeCode>([
   "UNKNOWN_COLUMNS",
   "DUPLICATE_COLUMNS",
   "DISABLED_COLUMNS",
+  "NOT_UPDATED_FIELDS",
 ]);
 
 function affectedRows({ rows, count }: ImportNotice): string {

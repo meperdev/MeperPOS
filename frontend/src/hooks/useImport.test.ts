@@ -61,6 +61,8 @@ function makeSheet(overrides: Partial<ImportSheetStatus> = {}): ImportSheetStatu
     processedRows: 10,
     imported: 9,
     skipped: 0,
+    updated: 0,
+    unchanged: 0,
     errors: 1,
     warnings: 0,
     notices: [],
@@ -79,6 +81,8 @@ function makeFullStatus(
     processedRows: 20,
     importedCount: 18,
     skippedCount: 1,
+    updated: 0,
+    unchanged: 0,
     errorCount: 1,
     warningCount: 0,
     ignoredSheets: [],
@@ -396,6 +400,20 @@ describe("useImport", () => {
       expect(app.products).toHaveBeenCalledTimes(2);
     });
 
+    it("replaces the list after an import that only updated products", async () => {
+      const app = setup();
+      const list = app.list();
+      await waitFor(() => expect(list.result.current).toEqual(["Pan"]));
+      app.addProduct();
+      app.setStatus(makeFullStatus({ sheets: [makeSheet({ imported: 0, updated: 3 })] }));
+      const job = renderHook(() => useImport({ mode: "full" }), { wrapper: app.wrapper });
+      await act(async () => {
+        await job.result.current.startImport.mutateAsync(new File([], "data.xlsx"));
+      });
+      await waitFor(() => expect(list.result.current).toEqual(["Pan", "Leche"]));
+      expect(app.products).toHaveBeenCalledTimes(2);
+    });
+
     it("ignores other sheets and a retry that still failed despite HTTP success", async () => {
       const app = setup();
       const list = app.list();
@@ -421,7 +439,7 @@ describe("useImport", () => {
   describe("preview and confirm", () => {
     const preview = {
       jobId: "job-1", fileName: "data.xlsx", totalRows: 2, willCreate: 2,
-      errorCount: 0, ignoredSheets: [], sheets: [],
+      errorCount: 0, existingCount: 0, ignoredSheets: [], sheets: [],
     };
 
     function setup() {

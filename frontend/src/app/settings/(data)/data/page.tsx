@@ -6,7 +6,10 @@ import { ImportPreviewReview } from "@/components/imports/ImportPreviewReview";
 import { ignoredSheetsMessage } from "@/components/imports/labels";
 import { ImportUpload } from "@/components/imports/ImportUpload";
 import { TemplateDownloadButton } from "@/components/imports/TemplateDownloadButton";
-import { ImportSheetProgress } from "@/components/imports/ImportSheetProgress";
+import {
+  ExistingCounts,
+  ImportSheetProgress,
+} from "@/components/imports/ImportSheetProgress";
 import { ImportSheetErrors } from "@/components/imports/ImportSheetErrors";
 import { useFullImport } from "@/contexts/ImportContext";
 import { useToast } from "@/contexts/ToastContext";
@@ -166,6 +169,8 @@ export default function ImportDataSettingsPage() {
   const {
     previewImport,
     preview,
+    productChoice,
+    setProductChoice,
     confirmImport,
     discardPreview,
     jobMissing,
@@ -320,6 +325,8 @@ export default function ImportDataSettingsPage() {
             <ImportPreviewReview
               key={preview.jobId}
               preview={preview}
+              choice={productChoice}
+              onChoiceChange={setProductChoice}
               confirming={confirmImport.isPending}
               onConfirm={handleConfirm}
               onChooseAnother={handleChooseAnother}
@@ -375,14 +382,13 @@ export default function ImportDataSettingsPage() {
                     variant={status?.importedCount ? "success" : "secondary"}
                     className="justify-center"
                   >
-                    Importados: {status?.importedCount ?? 0}
+                    Creados: {status?.importedCount ?? 0}
                   </Badge>
-                  <Badge
-                    variant={status?.skippedCount ? "warning" : "secondary"}
-                    className="justify-center"
-                  >
-                    Omitidos: {status?.skippedCount ?? 0}
-                  </Badge>
+                  <ExistingCounts
+                    updated={status?.updated ?? 0}
+                    unchanged={status?.unchanged ?? 0}
+                    skipped={status?.skippedCount ?? 0}
+                  />
                   <Badge
                     variant={status?.errorCount ? "danger" : "secondary"}
                     className="justify-center"
