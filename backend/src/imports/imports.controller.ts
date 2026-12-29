@@ -17,6 +17,7 @@ import {
   ApiBearerAuth,
   ApiBody,
   ApiConsumes,
+  ApiCreatedResponse,
   ApiOkResponse,
   ApiOperation,
   ApiTags,
@@ -36,7 +37,26 @@ import { TemplateService } from './template.service';
 import {
   RetryImportRowDto,
   ImportJobStatusResponseDto,
+  ImportPreviewDto,
+  ImportStartedDto,
 } from './dto/import.dto';
+
+/** The upload of the multi-sheet routes: same field, same limit. */
+const multiSheetFilePipe = () =>
+  new ParseFilePipeBuilder()
+    .addMaxSizeValidator({ maxSize: 5 * 1024 * 1024 })
+    .build({
+      fileIsRequired: true,
+      errorHttpStatusCode: HttpStatus.UNPROCESSABLE_ENTITY,
+    });
+
+const MULTI_SHEET_FILE_BODY = {
+  schema: {
+    type: 'object',
+    required: ['file'],
+    properties: { file: { type: 'string', format: 'binary' } },
+  },
+};
 
 @ApiTags('Imports')
 @Controller('imports')
@@ -106,28 +126,10 @@ export class ImportsController {
   @Roles(OrgRole.ADMIN)
   @UseInterceptors(FileInterceptor('file'))
   @ApiConsumes('multipart/form-data')
-  @ApiBody({
-    schema: {
-      type: 'object',
-      required: ['file'],
-      properties: {
-        file: {
-          type: 'string',
-          format: 'binary',
-        },
-      },
-    },
-  })
+  @ApiBody(MULTI_SHEET_FILE_BODY)
   @ApiOperation({ summary: 'Upload multi-sheet Excel file (.xlsx)' })
   async startFullImport(
-    @UploadedFile(
-      new ParseFilePipeBuilder()
-        .addMaxSizeValidator({ maxSize: 5 * 1024 * 1024 })
-        .build({
-          fileIsRequired: true,
-          errorHttpStatusCode: HttpStatus.UNPROCESSABLE_ENTITY,
-        }),
-    )
+    @UploadedFile(multiSheetFilePipe())
     file: Express.Multer.File,
     @CurrentUser() user: RequestUser,
     @Request() req: { requestId?: string } = {},
@@ -138,6 +140,46 @@ export class ImportsController {
       user.organizationId,
       user.role,
       ...(req.requestId ? [req.requestId] : []),
+    );
+  }
+
+  @Post('full/preview')
+  @Roles(OrgRole.ADMIN)
+  @UseInterceptors(FileInterceptor('file'))
+  @ApiConsumes('multipart/form-data')
+  @ApiBody(MULTI_SHEET_FILE_BODY)
+  @ApiCreatedResponse({ type: ImportPreviewDto })
+  @ApiOperation({
+    summary: 'Preview a multi-sheet file without writing anything',
+  })
+  async previewFullImport(
+    @UploadedFile(multiSheetFilePipe())
+    file: Express.Multer.File,
+    @CurrentUser() user: RequestUser,
+    @Request() req: { requestId?: string } = {},
+  ): Promise<ImportPreviewDto> {
+    return this.multiSheetImportService.startPreview(
+      file,
+      user.userId,
+      user.organizationId,
+      user.role,
+      ...(req.requestId ? [req.requestId] : []),
+    );
+  }
+
+  @Post(':jobId/confirm')
+  @Roles(OrgRole.ADMIN)
+  @ApiCreatedResponse({ type: ImportStartedDto })
+  @ApiOperation({ summary: 'Start a previewed import' })
+  confirmImport(
+    @Param('jobId') jobId: string,
+    @CurrentUser() user: RequestUser,
+  ): ImportStartedDto {
+    return this.multiSheetImportService.confirmImport(
+      jobId,
+      user.userId,
+      user.organizationId,
+      user.role,
     );
   }
 

@@ -227,6 +227,8 @@ with a 409 instead of an error.
 | /api/imports/products | POST | ADMIN | org-scoped | backend/src/imports/imports.service.int.spec.ts |
 | /api/imports/full-template | GET | ADMIN | org-scoped | backend/src/imports/imports.service.int.spec.ts |
 | /api/imports/full | POST | ADMIN | org-scoped | backend/src/imports/imports.service.int.spec.ts |
+| /api/imports/full/preview | POST | ADMIN | org-scoped | backend/src/imports/imports.service.int.spec.ts |
+| /api/imports/:jobId/confirm | POST | ADMIN | org-scoped | backend/src/imports/imports.service.int.spec.ts |
 | /api/imports/:jobId/status | GET | ADMIN | org-scoped | backend/src/imports/imports.service.int.spec.ts |
 | /api/imports/:jobId/retry-row | POST | ADMIN | org-scoped | backend/src/imports/imports.service.int.spec.ts |
 

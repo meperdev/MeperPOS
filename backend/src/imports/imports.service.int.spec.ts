@@ -56,6 +56,7 @@ describe('ImportsService — Integration (Two-Org Isolation)', () => {
       {} as never,
       {} as never,
       {} as never,
+      {} as never,
     );
 
     const started = await service.startProductsImport(
@@ -114,5 +115,26 @@ describe('ImportsService — Integration (Two-Org Isolation)', () => {
     expect(() =>
       multiSheetService.getImportStatus(multiSheetJobAId, fixture.userBId),
     ).toThrow(NotFoundException);
+  });
+
+  it('confirming another organization preview is 404 and writes nothing', async () => {
+    const preview = await multiSheetService.startPreview(
+      await buildMultiSheetFile(),
+      fixture.userAId,
+      fixture.orgAId,
+      'ADMIN',
+    );
+
+    expect(() =>
+      multiSheetService.confirmImport(
+        preview.jobId,
+        fixture.userAId,
+        fixture.orgBId,
+        'ADMIN',
+      ),
+    ).toThrow(NotFoundException);
+    expect(
+      multiSheetService.getImportStatus(preview.jobId, fixture.userAId).status,
+    ).toBe('PREVIEW');
   });
 });

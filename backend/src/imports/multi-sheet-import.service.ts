@@ -18,11 +18,22 @@ import { CustomersService } from '../customers/customers.service';
 import { SuppliersService } from '../suppliers/suppliers.service';
 import { UsersService } from '../users/users.service';
 import { BusinessModulesService } from '../business-modules/business-modules.service';
-import { normalizeHeader } from './helpers/column-detector';
+import {
+  describeColumns,
+  DISPLAY_HEADERS,
+  mapRawRow,
+  normalizeHeader,
+  type SheetColumnDetectionResult,
+} from './helpers/column-detector';
 import { isBlankWorksheet, readWorksheet } from './helpers/worksheet-reader';
-import { normalizeLookupKey } from './helpers/row-validator';
+import { normalizeLookupKey, normalizeText } from './helpers/row-validator';
+import { SheetNotices } from './engine/import-notices';
+import type { ImportPreviewDto, ImportPreviewSheetDto } from './dto/import.dto';
 import { SheetRegistry } from './engine/sheet-registry';
-import { ProductHandler } from './engine/handlers/product.handler';
+import {
+  ProductHandler,
+  parseProductRow,
+} from './engine/handlers/product.handler';
 import { CustomerHandler } from './engine/handlers/customer.handler';
 import { SupplierHandler } from './engine/handlers/supplier.handler';
 import { UserHandler } from './engine/handlers/user.handler';
@@ -39,7 +50,12 @@ import type {
 } from './engine/import-sheet-handler.interface';
 import { hasEffectiveRole } from '../common/guards/role-hierarchy';
 
-type MultiSheetJobStatus = 'PARSING' | 'PROCESSING' | 'COMPLETED' | 'FAILED';
+type MultiSheetJobStatus =
+  | 'PREVIEW'
+  | 'PARSING'
+  | 'PROCESSING'
+  | 'COMPLETED'
+  | 'FAILED';
 type ImportEventType = 'SUCCESS' | 'ERROR' | 'WARNING' | 'INFO';
 
 /** Retry input for the sheet-aware retry endpoint (PR4 wires the DTO). */
@@ -62,6 +78,24 @@ interface ImportEvent {
   timestamp: Date;
 }
 
+/** Who an import runs for. */
+interface ImportOwner {
+  userId: string;
+  organizationId: string;
+  callerRole: OrgRole | 'SUPER_ADMIN' | undefined;
+}
+
+/** What a sheet would do, without writing anything. */
+interface DryRun {
+  creatable: Array<{ rowIndex: number; data: Record<string, unknown> }>;
+  errors: Array<RowError & { rowIndex: number }>;
+  /**
+   * The rows that would reach their create step, in order: the creatable ones
+   * and those only the database refuses.
+   */
+  attempted: Record<string, unknown>[];
+}
+
 interface ParsedWorkbookSheet {
   name: string;
   sheetId?: SheetId;
@@ -77,7 +111,7 @@ interface SheetJobState {
   imported: number;
   skipped: number;
   errors: number;
-  warnings: number;
+  notices: SheetNotices;
   missingRequiredFields?: string[];
   planLimitRejected?: boolean;
   planLimitMessage?: string;
@@ -99,7 +133,7 @@ interface MultiSheetJob {
   importedCount: number;
   skippedCount: number;
   errorCount: number;
-  warningCount: number;
+  ignoredSheets: string[];
   sheets: SheetJobState[];
   rowErrors: ImportRowError[];
   warnings: ImportWarning[];
@@ -129,9 +163,22 @@ const SHEET_LIMIT_TYPES: Partial<Record<SheetId, LimitType>> = {
 const MAX_FILE_ROWS = 5000;
 const JOB_TTL_MS = 30 * 60 * 1000;
 const MAX_RECENT_EVENTS = 10;
-
+const MAX_PREVIEW_ERRORS = 100;
+const PREVIEW_SAMPLE_ROWS = 5;
 /** What a clientes sheet leaves out when the vehicles module is off. */
 const VEHICLE_FIELDS: ReadonlySet<string> = new Set(['placaMoto']);
+const JOB_NOT_FOUND_MESSAGE = 'No se encontró la importación solicitada';
+const ROLE_REJECTED_MESSAGE = 'Solo un administrador puede importar la hoja Usuarios';
+
+/**
+ * A users sheet without a header row puts an email and a password where the
+ * column names go, so an unrecognised header is only known by its position.
+ */
+function nameUserColumn(header: string, column: number): string {
+  return describeColumns('usuarios', [header])[0].field
+    ? header
+    : `columna ${column}`;
+}
 
 @Injectable()
 export class MultiSheetImportService implements OnModuleDestroy {
@@ -158,15 +205,7 @@ export class MultiSheetImportService implements OnModuleDestroy {
     clearInterval(this.cleanupInterval);
   }
 
-  /**
-   * Parses the uploaded workbook, resolves its sheets in the fixed order
-   * (Productos -> Clientes -> Proveedores -> Usuarios), rejects any file with
-   * no recognisable data and launches one in-memory job that processes each
-   * sheet per-sheet, with per-row fault isolation.
-   *
-   * The caller's role travels on the job: the usuarios sheet is rejected
-   * unless the caller may create users (ADMIN or SUPER_ADMIN).
-   */
+  /** Preview and confirm in one step. */
   async startFullImport(
     file: Express.Multer.File,
     userId: string,
@@ -174,6 +213,108 @@ export class MultiSheetImportService implements OnModuleDestroy {
     callerRole: OrgRole | 'SUPER_ADMIN' | undefined,
     correlationId: string = randomUUID(),
   ) {
+    const job = await this.createParsedJob(
+      file,
+      userId,
+      organizationId,
+      callerRole,
+      correlationId,
+    );
+    this.jobs.set(job.id, job);
+    return this.confirmImport(job.id, userId, organizationId, callerRole);
+  }
+
+  /**
+   * Says what importing the file would do and writes nothing. The job waits
+   * for {@link confirmImport}; a user keeps only their latest preview.
+   */
+  async startPreview(
+    file: Express.Multer.File,
+    userId: string,
+    organizationId: string | undefined,
+    callerRole: OrgRole | 'SUPER_ADMIN' | undefined,
+    correlationId: string = randomUUID(),
+  ): Promise<ImportPreviewDto> {
+    const job = await this.createParsedJob(
+      file,
+      userId,
+      organizationId,
+      callerRole,
+      correlationId,
+    );
+
+    const sheets: ImportPreviewSheetDto[] = [];
+    for (const { sheetId } of job.sheets) {
+      sheets.push(await this.previewSheet(job, sheetId));
+    }
+
+    for (const [jobId, other] of this.jobs) {
+      if (other.userId === userId && other.status === 'PREVIEW') {
+        this.jobs.delete(jobId);
+      }
+    }
+    this.jobs.set(job.id, job);
+
+    return {
+      jobId: job.id,
+      fileName: job.fileName,
+      totalRows: job.totalRows,
+      willCreate: sheets.reduce((sum, sheet) => sum + sheet.willCreate, 0),
+      errorCount: sheets.reduce((sum, sheet) => sum + sheet.errorCount, 0),
+      ignoredSheets: job.ignoredSheets,
+      sheets,
+    };
+  }
+
+  /** Starts a previewed import; everything is validated again as it runs. */
+  confirmImport(
+    jobId: string,
+    userId: string,
+    organizationId: string | undefined,
+    callerRole: OrgRole | 'SUPER_ADMIN' | undefined,
+  ) {
+    const job = this.getJobOrThrow(jobId, userId);
+    if (job.organizationId !== organizationId || this.isExpired(job)) {
+      throw new NotFoundException(JOB_NOT_FOUND_MESSAGE);
+    }
+    if (job.status !== 'PREVIEW') {
+      throw new ConflictException('La importación ya fue confirmada');
+    }
+
+    // Before any await: a second confirm finds the job already taken.
+    job.status = 'PARSING';
+    job.startedAt = new Date();
+    job.callerRole = callerRole;
+    this.addEvent(job, 'INFO', 'Archivo recibido. Iniciando procesamiento', 1);
+
+    void this.processJob(job.id);
+
+    return {
+      jobId: job.id,
+      totalRows: job.totalRows,
+      sheets: job.sheets.map((sheet) => ({
+        sheetId: sheet.sheetId,
+        status: sheet.status,
+        totalRows: sheet.totalRows,
+      })),
+    };
+  }
+
+  /**
+   * Parses the uploaded workbook, resolves its sheets in the fixed order
+   * (Productos -> Clientes -> Proveedores -> Usuarios) and rejects any file
+   * with no recognisable data. The returned job is not registered yet.
+   *
+   * The caller's role travels on the job: the usuarios sheet is rejected
+   * unless the caller may create users (ADMIN or SUPER_ADMIN).
+   */
+  private async createParsedJob(
+    file: Express.Multer.File,
+    userId: string,
+    organizationId: string | undefined,
+    callerRole: OrgRole | 'SUPER_ADMIN' | undefined,
+    correlationId: string,
+  ): Promise<MultiSheetJob> {
     if (!organizationId) {
       throw new BadRequestException(
         'Organization ID is required for this operation',
@@ -224,7 +365,7 @@ export class MultiSheetImportService implements OnModuleDestroy {
       );
     }
 
-    const job = this.createJob(
+    return this.createJob(
       file,
       userId,
       organizationId,
@@ -232,18 +373,6 @@ export class MultiSheetImportService implements OnModuleDestroy {
       parsedSheets,
       correlationId,
     );
-
-    void this.processJob(job.id);
-
-    return {
-      jobId: job.id,
-      totalRows: job.totalRows,
-      sheets: job.sheets.map((sheet) => ({
-        sheetId: sheet.sheetId,
-        status: sheet.status,
-        totalRows: sheet.totalRows,
-      })),
-    };
   }
 
   getImportStatus(jobId: string, userId: string) {
@@ -262,9 +391,7 @@ export class MultiSheetImportService implements OnModuleDestroy {
     // lower-privileged caller must not reach it through a retry either
     // (e.g. after a demotion between the import and the retry).
     if (dto.sheetId === 'usuarios' && !this.canImportUsersSheet(callerRole)) {
-      throw new ForbiddenException(
-        'Solo un administrador puede importar la hoja Usuarios',
-      );
+      throw new ForbiddenException('Solo un administrador puede importar la hoja Usuarios');
     }
 
     const job = this.getJobOrThrow(jobId, userId);
@@ -291,10 +418,21 @@ export class MultiSheetImportService implements OnModuleDestroy {
       );
     }
 
-    const merged = {
+    const corrected = this.sanitizeCorrectedData(
+      dto.correctedData,
+      handler.editableFields,
+    );
+    const merged: Record<string, unknown> = {
       ...unresolved.mappedData,
-      ...this.sanitizeCorrectedData(dto.correctedData, handler.editableFields),
+      ...corrected,
     };
+    // What the importer assumed stays assumed unless the retry writes it.
+    if (merged.costInferred && !('costPrice' in corrected)) {
+      delete merged.costPrice;
+    }
+    if (merged.skuGenerated && !('sku' in corrected)) {
+      delete merged.sku;
+    }
     const rawData: ParsedFileRow['rawData'] = {};
     for (const [field, header] of Object.entries(sheet.mapping)) {
       const value = merged[field];
@@ -308,18 +446,12 @@ export class MultiSheetImportService implements OnModuleDestroy {
       dto.sheetId,
       job.organizationId,
     );
-    const ctx: SheetRowContext = {
-      organizationId: job.organizationId,
-      userId: job.userId,
-      actorRole: job.callerRole,
-      prisma: this.prisma,
-      planLimits: this.planLimits,
+    const ctx = this.sheetContext(
+      job,
+      sheet,
       existingKeys,
-      disabledFields: await this.loadDisabledFields(
-        dto.sheetId,
-        job.organizationId,
-      ),
-    };
+      await this.loadDisabledFields(dto.sheetId, job.organizationId),
+    );
 
     const result = handler.validateRow(row, ctx);
     if (!result.ok) {
@@ -352,7 +484,8 @@ export class MultiSheetImportService implements OnModuleDestroy {
     }
 
     try {
-      await handler.createRow(result.data, ctx);
+      const outcome = await handler.createRow(result.data, ctx);
+      sheet.notices.addRow(dto.rowIndex, result.data, outcome?.category);
       job.importedCount += 1;
       sheet.imported += 1;
       job.errorCount = Math.max(0, job.errorCount - 1);
@@ -404,7 +537,7 @@ export class MultiSheetImportService implements OnModuleDestroy {
         imported: 0,
         skipped: 0,
         errors: 0,
-        warnings: 0,
+        notices: new SheetNotices(sheetId, parsed.headers),
         mapping: {},
         rowErrors: [],
       };
@@ -415,14 +548,19 @@ export class MultiSheetImportService implements OnModuleDestroy {
       userId,
       organizationId,
       callerRole,
-      status: 'PARSING',
+      status: 'PREVIEW',
       fileName: file.originalname,
       totalRows: sheets.reduce((sum, sheet) => sum + sheet.totalRows, 0),
       processedRows: 0,
       importedCount: 0,
       skippedCount: 0,
       errorCount: 0,
-      warningCount: 0,
+      ignoredSheets: parsedSheets
+        .filter(
+          (sheet) =>
+            !sheet.sheetId && normalizeHeader(sheet.name) !== 'instrucciones',
+        )
+        .map((sheet) => sheet.name),
       sheets,
       rowErrors: [],
       warnings: [],
@@ -433,8 +571,6 @@ export class MultiSheetImportService implements OnModuleDestroy {
       correlationId,
     };
 
-    this.jobs.set(job.id, job);
-    this.addEvent(job, 'INFO', 'Archivo recibido. Iniciando procesamiento', 1);
     return job;
   }
 
@@ -496,33 +632,40 @@ export class MultiSheetImportService implements OnModuleDestroy {
       return;
     }
 
-    // Role gate (before any data work): a caller who cannot create users
-    // through POST /api/users cannot create them through the import either.
-    // The sheet is rejected and its sibling sheets keep processing.
-    if (sheetId === 'usuarios' && !this.canImportUsersSheet(job.callerRole)) {
-      sheet.status = 'REJECTED';
-      sheet.roleRejected = true;
-      sheet.roleRejectedMessage =
-        'Solo un administrador puede importar la hoja Usuarios';
-      this.addEvent(
-        job,
-        'WARNING',
-        'Hoja usuarios rechazada por permisos (requiere rol ADMIN)',
-        1,
-      );
-      return;
-    }
-
+    const disabledFields = await this.loadDisabledFields(
+      sheetId,
+      job.organizationId,
+    );
+    // Nothing has been added to the notices yet: only the columns change.
+    sheet.notices = new SheetNotices(sheetId, parsed.headers, disabledFields);
     const detection = handler.detectColumns(parsed.headers);
-    if (detection.missingRequiredFields.length > 0) {
+    // Sheet-level gate, before any data work: a rejected sheet writes nothing
+    // and its siblings keep processing.
+    const rejection = this.findSheetRejection(
+      job.callerRole,
+      sheetId,
+      detection,
+    );
+    if (rejection) {
       sheet.status = 'REJECTED';
-      sheet.missingRequiredFields = detection.missingRequiredFields;
-      this.addEvent(
-        job,
-        'WARNING',
-        `Hoja ${sheetId} rechazada por columnas faltantes`,
-        1,
-      );
+      if (rejection.reason === 'role') {
+        sheet.roleRejected = true;
+        sheet.roleRejectedMessage = rejection.message;
+        this.addEvent(
+          job,
+          'WARNING',
+          'Hoja usuarios rechazada por permisos (requiere rol ADMIN)',
+          1,
+        );
+      } else {
+        sheet.missingRequiredFields = detection.missingRequiredFields;
+        this.addEvent(
+          job,
+          'WARNING',
+          `Hoja ${sheetId} rechazada por columnas faltantes`,
+          1,
+        );
+      }
       return;
     }
     sheet.mapping = detection.mapping;
@@ -532,67 +675,35 @@ export class MultiSheetImportService implements OnModuleDestroy {
       job.organizationId,
     );
 
-    // S-01: productos, clientes and usuarios sheets are rejected whole
-    // (nothing written for that sheet, siblings keep processing) when
-    // current + rows would exceed the plan quota — the behaviour usuarios
-    // and clientes already had, extended to productos.
-    //
-    // The gate counts only the rows that would actually create a record
-    // (after the same validation/dedup the sheet applies) against a fresh
-    // count: the cached count is evicted first so a stale high value
-    // cannot falsely reject a sheet that fits, and a stale low value
-    // cannot let the gate pass into partial per-row quota errors instead
-    // of rejecting the whole sheet.
-    const limitType = SHEET_LIMIT_TYPES[sheetId];
-    if (limitType) {
-      this.planLimits.invalidateCache(limitType, job.organizationId);
-      const limitStatus = await this.planLimits.getLimitStatus(
-        limitType,
-        job.organizationId,
-      );
-
-      if (limitStatus.limit !== -1) {
-        const wouldCreate = await this.countRowsThatWouldCreate(
-          sheetId,
-          parsed.rows,
-          {
-            organizationId: job.organizationId,
-            userId: job.userId,
-            actorRole: job.callerRole,
-            prisma: this.prisma,
-            planLimits: this.planLimits,
-            existingKeys,
-          },
-        );
-
-        if (limitStatus.current + wouldCreate > limitStatus.limit) {
-          sheet.status = 'REJECTED';
-          sheet.planLimitRejected = true;
-          sheet.planLimitMessage = `Supera el límite del plan (${limitStatus.current}/${limitStatus.limit})`;
-          this.addEvent(
+    const overLimit = await this.findPlanOverflow(
+      sheetId,
+      job.organizationId,
+      async () =>
+        (
+          await this.dryRunSheet(
             job,
-            'WARNING',
-            `Hoja ${sheetId} rechazada por límite de plan`,
-            1,
-          );
-          return;
-        }
-      }
+            sheetId,
+            parsed.rows,
+            existingKeys,
+            disabledFields,
+          )
+        ).creatable.length,
+    );
+    if (overLimit) {
+      sheet.status = 'REJECTED';
+      sheet.planLimitRejected = true;
+      sheet.planLimitMessage = `Supera el límite del plan (${overLimit.current}/${overLimit.limit})`;
+      this.addEvent(
+        job,
+        'WARNING',
+        `Hoja ${sheetId} rechazada por límite de plan`,
+        1,
+      );
+      return;
     }
 
     sheet.status = 'PROCESSING';
-    const ctx: SheetRowContext = {
-      organizationId: job.organizationId,
-      userId: job.userId,
-      actorRole: job.callerRole,
-      prisma: this.prisma,
-      planLimits: this.planLimits,
-      existingKeys,
-      disabledFields: await this.loadDisabledFields(
-        sheetId,
-        job.organizationId,
-      ),
-    };
+    const ctx = this.sheetContext(job, sheet, existingKeys, disabledFields);
 
     for (const row of parsed.rows) {
       sheet.processedRows += 1;
@@ -603,84 +714,312 @@ export class MultiSheetImportService implements OnModuleDestroy {
     sheet.status = 'COMPLETED';
     this.addEvent(job, 'INFO', `Hoja ${sheetId} procesada`, 1);
 
+    const limitType = SHEET_LIMIT_TYPES[sheetId];
     if (limitType) {
       this.planLimits.invalidateCache(limitType, job.organizationId);
     }
   }
 
+  /** Why a sheet cannot be imported at all, from its headers and the caller. */
+  private findSheetRejection(
+    callerRole: OrgRole | 'SUPER_ADMIN' | undefined,
+    sheetId: SheetId,
+    detection: SheetColumnDetectionResult,
+  ): { reason: 'role' | 'columns'; message: string } | undefined {
+    // A caller who cannot create users through POST /api/users cannot create
+    // them through the import either.
+    if (sheetId === 'usuarios' && !this.canImportUsersSheet(callerRole)) {
+      return { reason: 'role', message: ROLE_REJECTED_MESSAGE };
+    }
+
+    const missing = detection.missingRequiredFields.map(
+      (field) => `«${DISPLAY_HEADERS[field] ?? field}»`,
+    );
+    if (missing.length === 0) {
+      return undefined;
+    }
+    return {
+      reason: 'columns',
+      message:
+        missing.length === 1
+          ? `Falta la columna obligatoria: ${missing[0]}.`
+          : `Faltan las columnas obligatorias: ${missing.join(', ')}.`,
+    };
+  }
+
   /**
-   * Counts the rows that would actually create a record by dry-running the
-   * sheet handler's own validation/dedup over every row. The dry run uses
-   * a throwaway handler instance and a clone of the existing-keys set, so
-   * the duplicate trackers and keys the real processing relies on stay
-   * untouched. Rows that would error or duplicate never consume a quota
-   * slot, so the sheet gate must not count them.
+   * S-01: productos, clientes and usuarios sheets are rejected whole when
+   * current + creatable rows would exceed the plan quota.
    *
-   * Productos needs one extra exclusion the probe cannot see on its own:
-   * `ProductHandler` deliberately defers database-barcode collisions to
-   * create (only the SKU is seeded from `loadExistingKeys`), and
-   * `ProductsService.create` rejects them, so a validateRow-ok row whose
-   * barcode already exists in the organization would never create either.
-   * The gate therefore looks up the barcodes of the probe-ok rows (one
-   * read, only for the gate) and leaves those rows out of the count. The
-   * real processing path is unchanged: at create time the row still gets
-   * its DUPLICATE_BARCODE error. The probe creates nothing, so it never
-   * releases the codes of a row that fails: a later row sharing them with a
-   * DB-barcode row is counted out here but does create in the real run.
-   * The plan check inside `ProductsService.create` is the backstop for that
-   * difference.
+   * The count is read fresh: the cached one is evicted first so a stale high
+   * value cannot falsely reject a sheet that fits, and a stale low value
+   * cannot let the gate pass into partial per-row quota errors instead of
+   * rejecting the whole sheet. The plan check inside each create service is
+   * the backstop for what changes in between.
    */
-  private async countRowsThatWouldCreate(
+  private async findPlanOverflow(
+    sheetId: SheetId,
+    organizationId: string,
+    countCreatable: () => Promise<number>,
+  ) {
+    const limitType = SHEET_LIMIT_TYPES[sheetId];
+    if (!limitType) {
+      return undefined;
+    }
+
+    this.planLimits.invalidateCache(limitType, organizationId);
+    const { current, limit } = await this.planLimits.getLimitStatus(
+      limitType,
+      organizationId,
+    );
+    if (limit === -1) {
+      return undefined;
+    }
+
+    const creating = await countCreatable();
+    return current + creating > limit
+      ? { current, limit, creating }
+      : undefined;
+  }
+
+  /**
+   * Runs the sheet's own validation and dedup over every row, plus the checks
+   * only the database can answer, without writing. The preview and the plan
+   * gate share it. It uses a throwaway handler and a copy of the existing keys,
+   * so what the real run relies on stays untouched.
+   */
+  private async dryRunSheet(
+    owner: ImportOwner,
     sheetId: SheetId,
     rows: ParsedFileRow[],
-    ctx: SheetRowContext,
-  ): Promise<number> {
-    const probeHandler = this.buildRegistry().get(sheetId);
-    if (!probeHandler) {
-      return rows.length;
-    }
+    existingKeys: Set<string>,
+    disabledFields?: ReadonlySet<string>,
+  ): Promise<DryRun> {
+    const handler = this.buildRegistry().get(sheetId)!;
+    const ctx = this.rowContext(owner, new Set(existingKeys), disabledFields);
+    const findRefusal = await this.loadCreationRefusals(owner, sheetId, rows);
+    const run: DryRun = { creatable: [], errors: [], attempted: [] };
 
-    const probeCtx: SheetRowContext = {
-      ...ctx,
-      existingKeys: new Set(ctx.existingKeys),
-    };
-    const okBarcodes: string[] = [];
     for (const row of rows) {
-      const result = probeHandler.validateRow(row, probeCtx);
-      if (result.ok) {
-        okBarcodes.push(
-          sheetId === 'productos' && typeof result.data.barcode === 'string'
-            ? result.data.barcode.trim()
-            : '',
-        );
+      const { rowIndex } = row;
+      const result = handler.validateRow(row, ctx);
+      if (!result.ok) {
+        run.errors.push({ rowIndex, ...result.error });
+        continue;
       }
+
+      run.attempted.push(result.data);
+      const refusal = findRefusal(result.data);
+      if (refusal) {
+        // As in the real run, a row that is not created frees its codes.
+        handler.releaseRow?.(result.data);
+        run.errors.push({
+          rowIndex,
+          ...this.mapCreationError(refusal, rowIndex, result.data),
+        });
+        continue;
+      }
+      run.creatable.push({ rowIndex, data: result.data });
     }
 
-    if (sheetId !== 'productos') {
-      return okBarcodes.length;
+    return run;
+  }
+
+  /**
+   * What the create services would refuse for reasons the file cannot show,
+   * read once per sheet: barcodes already in the organization (the handler
+   * only seeds SKUs), emails registered in any organization, and ADMIN users
+   * asked for by someone who is not the primary owner.
+   */
+  private async loadCreationRefusals(
+    owner: ImportOwner,
+    sheetId: SheetId,
+    rows: ParsedFileRow[],
+  ): Promise<(data: Record<string, unknown>) => Error | undefined> {
+    if (sheetId === 'productos') {
+      const barcodes = new Set<string>();
+      for (const row of rows) {
+        const parsed = parseProductRow(
+          mapRawRow(sheetId, row.rawData),
+          row.rowIndex,
+        );
+        if (parsed.kind === 'ok' && parsed.data.barcode) {
+          barcodes.add(parsed.data.barcode);
+        }
+      }
+      if (barcodes.size === 0) return () => undefined;
+
+      const products = await this.prisma.product.findMany({
+        where: {
+          organizationId: owner.organizationId,
+          barcode: { in: [...barcodes] },
+        },
+        select: { barcode: true },
+      });
+      const taken = new Set(products.map((product) => product.barcode));
+      return (data) =>
+        taken.has(data.barcode as string)
+          ? new ConflictException('Barcode already exists')
+          : undefined;
     }
 
-    const sheetBarcodes = [...new Set(okBarcodes.filter(Boolean))];
-    if (sheetBarcodes.length === 0) {
-      return okBarcodes.length;
+    if (sheetId === 'usuarios') {
+      const mapped = rows.map((row) => mapRawRow(sheetId, row.rawData));
+      // Not scoped by organization: a user's email is unique platform-wide.
+      const users = await this.prisma.user.findMany({
+        where: {
+          email: { in: mapped.map((row) => normalizeText(row.email)) },
+        },
+        select: { email: true },
+      });
+      const taken = new Set(users.map((user) => user.email));
+      // UsersService decides at creation; this only foretells its answer.
+      const mayCreateAdmins =
+        owner.callerRole === 'SUPER_ADMIN' ||
+        (
+          await this.prisma.organizationUser.findFirst({
+            where: {
+              userId: owner.userId,
+              organizationId: owner.organizationId,
+            },
+            select: { isPrimaryOwner: true },
+          })
+        )?.isPrimaryOwner === true;
+
+      return (data) => {
+        if (data.role === OrgRole.ADMIN && !mayCreateAdmins) {
+          return new ForbiddenException();
+        }
+        return taken.has(data.email as string)
+          ? new ConflictException('User already exists')
+          : undefined;
+      };
     }
 
-    const existing = await this.prisma.product.findMany({
-      where: {
-        organizationId: ctx.organizationId,
-        barcode: { in: sheetBarcodes },
-      },
-      select: { barcode: true },
-    });
-    const existingBarcodes = new Set(
-      existing
-        .map((product) => normalizeLookupKey(product.barcode ?? ''))
-        .filter(Boolean),
+    return () => undefined;
+  }
+
+  private async previewSheet(
+    job: MultiSheetJob,
+    sheetId: SheetId,
+  ): Promise<ImportPreviewSheetDto> {
+    const parsed = job.parsedSheets.find((item) => item.sheetId === sheetId)!;
+    const handler = job.handlers.get(sheetId)!;
+    const detection = handler.detectColumns(parsed.headers);
+    const disabledFields = await this.loadDisabledFields(
+      sheetId,
+      job.organizationId,
     );
-    return okBarcodes.filter(
-      (barcode) =>
-        !barcode || !existingBarcodes.has(normalizeLookupKey(barcode)),
-    ).length;
+    // Its own collector: the job's one is filled by what really happens.
+    const notices = new SheetNotices(sheetId, parsed.headers, disabledFields);
+    const sheet = {
+      sheetId,
+      totalRows: parsed.rows.length,
+      missingRequiredFields: detection.missingRequiredFields,
+      columns: describeColumns(sheetId, parsed.headers).map(
+        ({ header, field }) => ({
+          header,
+          field: field && disabledFields?.has(field) ? null : field,
+        }),
+      ),
+    };
+    const rejected = (rejectionMessage: string) => ({
+      ...sheet,
+      willCreate: 0,
+      errorCount: 0,
+      rejected: true,
+      rejectionMessage,
+      notices: notices.toNotices(),
+      errors: [],
+      sample: [],
+    });
+
+    const rejection = this.findSheetRejection(
+      job.callerRole,
+      sheetId,
+      detection,
+    );
+    if (rejection) {
+      return rejected(rejection.message);
+    }
+
+    const existingKeys = await this.loadExistingKeys(
+      sheetId,
+      job.organizationId,
+    );
+    const run = await this.dryRunSheet(
+      job,
+      sheetId,
+      parsed.rows,
+      existingKeys,
+      disabledFields,
+    );
+    const overLimit = await this.findPlanOverflow(
+      sheetId,
+      job.organizationId,
+      () => Promise.resolve(run.creatable.length),
+    );
+    if (overLimit) {
+      return rejected(
+        `Supera el límite del plan: la cuenta tiene ${overLimit.current} de ${overLimit.limit} y esta hoja crearía ${overLimit.creating} más.`,
+      );
+    }
+
+    const ctx: SheetRowContext = {
+      ...this.rowContext(job, existingKeys),
+      onCategoryChange: (change, name) => notices.addCategory(change, name),
+    };
+    const planned = await handler.planCreation?.(run.attempted, ctx);
+    const categories = new Map(
+      run.attempted.map((data, index) => [data, planned?.[index]?.category]),
+    );
+    for (const { rowIndex, data } of run.creatable) {
+      notices.addRow(rowIndex, data, categories.get(data));
+    }
+
+    return {
+      ...sheet,
+      willCreate: run.creatable.length,
+      errorCount: run.errors.length,
+      rejected: false,
+      notices: notices.toNotices(),
+      errors: run.errors
+        .slice(0, MAX_PREVIEW_ERRORS)
+        .map(({ rowIndex, errorCode, message, field }) => ({
+          row: rowIndex,
+          code: errorCode,
+          message,
+          ...(field ? { field } : {}),
+        })),
+      sample: run.creatable
+        .slice(0, PREVIEW_SAMPLE_ROWS)
+        .map(({ rowIndex, data }) => ({
+          row: rowIndex,
+          values: this.sampleValues(handler, {
+            ...data,
+            ...(categories.get(data)
+              ? { category: categories.get(data)!.name }
+              : {}),
+          }),
+        })),
+    };
+  }
+
+  /** The fields of a row as they will be saved, never its password. */
+  private sampleValues(
+    handler: ImportSheetHandler,
+    data: Record<string, unknown>,
+  ): Record<string, string> {
+    const values: Record<string, string> = {};
+    for (const field of handler.editableFields) {
+      const value = data[field];
+      if (field === 'password' || value === undefined || value === '') {
+        continue;
+      }
+      values[field] =
+        typeof value === 'boolean' ? (value ? 'Sí' : 'No') : String(value);
+    }
+    return values;
   }
 
   /**
@@ -697,6 +1036,36 @@ export class MultiSheetImportService implements OnModuleDestroy {
       : undefined;
   }
 
+  private rowContext(
+    owner: ImportOwner,
+    existingKeys: Set<string>,
+    disabledFields?: ReadonlySet<string>,
+  ): SheetRowContext {
+    return {
+      organizationId: owner.organizationId,
+      userId: owner.userId,
+      actorRole: owner.callerRole,
+      prisma: this.prisma,
+      planLimits: this.planLimits,
+      existingKeys,
+      disabledFields,
+    };
+  }
+
+  /** The context of a real run, which also collects what it changes. */
+  private sheetContext(
+    job: MultiSheetJob,
+    sheet: SheetJobState,
+    existingKeys: Set<string>,
+    disabledFields?: ReadonlySet<string>,
+  ): SheetRowContext {
+    return {
+      ...this.rowContext(job, existingKeys, disabledFields),
+      onCategoryChange: (change, name) =>
+        sheet.notices.addCategory(change, name),
+    };
+  }
+
   private async processRow(
     job: MultiSheetJob,
     sheet: SheetJobState,
@@ -706,12 +1075,13 @@ export class MultiSheetImportService implements OnModuleDestroy {
   ) {
     const result = handler.validateRow(row, ctx);
     if (!result.ok) {
-      this.addRowError(job, sheet, handler, row, result.error);
+      this.addRowError(job, sheet, handler, row, result.error, ctx);
       return;
     }
 
     try {
-      await handler.createRow(result.data, ctx);
+      const outcome = await handler.createRow(result.data, ctx);
+      sheet.notices.addRow(row.rowIndex, result.data, outcome?.category);
       job.importedCount += 1;
       sheet.imported += 1;
       this.addEvent(
@@ -731,7 +1101,7 @@ export class MultiSheetImportService implements OnModuleDestroy {
       );
       handler.releaseRow?.(result.data);
       const mapped = this.mapCreationError(error, row.rowIndex, result.data);
-      this.addRowError(job, sheet, handler, row, mapped);
+      this.addRowError(job, sheet, handler, row, mapped, ctx);
     }
   }
 
@@ -741,6 +1111,7 @@ export class MultiSheetImportService implements OnModuleDestroy {
     handler: ImportSheetHandler,
     row: ParsedFileRow,
     error: RowError,
+    { disabledFields }: SheetRowContext,
   ) {
     sheet.errors += 1;
     job.errorCount += 1;
@@ -751,7 +1122,9 @@ export class MultiSheetImportService implements OnModuleDestroy {
       message: error.message,
       field: error.field,
       mappedData: error.mappedData,
-      editableFields: handler.editableFields,
+      editableFields: handler.editableFields.filter(
+        (field) => !disabledFields?.has(field),
+      ),
       retried: false,
     };
     sheet.rowErrors.push(importRowError);
@@ -830,7 +1203,8 @@ export class MultiSheetImportService implements OnModuleDestroy {
           mappedData,
         };
       }
-      if (message.includes('email')) {
+      // `UsersService` words an email of another organization this way.
+      if (message.includes('email') || message === 'user already exists') {
         return {
           errorCode: 'DUPLICATE_EMAIL',
           message: 'Ya existe un usuario con ese correo',
@@ -879,7 +1253,11 @@ export class MultiSheetImportService implements OnModuleDestroy {
       importedCount: job.importedCount,
       skippedCount: job.skippedCount,
       errorCount: job.errorCount,
-      warningCount: job.warningCount,
+      warningCount: job.sheets.reduce(
+        (sum, sheet) => sum + sheet.notices.assumedRows,
+        0,
+      ),
+      ignoredSheets: job.ignoredSheets,
       sheets: job.sheets.map((sheet) => ({
         sheetId: sheet.sheetId,
         status: sheet.status,
@@ -888,7 +1266,8 @@ export class MultiSheetImportService implements OnModuleDestroy {
         imported: sheet.imported,
         skipped: sheet.skipped,
         errors: sheet.errors,
-        warnings: sheet.warnings,
+        warnings: sheet.notices.assumedRows,
+        notices: sheet.notices.toNotices(),
         missingRequiredFields: sheet.missingRequiredFields,
         planLimitRejected: sheet.planLimitRejected,
         planLimitMessage: sheet.planLimitMessage,
@@ -948,25 +1327,27 @@ export class MultiSheetImportService implements OnModuleDestroy {
   private getJobOrThrow(jobId: string, userId: string) {
     const job = this.jobs.get(jobId);
     if (!job) {
-      throw new NotFoundException('No se encontró la importación solicitada');
+      throw new NotFoundException(JOB_NOT_FOUND_MESSAGE);
     }
     if (job.userId !== userId) {
       // Same response as a nonexistent job: a foreign id must not confirm
       // existence (url-identifier-policy §5).
-      throw new NotFoundException('No se encontró la importación solicitada');
+      throw new NotFoundException(JOB_NOT_FOUND_MESSAGE);
     }
     return job;
   }
 
   private cleanupExpiredJobs() {
-    const now = Date.now();
     for (const [jobId, job] of this.jobs.entries()) {
-      const referenceTime =
-        job.completedAt?.getTime() ?? job.startedAt.getTime();
-      if (now - referenceTime > JOB_TTL_MS) {
+      if (this.isExpired(job)) {
         this.jobs.delete(jobId);
       }
     }
+  }
+
+  private isExpired(job: MultiSheetJob): boolean {
+    const referenceTime = job.completedAt?.getTime() ?? job.startedAt.getTime();
+    return Date.now() - referenceTime > JOB_TTL_MS;
   }
 
   private async loadExistingKeys(
@@ -1047,17 +1428,21 @@ export class MultiSheetImportService implements OnModuleDestroy {
     const sheets: ParsedWorkbookSheet[] = [];
 
     for (const worksheet of workbook.worksheets) {
+      const sheetId = this.resolveSheetId(worksheet.name);
       // Blank sheets (Excel's own `Hoja2`) are not part of the import.
       const parsed = isBlankWorksheet(worksheet)
         ? null
-        : readWorksheet(worksheet);
+        : readWorksheet(
+            worksheet,
+            sheetId === 'usuarios' ? nameUserColumn : undefined,
+          );
       if (!parsed) {
         continue;
       }
 
       sheets.push({
         name: worksheet.name,
-        sheetId: this.resolveSheetId(worksheet.name),
+        sheetId,
         ...parsed,
       });
     }

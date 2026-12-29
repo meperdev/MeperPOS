@@ -11,6 +11,8 @@ describe('ImportsController', () => {
   };
   const multiSheetImportServiceMock = {
     startFullImport: jest.fn(),
+    startPreview: jest.fn(),
+    confirmImport: jest.fn(),
     getImportStatus: jest.fn(),
     retryImportRow: jest.fn(),
   };
@@ -43,6 +45,8 @@ describe('ImportsController', () => {
     'startProductsImport',
     'downloadFullTemplate',
     'startFullImport',
+    'previewFullImport',
+    'confirmImport',
     'getImportStatus',
     'retryImportRow',
   ] as const)('restricts %s to ADMIN', (route) => {
@@ -82,6 +86,32 @@ describe('ImportsController', () => {
         'org-1',
         OrgRole.CASHIER,
         'request-full-1',
+      );
+    });
+  });
+
+  describe('preview and confirm endpoints', () => {
+    it('previews with the JWT user, organization and role', async () => {
+      const file = { originalname: 'a.xlsx' } as Express.Multer.File;
+      await controller.previewFullImport(file, cashierUser, {
+        requestId: 'request-preview-1',
+      } as never);
+      expect(multiSheetImportServiceMock.startPreview).toHaveBeenCalledWith(
+        file,
+        'cashier-1',
+        'org-1',
+        OrgRole.CASHIER,
+        'request-preview-1',
+      );
+    });
+
+    it('confirms with the JWT user, organization and role', () => {
+      controller.confirmImport('job-1', cashierUser);
+      expect(multiSheetImportServiceMock.confirmImport).toHaveBeenCalledWith(
+        'job-1',
+        'cashier-1',
+        'org-1',
+        OrgRole.CASHIER,
       );
     });
   });
