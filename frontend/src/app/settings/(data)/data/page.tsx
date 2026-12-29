@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { isAxiosError } from "axios";
+import { ImportPhotos } from "@/components/imports/ImportPhotos";
 import { ImportPreviewReview } from "@/components/imports/ImportPreviewReview";
 import { ignoredSheetsMessage } from "@/components/imports/labels";
 import { ImportUpload } from "@/components/imports/ImportUpload";
@@ -178,6 +179,7 @@ export default function ImportDataSettingsPage() {
     statusQuery,
     startData,
     retryRow,
+    retryImages,
     downloadTemplate,
     reset,
   } = useFullImport();
@@ -261,6 +263,15 @@ export default function ImportDataSettingsPage() {
     } catch (error) {
       toast.error(getApiErrorMessage(error, "No se pudo reintentar la fila"));
     }
+  };
+
+  const handleRetryImages = () => {
+    retryImages.mutate(undefined, {
+      onError: (error) => {
+        toast.error(getApiErrorMessage(error, "No se pudieron reintentar las fotos"));
+        void statusQuery.refetch();
+      },
+    });
   };
 
   const handleReset = () => {
@@ -408,6 +419,13 @@ export default function ImportDataSettingsPage() {
               <ImportSheetProgress
                 sheets={status?.sheets ?? []}
                 isLoading={statusQuery.isLoading && hasStarted}
+                photos={
+                  <ImportPhotos
+                    images={status?.images ?? null}
+                    retrying={retryImages.isPending}
+                    onRetry={handleRetryImages}
+                  />
+                }
               />
 
               <ImportSheetErrors

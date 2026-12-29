@@ -4,7 +4,12 @@ import { Select } from "@/components/ui/Select";
 import { ImportExistingChanges } from "./ImportExistingChanges";
 import { RowErrors } from "./ImportPreviewSheetCard";
 import { plannedUpdate } from "./existing";
-import type { ImportExisting, ImportProductChoice, ImportStockChoice } from "@/types";
+import type {
+  ImportExisting,
+  ImportImageChoice,
+  ImportProductChoice,
+  ImportStockChoice,
+} from "@/types";
 
 const count = (value: number) => value.toLocaleString("es-CO");
 
@@ -84,6 +89,52 @@ export function ChoiceGroup<T extends string>({
   );
 }
 
+const IMAGE_OPTIONS: Option<ImportImageChoice>[] = [
+  { value: "missing", label: "Solo las que faltan", help: "La foto que ya tienen se queda." },
+  {
+    value: "replace",
+    label: "Reemplazar las que ya tienen",
+    help: "La foto del archivo sustituye a la anterior.",
+  },
+];
+
+/** Which of the existing products get the photo of the file. */
+function ExistingPhotos({ existing, choice, onChange }: ImportExistingProductsProps) {
+  const { total, alreadyHave } = existing.withImage;
+  if (total === 0) return null;
+  const brings =
+    total === 1
+      ? "1 producto que ya existe trae foto en el archivo"
+      : `${count(total)} productos que ya existen traen foto en el archivo`;
+  const have =
+    alreadyHave === 0
+      ? ""
+      : `; ${count(alreadyHave)} ya ${alreadyHave === 1 ? "tiene" : "tienen"} una`;
+
+  return (
+    <div className="space-y-1.5">
+      <p className="text-sm tabular-nums text-foreground">
+        {brings}
+        {have}.
+      </p>
+      {choice.existing === "skip" ? (
+        <p className="text-[13px] text-muted-foreground">
+          Sus fotos solo se cargan si los actualizas.
+        </p>
+      ) : (
+        alreadyHave > 0 && (
+          <ChoiceGroup
+            legend="Fotos de los productos que ya existen"
+            value={choice.images ?? "missing"}
+            options={IMAGE_OPTIONS}
+            onChange={(images) => onChange({ ...choice, images })}
+          />
+        )
+      )}
+    </div>
+  );
+}
+
 interface ImportExistingProductsProps {
   existing: ImportExisting;
   choice: ImportProductChoice;
@@ -110,6 +161,8 @@ export function ImportExistingProducts({ existing, choice, onChange }: ImportExi
         options={EXISTING_OPTIONS}
         onChange={(value) => onChange({ ...choice, existing: value })}
       />
+
+      <ExistingPhotos existing={existing} choice={choice} onChange={onChange} />
 
       {choice.existing === "update" && (
         <>

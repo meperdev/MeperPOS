@@ -137,6 +137,9 @@ export function useImport<TMode extends ImportMode = "products">(
       if (status === "PARSING" || status === "PROCESSING") {
         return 2000;
       }
+      // The photos run after the rows.
+      const data = query.state.data;
+      if (data && "sheets" in data && data.images?.status === "RUNNING") return 2000;
 
       return false;
     },
@@ -155,11 +158,23 @@ export function useImport<TMode extends ImportMode = "products">(
         ? (products?.imported ?? 0) + (products?.updated ?? 0)
         : status.importedCount
       : 0;
+  const images = status && "sheets" in status ? status.images : null;
+  const savedPhotos = images?.status === "COMPLETED" ? images.saved : 0;
   useEffect(() => {
-    if (writtenProducts > 0) {
+    if (writtenProducts > 0 || savedPhotos > 0) {
       invalidateAfterWrite(queryClient, { queryKey: ["products"] });
     }
-  }, [queryClient, jobId, writtenProducts]);
+  }, [queryClient, jobId, writtenProducts, savedPhotos]);
+
+  // Retries answer with the status of the job.
+  const showStatus = (
+    data: ImportJobStatus | ImportFullJobStatus,
+    started: number | undefined,
+  ) => {
+    if (!jobId || started !== generation.current) return;
+    void queryClient.cancelQueries({ queryKey: statusQueryKey });
+    queryClient.setQueryData(statusQueryKey, data);
+  };
 
   const retryRow = useMutation({
     mutationKey: ["imports", mode, "retry-row"],
@@ -176,11 +191,17 @@ export function useImport<TMode extends ImportMode = "products">(
         )
         .then((res) => res.data);
     },
-    onSuccess: (data, _payload, started) => {
-      if (!jobId || started !== generation.current) return;
-      void queryClient.cancelQueries({ queryKey: statusQueryKey });
-      queryClient.setQueryData(statusQueryKey, data);
-    },
+    onSuccess: (data, _payload, started) => showStatus(data, started),
+  });
+
+  const retryImages = useMutation({
+    mutationKey: ["imports", mode, "retry-images"],
+    onMutate: () => generation.current,
+    mutationFn: () =>
+      api
+        .post<ImportFullJobStatus>(`/imports/${jobId}/retry-images`)
+        .then((res) => res.data),
+    onSuccess: (data, _variables, started) => showStatus(data, started),
   });
 
   const downloadTemplate = useMutation({
@@ -204,6 +225,7 @@ export function useImport<TMode extends ImportMode = "products">(
     previewImport.reset();
     confirmImport.reset();
     retryRow.reset();
+    retryImages.reset();
 
     // reset() detaches the observers but retains files and row data in memory.
     const mutations = queryClient.getMutationCache();
@@ -227,6 +249,7 @@ export function useImport<TMode extends ImportMode = "products">(
       TMode extends "full" ? ImportFullJobStatus : ImportJobStatus
     >,
     retryRow,
+    retryImages,
     downloadTemplate,
     reset,
   };

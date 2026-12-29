@@ -125,6 +125,7 @@ function makeImportResult(status: ImportFullJobStatus | undefined) {
     statusQuery: { data: status, isLoading: false },
     startData: status ? { jobId: status.jobId, totalRows: status.totalRows, detectedColumns: [], columnMapping: {} } : null,
     retryRow: { mutateAsync: vi.fn().mockResolvedValue(status), isPending: false },
+    retryImages: { mutate: vi.fn(), isPending: false },
     downloadTemplate: { mutateAsync: vi.fn().mockResolvedValue(undefined), isPending: false },
     reset: vi.fn(),
   };

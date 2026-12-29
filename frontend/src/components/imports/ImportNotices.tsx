@@ -8,6 +8,7 @@ export const IGNORED_CODES = new Set<ImportNoticeCode>([
   "DUPLICATE_COLUMNS",
   "DISABLED_COLUMNS",
   "NOT_UPDATED_FIELDS",
+  "INVALID_IMAGE_URL",
 ]);
 
 function affectedRows({ rows, count }: ImportNotice): string {

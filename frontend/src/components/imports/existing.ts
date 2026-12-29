@@ -22,13 +22,14 @@ export function initialChoice(preview: ImportPreview): ImportProductChoice {
 }
 
 /** The body of the confirm; none when what exists stays as it is. */
-export function confirmBody({ existing, stock, locationId }: ImportProductChoice) {
+export function confirmBody({ existing, stock, locationId, images }: ImportProductChoice) {
   if (existing === "skip") return undefined;
   return {
     products: {
       existing,
       stock,
       ...(stock !== "keep" && locationId ? { locationId } : {}),
+      ...(images === "replace" ? { images } : {}),
     },
   };
 }
@@ -53,4 +54,14 @@ export function plannedUpdate(
       )
     : existing.willUpdate[choice.stock];
   return { count, upTo };
+}
+
+/** How many existing products the choice would give the photo of the file. */
+export function plannedPhotos(
+  existing: ImportExisting | null,
+  { existing: choice, images }: ImportProductChoice,
+): number {
+  if (!existing || choice === "skip") return 0;
+  const { total, alreadyHave } = existing.withImage;
+  return images === "replace" ? total : total - alreadyHave;
 }

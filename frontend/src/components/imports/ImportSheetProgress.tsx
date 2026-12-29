@@ -72,11 +72,14 @@ export function ExistingCounts({
 interface ImportSheetProgressProps {
   sheets: ImportSheetStatus[];
   isLoading?: boolean;
+  /** The photos of the productos sheet, which have their own progress. */
+  photos?: React.ReactNode;
 }
 
 export function ImportSheetProgress({
   sheets,
   isLoading = false,
+  photos,
 }: ImportSheetProgressProps) {
   if (isLoading && sheets.length === 0) {
     return (
@@ -161,6 +164,8 @@ export function ImportSheetProgress({
             </div>
 
             <ImportNotices notices={sheet.notices} />
+
+            {sheet.sheetId === "productos" && photos}
           </div>
         );
       })}
