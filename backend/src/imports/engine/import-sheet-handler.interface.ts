@@ -1,4 +1,4 @@
-import type { OrgRole } from '@prisma/client';
+import type { Category, OrgRole } from '@prisma/client';
 import type { SheetColumnDetectionResult } from '../helpers/column-detector';
 import type { PrismaService } from '../../prisma/prisma.service';
 import type { PlanLimitService } from '../../plan-limits/plan-limits.service';
@@ -64,6 +64,14 @@ export interface ImportSheetStatus {
   rowErrors?: Array<Record<string, unknown>>;
 }
 
+/** What creating a row does to the category it names. */
+export type CategoryChange = 'CATEGORY_CREATED' | 'CATEGORY_REACTIVATED';
+
+/** What a created row ended up with, beyond what the file says. */
+export interface RowOutcome {
+  category?: Category;
+}
+
 /** Runtime context handed to a handler while processing a sheet row. */
 export interface SheetRowContext {
   organizationId: string;
@@ -73,6 +81,9 @@ export interface SheetRowContext {
   prisma: PrismaService;
   planLimits: PlanLimitService;
   existingKeys: Set<string>;
+  /** Fields of a business module that is turned off: never read nor written. */
+  disabledFields?: ReadonlySet<string>;
+  onCategoryChange?: (change: CategoryChange, name: string) => void;
 }
 
 /** Result of {@link ImportSheetHandler.validateRow}. */
@@ -90,7 +101,15 @@ export interface ImportSheetHandler {
   editableFields: string[];
   detectColumns(headers: string[]): SheetColumnDetectionResult;
   validateRow(row: ParsedFileRow, ctx: SheetRowContext): ValidationResult;
-  createRow(data: Record<string, unknown>, ctx: SheetRowContext): Promise<void>;
+  createRow(
+    data: Record<string, unknown>,
+    ctx: SheetRowContext,
+  ): Promise<RowOutcome | void>;
+  /** What `createRow` would do for these rows, in order, without writing. */
+  planCreation?(
+    rows: Record<string, unknown>[],
+    ctx: SheetRowContext,
+  ): Promise<RowOutcome[]>;
   /** Frees the keys a validated row reserved, when it was not created. */
   releaseRow?(data: Record<string, unknown>): void;
 }

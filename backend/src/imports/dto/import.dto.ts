@@ -90,7 +90,7 @@ export class ImportRowErrorDto {
   @MaxLength(64)
   code: string;
 
-  @ApiProperty({ example: 'Precio de venta invalido' })
+  @ApiProperty({ example: 'Precio de venta inválido' })
   @IsString()
   @MaxLength(1000)
   message: string;
@@ -169,7 +169,7 @@ export class ImportSheetStatusDto {
   @IsBoolean()
   planLimitRejected?: boolean;
 
-  @ApiPropertyOptional({ example: 'Supera el limite del plan' })
+  @ApiPropertyOptional({ example: 'Supera el límite del plan' })
   @IsOptional()
   @IsString()
   @MaxLength(500)
@@ -183,7 +183,7 @@ export class ImportSheetStatusDto {
   @IsBoolean()
   roleRejected?: boolean;
 
-  @ApiPropertyOptional({ example: 'La hoja usuarios requiere rol ADMIN' })
+  @ApiPropertyOptional({ example: 'Solo un administrador puede importar la hoja Usuarios' })
   @IsOptional()
   @IsString()
   @MaxLength(500)

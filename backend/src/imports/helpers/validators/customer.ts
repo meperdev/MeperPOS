@@ -4,6 +4,7 @@ import {
   normalizeLookupKey,
   normalizeText,
 } from '../row-validator';
+import { lookupLabel, valueLabels } from '../labels';
 
 /** Recognized customer segments (mirrors the `CustomerSegment` Prisma enum). */
 export const CUSTOMER_SEGMENTS = [
@@ -14,6 +15,13 @@ export const CUSTOMER_SEGMENTS = [
 ] as const;
 
 export type CustomerSegment = (typeof CUSTOMER_SEGMENTS)[number];
+
+const SEGMENT_LABELS = valueLabels<CustomerSegment>({
+  VIP: [],
+  FREQUENT: ['Frecuente'],
+  OCCASIONAL: ['Ocasional'],
+  INACTIVE: ['Inactivo'],
+});
 
 /** Segment applied when a row does not specify one. */
 export const DEFAULT_CUSTOMER_SEGMENT: CustomerSegment = 'OCCASIONAL';
@@ -26,6 +34,9 @@ export interface CustomerImportData {
   segment: CustomerSegment;
   email?: string;
   phone?: string;
+  address?: string;
+  referencia?: string;
+  placaMoto?: string;
 }
 
 export type CustomerValidationResult =
@@ -53,6 +64,10 @@ export function validateCustomerRow(
   const documentNumber = normalizeText(mapped.documentNumber);
   const email = normalizeText(mapped.email) || undefined;
   const phone = normalizeText(mapped.phone) || undefined;
+  const address = normalizeText(mapped.address) || undefined;
+  const referencia = normalizeText(mapped.referencia) || undefined;
+  const placaMoto = normalizeText(mapped.placaMoto) || undefined;
+  const rawSegment = normalizeText(mapped.segment);
 
   const mappedData: Record<string, unknown> = {
     name,
@@ -60,6 +75,10 @@ export function validateCustomerRow(
     documentNumber,
     email,
     phone,
+    address,
+    referencia,
+    placaMoto,
+    segment: rawSegment,
   };
 
   if (!name) {
@@ -79,7 +98,7 @@ export function validateCustomerRow(
       ok: false,
       error: {
         errorCode: 'EMPTY_DOCUMENT',
-        message: 'Numero de documento requerido',
+        message: 'Número de documento requerido',
         field: 'documentNumber',
         mappedData,
       },
@@ -104,24 +123,23 @@ export function validateCustomerRow(
       ok: false,
       error: {
         errorCode: 'DUPLICATE_DOCUMENT',
-        message: 'Ya existe un cliente con ese numero de documento',
+        message: 'Ya existe un cliente con ese número de documento',
         field: 'documentNumber',
         mappedData,
       },
     };
   }
 
-  const rawSegment = normalizeText(mapped.segment);
-  const segment = (
-    rawSegment ? rawSegment.toUpperCase() : DEFAULT_CUSTOMER_SEGMENT
-  ) as CustomerSegment;
+  const segment = rawSegment
+    ? lookupLabel(SEGMENT_LABELS, rawSegment)
+    : DEFAULT_CUSTOMER_SEGMENT;
 
-  if (!CUSTOMER_SEGMENTS.includes(segment)) {
+  if (!segment) {
     return {
       ok: false,
       error: {
         errorCode: 'INVALID_SEGMENT',
-        message: 'Segmento de cliente invalido',
+        message: 'Segmento de cliente inválido',
         field: 'segment',
         mappedData: { ...mappedData },
       },
@@ -137,6 +155,9 @@ export function validateCustomerRow(
       segment,
       ...(email ? { email } : {}),
       ...(phone ? { phone } : {}),
+      ...(address ? { address } : {}),
+      ...(referencia ? { referencia } : {}),
+      ...(placaMoto ? { placaMoto } : {}),
     },
   };
 }

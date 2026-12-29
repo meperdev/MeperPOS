@@ -17,8 +17,9 @@ import { ProductsService } from '../products/products.service';
 import { CustomersService } from '../customers/customers.service';
 import { SuppliersService } from '../suppliers/suppliers.service';
 import { UsersService } from '../users/users.service';
+import { BusinessModulesService } from '../business-modules/business-modules.service';
 import { normalizeHeader } from './helpers/column-detector';
-import { readWorksheet } from './helpers/worksheet-reader';
+import { isBlankWorksheet, readWorksheet } from './helpers/worksheet-reader';
 import { normalizeLookupKey } from './helpers/row-validator';
 import { SheetRegistry } from './engine/sheet-registry';
 import { ProductHandler } from './engine/handlers/product.handler';
@@ -129,6 +130,9 @@ const MAX_FILE_ROWS = 5000;
 const JOB_TTL_MS = 30 * 60 * 1000;
 const MAX_RECENT_EVENTS = 10;
 
+/** What a clientes sheet leaves out when the vehicles module is off. */
+const VEHICLE_FIELDS: ReadonlySet<string> = new Set(['placaMoto']);
+
 @Injectable()
 export class MultiSheetImportService implements OnModuleDestroy {
   private readonly jobs = new Map<string, MultiSheetJob>();
@@ -141,6 +145,7 @@ export class MultiSheetImportService implements OnModuleDestroy {
     private readonly customersService: CustomersService,
     private readonly suppliersService: SuppliersService,
     private readonly usersService: UsersService,
+    private readonly modules: BusinessModulesService,
   ) {
     this.cleanupInterval = setInterval(
       () => this.cleanupExpiredJobs(),
@@ -215,7 +220,7 @@ export class MultiSheetImportService implements OnModuleDestroy {
     );
     if (overLimit) {
       throw new BadRequestException(
-        `La hoja ${overLimit.name} supera el maximo permitido de ${MAX_FILE_ROWS} filas`,
+        `La hoja ${overLimit.name} supera el máximo permitido de ${MAX_FILE_ROWS} filas`,
       );
     }
 
@@ -257,13 +262,15 @@ export class MultiSheetImportService implements OnModuleDestroy {
     // lower-privileged caller must not reach it through a retry either
     // (e.g. after a demotion between the import and the retry).
     if (dto.sheetId === 'usuarios' && !this.canImportUsersSheet(callerRole)) {
-      throw new ForbiddenException('La hoja usuarios requiere rol ADMIN');
+      throw new ForbiddenException(
+        'Solo un administrador puede importar la hoja Usuarios',
+      );
     }
 
     const job = this.getJobOrThrow(jobId, userId);
     const sheet = job.sheets.find((item) => item.sheetId === dto.sheetId);
     if (!sheet) {
-      throw new NotFoundException('No se encontro la hoja indicada');
+      throw new NotFoundException('No se encontró la hoja indicada');
     }
 
     const unresolved = sheet.rowErrors.find(
@@ -273,14 +280,14 @@ export class MultiSheetImportService implements OnModuleDestroy {
     );
     if (!unresolved) {
       throw new NotFoundException(
-        'No se encontro un error pendiente para la fila indicada',
+        'No se encontró un error pendiente para la fila indicada',
       );
     }
 
     const handler = job.handlers.get(dto.sheetId);
     if (!handler) {
       throw new NotFoundException(
-        'No se encontro el manejador para la hoja indicada',
+        'No se encontró el manejador para la hoja indicada',
       );
     }
 
@@ -308,6 +315,10 @@ export class MultiSheetImportService implements OnModuleDestroy {
       prisma: this.prisma,
       planLimits: this.planLimits,
       existingKeys,
+      disabledFields: await this.loadDisabledFields(
+        dto.sheetId,
+        job.organizationId,
+      ),
     };
 
     const result = handler.validateRow(row, ctx);
@@ -332,10 +343,10 @@ export class MultiSheetImportService implements OnModuleDestroy {
         handler.releaseRow?.(result.data);
         this.applyRetryFailure(unresolved, {
           errorCode: 'PLAN_LIMIT_EXCEEDED',
-          message: 'Supera el limite del plan',
+          message: 'Supera el límite del plan',
           mappedData: result.data,
         });
-        this.addEvent(job, 'ERROR', 'Supera el limite del plan', dto.rowIndex);
+        this.addEvent(job, 'ERROR', 'Supera el límite del plan', dto.rowIndex);
         return this.buildStatusResponse(job);
       }
     }
@@ -491,7 +502,8 @@ export class MultiSheetImportService implements OnModuleDestroy {
     if (sheetId === 'usuarios' && !this.canImportUsersSheet(job.callerRole)) {
       sheet.status = 'REJECTED';
       sheet.roleRejected = true;
-      sheet.roleRejectedMessage = 'La hoja usuarios requiere rol ADMIN';
+      sheet.roleRejectedMessage =
+        'Solo un administrador puede importar la hoja Usuarios';
       this.addEvent(
         job,
         'WARNING',
@@ -556,11 +568,11 @@ export class MultiSheetImportService implements OnModuleDestroy {
         if (limitStatus.current + wouldCreate > limitStatus.limit) {
           sheet.status = 'REJECTED';
           sheet.planLimitRejected = true;
-          sheet.planLimitMessage = `Supera el limite del plan (${limitStatus.current}/${limitStatus.limit})`;
+          sheet.planLimitMessage = `Supera el límite del plan (${limitStatus.current}/${limitStatus.limit})`;
           this.addEvent(
             job,
             'WARNING',
-            `Hoja ${sheetId} rechazada por limite de plan`,
+            `Hoja ${sheetId} rechazada por límite de plan`,
             1,
           );
           return;
@@ -576,6 +588,10 @@ export class MultiSheetImportService implements OnModuleDestroy {
       prisma: this.prisma,
       planLimits: this.planLimits,
       existingKeys,
+      disabledFields: await this.loadDisabledFields(
+        sheetId,
+        job.organizationId,
+      ),
     };
 
     for (const row of parsed.rows) {
@@ -665,6 +681,20 @@ export class MultiSheetImportService implements OnModuleDestroy {
       (barcode) =>
         !barcode || !existingBarcodes.has(normalizeLookupKey(barcode)),
     ).length;
+  }
+
+  /**
+   * The plate follows the vehicles module, as POST /customers does. Read once
+   * per sheet, never per row.
+   */
+  private async loadDisabledFields(
+    sheetId: SheetId,
+    organizationId: string,
+  ): Promise<ReadonlySet<string> | undefined> {
+    return sheetId === 'clientes' &&
+      !(await this.modules.isEnabled(organizationId, 'vehicles'))
+      ? VEHICLE_FIELDS
+      : undefined;
   }
 
   private async processRow(
@@ -758,7 +788,19 @@ export class MultiSheetImportService implements OnModuleDestroy {
     if (messageText.includes('plan limit')) {
       return {
         errorCode: 'PLAN_LIMIT_EXCEEDED',
-        message: 'Supera el limite del plan',
+        message: 'Supera el límite del plan',
+        mappedData,
+      };
+    }
+    // UsersService reserves ADMIN accounts for the primary owner.
+    if (
+      error instanceof ForbiddenException &&
+      mappedData.role === OrgRole.ADMIN
+    ) {
+      return {
+        errorCode: 'FORBIDDEN_ROLE',
+        message: 'Solo el propietario puede crear administradores',
+        field: 'role',
         mappedData,
       };
     }
@@ -775,7 +817,7 @@ export class MultiSheetImportService implements OnModuleDestroy {
       if (message.includes('barcode')) {
         return {
           errorCode: 'DUPLICATE_BARCODE',
-          message: 'Codigo de barras ya existe en la base de datos',
+          message: 'Código de barras ya existe en la base de datos',
           field: 'barcode',
           mappedData,
         };
@@ -783,7 +825,7 @@ export class MultiSheetImportService implements OnModuleDestroy {
       if (message.includes('document')) {
         return {
           errorCode: 'DUPLICATE_DOCUMENT',
-          message: 'Ya existe un registro con ese numero de documento',
+          message: 'Ya existe un registro con ese número de documento',
           field: 'documentNumber',
           mappedData,
         };
@@ -906,12 +948,12 @@ export class MultiSheetImportService implements OnModuleDestroy {
   private getJobOrThrow(jobId: string, userId: string) {
     const job = this.jobs.get(jobId);
     if (!job) {
-      throw new NotFoundException('No se encontro la importacion solicitada');
+      throw new NotFoundException('No se encontró la importación solicitada');
     }
     if (job.userId !== userId) {
       // Same response as a nonexistent job: a foreign id must not confirm
       // existence (url-identifier-policy §5).
-      throw new NotFoundException('No se encontro la importacion solicitada');
+      throw new NotFoundException('No se encontró la importación solicitada');
     }
     return job;
   }
@@ -981,7 +1023,7 @@ export class MultiSheetImportService implements OnModuleDestroy {
 
   private validateIncomingFile(file: Express.Multer.File) {
     if (!file || !file.buffer) {
-      throw new BadRequestException('Archivo no recibido o invalido');
+      throw new BadRequestException('Archivo no recibido o inválido');
     }
 
     const lowerName = file.originalname.toLowerCase();
@@ -1005,12 +1047,12 @@ export class MultiSheetImportService implements OnModuleDestroy {
     const sheets: ParsedWorkbookSheet[] = [];
 
     for (const worksheet of workbook.worksheets) {
-      const parsed = readWorksheet(worksheet);
-
+      // Blank sheets (Excel's own `Hoja2`) are not part of the import.
+      const parsed = isBlankWorksheet(worksheet)
+        ? null
+        : readWorksheet(worksheet);
       if (!parsed) {
-        throw new UnprocessableEntityException(
-          'No se detectaron columnas en el archivo',
-        );
+        continue;
       }
 
       sheets.push({
@@ -1018,6 +1060,12 @@ export class MultiSheetImportService implements OnModuleDestroy {
         sheetId: this.resolveSheetId(worksheet.name),
         ...parsed,
       });
+    }
+
+    if (sheets.length === 0) {
+      throw new UnprocessableEntityException(
+        'No se detectaron columnas en el archivo',
+      );
     }
 
     return sheets;

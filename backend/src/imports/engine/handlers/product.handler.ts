@@ -1,8 +1,9 @@
 import { Injectable } from '@nestjs/common';
-import { Prisma, type Category } from '@prisma/client';
+import { Prisma, ProductType, type Category } from '@prisma/client';
 import type {
   ImportSheetHandler,
   ParsedFileRow,
+  RowOutcome,
   SheetRowContext,
   ValidationResult,
 } from '../import-sheet-handler.interface';
@@ -22,7 +23,12 @@ import {
   parseInteger,
   toTitleCase,
 } from '../../helpers/row-validator';
+import { findDtoError } from '../../helpers/dto-check';
+import { lookupLabel, valueLabels } from '../../helpers/labels';
 import { ProductsService } from '../../../products/products.service';
+import { CreateProductDto } from '../../../products/dto/product.dto';
+import { tracksStock } from '../../../products/product-type.logic';
+import { DianTaxCode } from '../../../common/utils/tax.util';
 
 /** Fields the UI exposes for inline editing of a product row. */
 export const PRODUCT_EDITABLE_FIELDS = [
@@ -36,7 +42,20 @@ export const PRODUCT_EDITABLE_FIELDS = [
   'minStock',
   'taxRate',
   'description',
+  'type',
+  'tracksStock',
+  'taxCode',
 ];
+
+const TYPE_LABELS = valueLabels<ProductType>({
+  PRODUCT: ['Producto'],
+  SERVICE: ['Servicio'],
+});
+
+const YES_NO_LABELS = valueLabels<'yes' | 'no'>({
+  yes: ['Sí', 'true', '1', 'x'],
+  no: ['false', '0'],
+});
 
 /** Normalized product import data after {@link parseProductRow}. */
 export interface ParsedProductData {
@@ -52,6 +71,10 @@ export interface ParsedProductData {
   taxRateProvided: boolean;
   description?: string;
   costInferred: boolean;
+  skuGenerated: boolean;
+  type: ProductType;
+  tracksStock: boolean;
+  taxCode?: DianTaxCode;
 }
 
 /** `7.70E+12` or `7,70E+12`: a code a spreadsheet rounded to a number. */
@@ -95,7 +118,8 @@ export function parseProductRow(
   }
 
   let sku = normalizeText(mapped.sku);
-  if (!sku) {
+  const skuGenerated = !sku;
+  if (skuGenerated) {
     sku = buildGeneratedSku(rowIndex - 1);
   }
 
@@ -108,7 +132,7 @@ export function parseProductRow(
       message:
         'El código de barras está en notación científica y perdió dígitos. Escribe el código completo en una celda con formato de texto.',
       field: 'barcode',
-      mappedData: { ...mapped, sku, name },
+      mappedData: { ...mapped },
     };
   }
 
@@ -117,20 +141,61 @@ export function parseProductRow(
     return {
       kind: 'error',
       errorCode: 'INVALID_PRICE',
-      message: 'Precio de venta invalido',
+      message: 'Precio de venta inválido',
       field: 'salePrice',
-      mappedData: { ...mapped, sku, name },
+      mappedData: { ...mapped },
     };
   }
 
-  const stock = parseInteger(mapped.stock);
+  const writtenType = normalizeText(mapped.type);
+  const type = writtenType
+    ? lookupLabel(TYPE_LABELS, writtenType)
+    : ProductType.PRODUCT;
+  if (!type) {
+    return {
+      kind: 'error',
+      errorCode: 'INVALID_FIELD',
+      message: 'Tipo de producto inválido. Usa Producto o Servicio',
+      field: 'type',
+      mappedData: { ...mapped },
+    };
+  }
+
+  const writtenTracking = normalizeText(mapped.tracksStock);
+  const tracking = writtenTracking
+    ? lookupLabel(YES_NO_LABELS, writtenTracking)
+    : 'yes';
+  if (!tracking) {
+    return {
+      kind: 'error',
+      errorCode: 'INVALID_FIELD',
+      message: '«Maneja Inventario» debe ser Sí o No',
+      field: 'tracksStock',
+      mappedData: { ...mapped },
+    };
+  }
+
+  // A service is never tracked: the same rule ProductsService applies.
+  const tracked = tracksStock({ type, tracksStock: tracking === 'yes' });
+  const stock =
+    !tracked && !normalizeText(mapped.stock) ? 0 : parseInteger(mapped.stock);
+  if (stock !== null && stock > 0 && !tracked) {
+    return {
+      kind: 'error',
+      errorCode: 'INVALID_STOCK',
+      message:
+        'Un servicio o un producto sin inventario no lleva stock. Deja la celda vacía o escribe 0',
+      field: 'stock',
+      mappedData: { ...mapped },
+    };
+  }
   if (stock === null || stock < 0) {
     return {
       kind: 'error',
       errorCode: 'INVALID_STOCK',
-      message: 'Stock invalido. Debe ser un numero entero mayor o igual a 0',
+      message: 'Stock inválido. Debe ser un número entero mayor o igual a 0',
       field: 'stock',
-      mappedData: { ...mapped, sku, name, salePrice },
+      mappedData: { ...mapped },
     };
   }
 
@@ -146,9 +211,9 @@ export function parseProductRow(
     return {
       kind: 'error',
       errorCode: 'INVALID_COST_PRICE',
-      message: 'Precio de costo invalido',
+      message: 'Precio de costo inválido',
       field: 'costPrice',
-      mappedData: { ...mapped, sku, name, salePrice, stock },
+      mappedData: { ...mapped },
     };
   }
 
@@ -162,9 +227,9 @@ export function parseProductRow(
       kind: 'error',
       errorCode: 'INVALID_MIN_STOCK',
       message:
-        'Stock minimo invalido. Debe ser un numero entero mayor o igual a 0',
+        'Stock mínimo inválido. Debe ser un número entero mayor o igual a 0',
       field: 'minStock',
-      mappedData: { ...mapped, sku, name, salePrice, stock, costPrice },
+      mappedData: { ...mapped },
     };
   }
 
@@ -178,17 +243,25 @@ export function parseProductRow(
     return {
       kind: 'error',
       errorCode: 'INVALID_TAX_RATE',
-      message: 'Impuesto invalido',
+      message: 'Impuesto inválido',
       field: 'taxRate',
-      mappedData: {
-        ...mapped,
-        sku,
-        name,
-        salePrice,
-        stock,
-        costPrice,
-        minStock,
-      },
+      mappedData: { ...mapped },
+    };
+  }
+
+  const writtenTaxCode = normalizeText(mapped.taxCode).toUpperCase();
+  const taxCode = Object.values(DianTaxCode).find(
+    (code) => code === writtenTaxCode,
+  );
+  if (writtenTaxCode && (!taxCode || taxRate === 0)) {
+    return {
+      kind: 'error',
+      errorCode: 'INVALID_FIELD',
+      message: taxCode
+        ? 'El código de impuesto necesita un impuesto mayor que 0'
+        : 'Código de impuesto inválido. Usa IVA, INC o ICA',
+      field: 'taxCode',
+      mappedData: { ...mapped },
     };
   }
 
@@ -207,7 +280,31 @@ export function parseProductRow(
       taxRateProvided,
       description: normalizeText(mapped.description) || undefined,
       costInferred,
+      skuGenerated,
+      type,
+      tracksStock: tracked,
+      taxCode,
     },
+  };
+}
+
+/** What a row sends to `ProductsService.create`, all but its category. */
+function toProductInput(data: ParsedProductData) {
+  const taxable = data.taxRateProvided && data.taxRate > 0;
+  return {
+    name: data.name,
+    sku: data.sku,
+    barcode: data.barcode,
+    description: data.description,
+    costPrice: data.costPrice,
+    salePrice: data.salePrice,
+    taxable,
+    taxRate: taxable ? data.taxRate : 0,
+    taxCode: data.taxCode,
+    type: data.type,
+    tracksStock: data.tracksStock,
+    stock: data.stock,
+    minStock: data.minStock,
   };
 }
 
@@ -274,10 +371,21 @@ export class ProductHandler implements ImportSheetHandler {
     if (barcodeKey && this.barcodeTracker.isDuplicate(barcodeKey)) {
       return this.duplicateError(
         'DUPLICATE_BARCODE',
-        'Codigo de barras duplicado',
+        'Código de barras duplicado',
         'barcode',
         data,
       );
+    }
+
+    // The category is resolved when the row is created, so it has no id yet.
+    const invalid = findDtoError(
+      CreateProductDto,
+      toProductInput(data),
+      { ...data },
+      ['categoryId'],
+    );
+    if (invalid) {
+      return { ok: false, error: invalid };
     }
 
     this.skuTracker.register(skuKey);
@@ -300,30 +408,67 @@ export class ProductHandler implements ImportSheetHandler {
   async createRow(
     data: Record<string, unknown>,
     ctx: SheetRowContext,
-  ): Promise<void> {
+  ): Promise<RowOutcome> {
     const parsed = data as unknown as ParsedProductData;
     const category = await this.resolveCategory(parsed.category, ctx);
 
-    const taxable = parsed.taxRateProvided && parsed.taxRate > 0;
-    const taxRate = taxable ? parsed.taxRate : 0;
-
     await this.productsService.create(
-      {
-        name: parsed.name,
-        sku: parsed.sku,
-        barcode: parsed.barcode,
-        description: parsed.description,
-        costPrice: parsed.costPrice,
-        salePrice: parsed.salePrice,
-        taxable,
-        taxRate,
-        stock: parsed.stock,
-        minStock: parsed.minStock,
-        categoryId: category.id,
-      },
+      { ...toProductInput(parsed), categoryId: category.id },
       ctx.userId,
       ctx.organizationId,
     );
+    return { category };
+  }
+
+  /**
+   * The category `createRow` would give each row, and what it would create or
+   * reactivate, from one read of the organization's categories.
+   */
+  async planCreation(
+    rows: Record<string, unknown>[],
+    ctx: SheetRowContext,
+  ): Promise<RowOutcome[]> {
+    const existing = await ctx.prisma.category.findMany({
+      where: { organizationId: ctx.organizationId },
+      select: {
+        id: true,
+        name: true,
+        active: true,
+        taxable: true,
+        defaultTaxRate: true,
+        defaultTaxCode: true,
+      },
+    });
+    const byName = new Map(
+      existing.map((category) => [category.name.toLowerCase(), category]),
+    );
+    const planned = new Map<string, Category>();
+
+    return rows.map((data) => {
+      const name = (data as unknown as ParsedProductData).category;
+      const cached = planned.get(normalizeCategoryName(name));
+      if (cached) return { category: cached };
+
+      const displayName = toTitleCase(name) || 'General';
+      const found =
+        byName.get(normalizeText(name).toLowerCase()) ??
+        existing.find((category) => category.name === displayName);
+      const category = (found ?? {
+        name: displayName,
+        taxable: false,
+      }) as Category;
+      // `createRow` reactivates only the category it finds by the name read.
+      if (!found) {
+        ctx.onCategoryChange?.('CATEGORY_CREATED', category.name);
+      } else if (
+        !found.active &&
+        found.name.toLowerCase() === normalizeText(name).toLowerCase()
+      ) {
+        ctx.onCategoryChange?.('CATEGORY_REACTIVATED', category.name);
+      }
+      planned.set(normalizeCategoryName(category.name), category);
+      return { category };
+    });
   }
 
   private duplicateError(
@@ -351,6 +496,18 @@ export class ProductHandler implements ImportSheetHandler {
     };
   }
 
+  private async reactivate(
+    id: string,
+    ctx: SheetRowContext,
+  ): Promise<Category> {
+    const updated = await ctx.prisma.category.update({
+      where: { id },
+      data: { active: true },
+    });
+    ctx.onCategoryChange?.('CATEGORY_REACTIVATED', updated.name);
+    return updated;
+  }
+
   private async resolveCategory(
     categoryName: string,
     ctx: SheetRowContext,
@@ -360,10 +517,7 @@ export class ProductHandler implements ImportSheetHandler {
 
     if (cached) {
       if (!cached.active) {
-        const updated = await ctx.prisma.category.update({
-          where: { id: cached.id },
-          data: { active: true },
-        });
+        const updated = await this.reactivate(cached.id, ctx);
         this.categoriesByNormalizedName.set(
           normalizeCategoryName(updated.name),
           updated,
@@ -385,10 +539,7 @@ export class ProductHandler implements ImportSheetHandler {
 
     if (existing) {
       if (!existing.active) {
-        const updated = await ctx.prisma.category.update({
-          where: { id: existing.id },
-          data: { active: true },
-        });
+        const updated = await this.reactivate(existing.id, ctx);
         this.categoriesByNormalizedName.set(
           normalizeCategoryName(updated.name),
           updated,
@@ -416,6 +567,7 @@ export class ProductHandler implements ImportSheetHandler {
         normalizeCategoryName(createdCategory.name),
         createdCategory,
       );
+      ctx.onCategoryChange?.('CATEGORY_CREATED', createdCategory.name);
       return createdCategory;
     } catch (error) {
       if (

@@ -136,8 +136,10 @@ describe('TemplateService', () => {
       expect(text).toContain('Clientes - Ejemplo: Nombre: Ejemplo; ');
       expect(text).toContain('Proveedores - Ejemplo: Nombre: Ejemplo; ');
       expect(text).toContain('Usuarios - Ejemplo: Email: ejemplo@correo.com; ');
+      // The example line leaves the password out: nothing there to copy.
+      expect(text).not.toContain('Contraseña: (');
       expect(text).toContain(
-        'Contraseña: (mínimo 10 caracteres y que no sea una contraseña común)',
+        'Usuarios - La contraseña debe tener mínimo 10 caracteres y no ser una contraseña común.',
       );
       expect(text).not.toContain('ContrasenaSegura123');
     });

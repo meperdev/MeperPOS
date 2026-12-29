@@ -12,6 +12,8 @@ import {
 } from '../../helpers/column-detector';
 import { validateSupplierRow } from '../../helpers/validators/supplier';
 import { normalizeLookupKey } from '../../helpers/row-validator';
+import { findDtoError } from '../../helpers/dto-check';
+import { CreateSupplierDto } from '../../../suppliers/dto/create-supplier.dto';
 import { SuppliersService } from '../../../suppliers/suppliers.service';
 
 const SUPPLIER_EDITABLE_FIELDS = [
@@ -55,6 +57,13 @@ export class SupplierHandler implements ImportSheetHandler {
 
     if (!result.ok) {
       return { ok: false, error: result.error };
+    }
+
+    const invalid = findDtoError(CreateSupplierDto, result.data, {
+      ...result.data,
+    });
+    if (invalid) {
+      return { ok: false, error: invalid };
     }
 
     ctx.existingKeys.add(normalizeLookupKey(result.data.documentNumber));

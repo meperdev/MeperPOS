@@ -69,7 +69,7 @@ describe('validateUserRow', () => {
     if (!result.ok) {
       expect(result.error.errorCode).toBe('INVALID_PASSWORD');
       expect(result.error.message).toBe(
-        `Password must be at least ${PASSWORD_MIN_LENGTH} characters`,
+        `La contraseña debe tener al menos ${PASSWORD_MIN_LENGTH} caracteres`,
       );
       expect(result.error.field).toBe('password');
     }
@@ -81,20 +81,28 @@ describe('validateUserRow', () => {
     expect(result.ok).toBe(false);
     if (!result.ok) {
       expect(result.error.errorCode).toBe('INVALID_PASSWORD');
-      expect(result.error.message).toBe('This password is too common');
+      expect(result.error.message).toBe(
+        'Esa contraseña es demasiado común. Elige otra.',
+      );
     }
   });
 
   it('delegates password validation to the shared policy function', () => {
-    // The policy must be the single source of truth: a password that the
-    // shared policy rejects must be rejected with its exact message.
-    const sharedPolicyMessage = validatePasswordPolicy('welcome123');
-    const result = validateUserRow({ ...baseRow, password: 'welcome123' });
+    // The policy stays the single source of truth; only its wording is Spanish.
+    expect(validatePasswordPolicy('welcome123')).not.toBeNull();
+    expect(validateUserRow({ ...baseRow, password: 'welcome123' }).ok).toBe(
+      false,
+    );
+  });
 
-    expect(sharedPolicyMessage).not.toBeNull();
+  it('says in Spanish that a password is too long', () => {
+    const result = validateUserRow({ ...baseRow, password: 'a1'.repeat(65) });
+
     expect(result.ok).toBe(false);
     if (!result.ok) {
-      expect(result.error.message).toBe(sharedPolicyMessage);
+      expect(result.error.message).toBe(
+        'La contraseña no puede superar 128 caracteres',
+      );
     }
   });
 

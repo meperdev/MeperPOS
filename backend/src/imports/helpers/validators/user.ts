@@ -1,6 +1,11 @@
 import type { RowError } from '../../engine/import-sheet-handler.interface';
 import { findExcelError, normalizeText } from '../row-validator';
-import { validatePasswordPolicy } from '../../../common/validators/password.policy';
+import { lookupLabel, valueLabels } from '../labels';
+import {
+  PASSWORD_MAX_LENGTH,
+  PASSWORD_MIN_LENGTH,
+  validatePasswordPolicy,
+} from '../../../common/validators/password.policy';
 
 /**
  * Assignable organization roles: exactly the current OrgRole values. OWNER and
@@ -10,6 +15,12 @@ import { validatePasswordPolicy } from '../../../common/validators/password.poli
 export const USER_ROLES = ['ADMIN', 'CASHIER', 'INVENTORY_USER'] as const;
 
 export type UserRole = (typeof USER_ROLES)[number];
+
+const ROLE_LABELS = valueLabels<UserRole>({
+  ADMIN: ['Administrador', 'Admin'],
+  CASHIER: ['Cajero'],
+  INVENTORY_USER: ['Inventario', 'Bodega'],
+});
 
 /** Role applied when a row does not specify one. */
 export const DEFAULT_USER_ROLE: UserRole = 'CASHIER';
@@ -28,6 +39,17 @@ export interface UserImportData {
 export type UserValidationResult =
   | { ok: true; data: UserImportData }
   | { ok: false; error: RowError };
+
+/** The shared policy decides; the importer words its answer in Spanish. */
+function passwordPolicyError(password: string): string | null {
+  if (!validatePasswordPolicy(password)) return null;
+  if (password.length < PASSWORD_MIN_LENGTH) {
+    return `La contraseña debe tener al menos ${PASSWORD_MIN_LENGTH} caracteres`;
+  }
+  return password.length > PASSWORD_MAX_LENGTH
+    ? `La contraseña no puede superar ${PASSWORD_MAX_LENGTH} caracteres`
+    : 'Esa contraseña es demasiado común. Elige otra.';
+}
 
 function isValidEmail(value: string): boolean {
   return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value);
@@ -53,15 +75,21 @@ export function validateUserRow(
   const email = normalizeText(mapped.email);
   const password = normalizeText(mapped.password);
   const name = normalizeText(mapped.name);
+  const rawRole = normalizeText(mapped.role);
 
-  const mappedData: Record<string, unknown> = { email, password, name };
+  const mappedData: Record<string, unknown> = {
+    email,
+    password,
+    name,
+    role: rawRole,
+  };
 
   if (!email) {
     return {
       ok: false,
       error: {
         errorCode: 'EMPTY_EMAIL',
-        message: 'Correo electronico requerido',
+        message: 'Correo electrónico requerido',
         field: 'email',
         mappedData,
       },
@@ -73,7 +101,7 @@ export function validateUserRow(
       ok: false,
       error: {
         errorCode: 'INVALID_EMAIL',
-        message: 'Correo electronico invalido',
+        message: 'Correo electrónico inválido',
         field: 'email',
         mappedData,
       },
@@ -95,7 +123,7 @@ export function validateUserRow(
   const policyMessage =
     password === PUBLISHED_TEMPLATE_PASSWORD
       ? 'Esa contraseña es la de ejemplo de la plantilla y es pública. Elige otra.'
-      : validatePasswordPolicy(password);
+      : passwordPolicyError(password);
   if (policyMessage) {
     return {
       ok: false,
@@ -120,17 +148,14 @@ export function validateUserRow(
     };
   }
 
-  const rawRole = normalizeText(mapped.role);
-  const role = (
-    rawRole ? rawRole.toUpperCase() : DEFAULT_USER_ROLE
-  ) as UserRole;
+  const role = rawRole ? lookupLabel(ROLE_LABELS, rawRole) : DEFAULT_USER_ROLE;
 
-  if (!USER_ROLES.includes(role)) {
+  if (!role) {
     return {
       ok: false,
       error: {
         errorCode: 'INVALID_ROLE',
-        message: 'Rol de usuario invalido',
+        message: 'Rol de usuario inválido',
         field: 'role',
         mappedData: { ...mappedData },
       },

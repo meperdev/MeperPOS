@@ -12,6 +12,8 @@ import {
 } from '../../helpers/column-detector';
 import { validateCustomerRow } from '../../helpers/validators/customer';
 import { normalizeLookupKey } from '../../helpers/row-validator';
+import { findDtoError } from '../../helpers/dto-check';
+import { CreateCustomerDto } from '../../../customers/dto/customer.dto';
 import { CustomersService } from '../../../customers/customers.service';
 
 const CUSTOMER_EDITABLE_FIELDS = [
@@ -21,6 +23,9 @@ const CUSTOMER_EDITABLE_FIELDS = [
   'email',
   'phone',
   'segment',
+  'address',
+  'referencia',
+  'placaMoto',
 ];
 
 /**
@@ -48,10 +53,18 @@ export class CustomerHandler implements ImportSheetHandler {
 
   validateRow(row: ParsedFileRow, ctx: SheetRowContext): ValidationResult {
     const mapped = mapRawRow(this.sheetId, row.rawData);
+    for (const field of ctx.disabledFields ?? []) delete mapped[field];
     const result = validateCustomerRow(mapped, ctx.existingKeys);
 
     if (!result.ok) {
       return { ok: false, error: result.error };
+    }
+
+    const invalid = findDtoError(CreateCustomerDto, result.data, {
+      ...result.data,
+    });
+    if (invalid) {
+      return { ok: false, error: invalid };
     }
 
     ctx.existingKeys.add(normalizeLookupKey(result.data.documentNumber));

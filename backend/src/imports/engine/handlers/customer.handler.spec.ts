@@ -134,6 +134,9 @@ describe('CustomerHandler', () => {
         'email',
         'phone',
         'segment',
+        'address',
+        'referencia',
+        'placaMoto',
       ]);
     });
   });

@@ -3,6 +3,7 @@ import * as ExcelJS from 'exceljs';
 import type { Response } from 'express';
 import type { SheetId } from './engine/import-sheet-handler.interface';
 import {
+  DISPLAY_HEADERS,
   SHEET_COLUMN_ALIASES,
   SHEET_REQUIRED_FIELDS,
 } from './helpers/column-detector';
@@ -23,32 +24,6 @@ export const TEMPLATE_SHEET_ORDER: SheetId[] = [
   'usuarios',
 ];
 
-/** Spanish display header for each importable field key. */
-const DISPLAY_HEADERS: Record<string, string> = {
-  name: 'Nombre',
-  sku: 'SKU',
-  barcode: 'Codigo de Barras',
-  category: 'Categoria',
-  salePrice: 'Precio Venta',
-  costPrice: 'Precio Costo',
-  stock: 'Stock',
-  minStock: 'Stock Minimo',
-  taxRate: 'Impuesto',
-  description: 'Descripcion',
-  documentType: 'Tipo de Documento',
-  documentNumber: 'Documento',
-  email: 'Email',
-  phone: 'Telefono',
-  segment: 'Segmento',
-  password: 'Contraseña',
-  role: 'Rol',
-  address: 'Direccion',
-  contactName: 'Nombre de Contacto',
-  bank: 'Banco',
-  accountNumber: 'Numero de Cuenta',
-  accountType: 'Tipo de Cuenta',
-};
-
 /** Example value of each field, shown on the Instrucciones sheet. */
 const EXAMPLE_VALUES: Record<string, string | number> = {
   name: 'Ejemplo',
@@ -66,13 +41,17 @@ const EXAMPLE_VALUES: Record<string, string | number> = {
   email: 'ejemplo@correo.com',
   phone: '3001234567',
   segment: 'OCCASIONAL',
-  password: `(mínimo ${PASSWORD_MIN_LENGTH} caracteres y que no sea una contraseña común)`,
   role: 'CASHIER',
   address: 'Calle 123 #45-67',
   contactName: 'Juan Perez',
   bank: 'Bancolombia',
   accountNumber: '1234567890',
   accountType: 'SAVINGS',
+  referencia: 'Frente al parque',
+  placaMoto: 'ABC12D',
+  type: 'Producto',
+  tracksStock: 'Sí',
+  taxCode: 'IVA',
 };
 
 export interface TemplateColumn {
@@ -187,13 +166,16 @@ export class TemplateService {
 
     lines.push('');
     for (const definition of definitions) {
+      // No password on the example line: whatever stood there could be copied.
       const example = definition.columns
+        .filter((column) => column.key !== 'password')
         .map((column) => `${column.header}: ${column.example}`)
         .join('; ');
       lines.push(`${definition.sheetName} - Ejemplo: ${example}.`);
     }
 
     lines.push(
+      `Usuarios - La contraseña debe tener mínimo ${PASSWORD_MIN_LENGTH} caracteres y no ser una contraseña común.`,
       '',
       'Cada fila se crea mediante el servicio de creacion de la entidad.',
       'Puedes corregir errores y reintentar fila por fila desde la interfaz.',

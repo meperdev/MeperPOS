@@ -1,4 +1,5 @@
 import {
+  detectColumnMapping,
   detectColumns,
   SHEET_COLUMN_ALIASES,
   SHEET_REQUIRED_FIELDS,
@@ -185,5 +186,88 @@ describe('detectColumns', () => {
         Array.isArray(detectColumns(sheetId, []).missingRequiredFields),
       ).toBe(true);
     }
+  });
+});
+
+describe('new importable fields', () => {
+  it.each([
+    [
+      'productos',
+      'type',
+      ['tipo_producto', 'Tipo de producto', 'product_type'],
+    ],
+    [
+      'productos',
+      'tracksStock',
+      ['maneja_inventario', 'maneja_stock', 'controla_stock', 'tracks_stock'],
+    ],
+    [
+      'productos',
+      'taxCode',
+      ['codigo_impuesto', 'Código de impuesto', 'tax_code'],
+    ],
+    ['productos', 'taxRate', ['Impuesto (%)', 'IVA (%)', 'IVA %']],
+    ['productos', 'category', ['tipo']],
+    ['clientes', 'address', ['Dirección', 'address', 'domicilio']],
+    ['clientes', 'referencia', ['referencia', 'punto_referencia']],
+    [
+      'clientes',
+      'placaMoto',
+      ['placa', 'placa_moto', 'placa_de_la_moto', 'matricula'],
+    ],
+    ['proveedores', 'address', ['direccion', 'address', 'domicilio']],
+    [
+      'proveedores',
+      'contactName',
+      [
+        'contacto',
+        'nombre_contacto',
+        'nombre_de_contacto',
+        'persona_de_contacto',
+        'contact_name',
+      ],
+    ],
+    [
+      'proveedores',
+      'bank',
+      ['banco', 'bank', 'entidad', 'banco_entidad', 'Banco / Entidad'],
+    ],
+    [
+      'proveedores',
+      'accountNumber',
+      [
+        'numero_cuenta',
+        'numero_de_cuenta',
+        'cuenta',
+        'account_number',
+        'llave',
+        'Número de cuenta o Llave',
+      ],
+    ],
+  ] as const)('%s reads %s from %j', (sheetId, field, headers) => {
+    for (const header of headers) {
+      expect(detectColumns(sheetId, [header]).mapping).toEqual({
+        [field]: header,
+      });
+    }
+  });
+});
+
+describe('the product-only importer', () => {
+  it('does not map the fields only the multi-sheet importer reads', () => {
+    const { mapping } = detectColumnMapping([
+      'Nombre',
+      'Precio Venta',
+      'Stock',
+      'Tipo de Producto',
+      'Maneja Inventario',
+      'Codigo de Impuesto',
+    ]);
+
+    expect(mapping).toEqual({
+      name: 'Nombre',
+      salePrice: 'Precio Venta',
+      stock: 'Stock',
+    });
   });
 });

@@ -16,7 +16,7 @@ const planLimitsStub = {
     .mockResolvedValue({ current: 0, limit: -1, exceeded: false }),
 };
 
-const NOT_FOUND_MESSAGE = 'No se encontró la importacion solicitada';
+const NOT_FOUND_MESSAGE = 'No se encontró la importación solicitada';
 
 const PRODUCTS_CSV = [
   'Nombre,SKU,Categoria,Precio Venta,Precio Costo,Stock,Stock Minimo',

@@ -61,7 +61,12 @@ describe('MultiSheetImportService', () => {
       product: { findMany: jest.fn().mockResolvedValue([]) },
       customer: { findMany: jest.fn().mockResolvedValue([]) },
       supplier: { findMany: jest.fn().mockResolvedValue([]) },
-      organizationUser: { findMany: jest.fn().mockResolvedValue([]) },
+      organizationUser: {
+        findMany: jest.fn().mockResolvedValue([]),
+        findFirst: jest.fn().mockResolvedValue({ isPrimaryOwner: true }),
+      },
+      // The users dry run asks which emails are registered anywhere.
+      user: { findMany: jest.fn().mockResolvedValue([]) },
       category: {
         findFirst: jest
           .fn()
@@ -94,6 +99,7 @@ describe('MultiSheetImportService', () => {
       customersService as never,
       suppliersService as never,
       usersService as never,
+      { isEnabled: jest.fn().mockResolvedValue(true) } as never,
     );
   });
 
@@ -514,7 +520,7 @@ describe('MultiSheetImportService', () => {
       expect(productos?.status).toBe('REJECTED');
       expect(productos?.planLimitRejected).toBe(true);
       expect(productos?.planLimitMessage).toBe(
-        'Supera el limite del plan (100/100)',
+        'Supera el límite del plan (100/100)',
       );
       expect(productos?.imported).toBe(0);
       expect(productsService.create).not.toHaveBeenCalled();
@@ -575,7 +581,7 @@ describe('MultiSheetImportService', () => {
       expect(clientes?.rowErrors[0]).toMatchObject({
         row: 2,
         code: 'PLAN_LIMIT_EXCEEDED',
-        message: 'Supera el limite del plan',
+        message: 'Supera el límite del plan',
         retried: true,
         retriedSuccess: false,
       });
@@ -617,11 +623,11 @@ describe('MultiSheetImportService', () => {
       expect(productos?.rowErrors[0]).toMatchObject({
         row: 2,
         code: 'PLAN_LIMIT_EXCEEDED',
-        message: 'Supera el limite del plan',
+        message: 'Supera el límite del plan',
       });
       expect(status.errors[0]).toMatchObject({
         code: 'PLAN_LIMIT_EXCEEDED',
-        message: 'Supera el limite del plan',
+        message: 'Supera el límite del plan',
       });
     });
 
@@ -671,7 +677,7 @@ describe('MultiSheetImportService', () => {
       expect(clientes?.rowErrors[0]).toMatchObject({
         row: 2,
         code: 'PLAN_LIMIT_EXCEEDED',
-        message: 'Supera el limite del plan',
+        message: 'Supera el límite del plan',
         retried: true,
         retriedSuccess: false,
       });
@@ -1598,7 +1604,7 @@ describe('MultiSheetImportService', () => {
         expect(usuarios).toMatchObject({
           status: 'REJECTED',
           roleRejected: true,
-          roleRejectedMessage: 'La hoja usuarios requiere rol ADMIN',
+          roleRejectedMessage: 'Solo un administrador puede importar la hoja Usuarios',
           imported: 0,
         });
 

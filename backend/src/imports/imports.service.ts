@@ -334,9 +334,9 @@ export class ImportsService implements OnModuleDestroy {
         unresolvedError.retried = true;
         unresolvedError.retriedSuccess = false;
         unresolvedError.errorCode = 'PLAN_LIMIT_EXCEEDED';
-        unresolvedError.message = 'Supera el limite del plan';
+        unresolvedError.message = 'Supera el límite del plan';
         unresolvedError.mappedData = this.toMappedRecord(parsed.data);
-        this.addEvent(job, 'ERROR', 'Supera el limite del plan', dto.rowIndex);
+        this.addEvent(job, 'ERROR', 'Supera el límite del plan', dto.rowIndex);
         return this.buildStatusResponse(job);
       }
       await this.validateDuplicateInDatabase(job, parsed.data);
@@ -535,7 +535,7 @@ export class ImportsService implements OnModuleDestroy {
 
     if (barcodeKey && job.seenBarcodesInFileLower.has(barcodeKey)) {
       this.addError(job, row.rowIndex, row.rawData, 'DUPLICATE_BARCODE_FILE', {
-        message: 'Codigo de barras duplicado dentro del mismo archivo',
+        message: 'Código de barras duplicado dentro del mismo archivo',
         field: 'barcode',
         mappedData: this.toMappedRecord(parsed.data),
       });
@@ -853,7 +853,7 @@ export class ImportsService implements OnModuleDestroy {
     if (barcodeKey && existingBarcodesLower.has(barcodeKey)) {
       return {
         code: 'DUPLICATE_BARCODE_DB',
-        message: 'Codigo de barras ya existe en la base de datos',
+        message: 'Código de barras ya existe en la base de datos',
         field: 'barcode',
       };
     }
@@ -980,7 +980,7 @@ export class ImportsService implements OnModuleDestroy {
     if (messageText.includes('plan limit')) {
       return {
         code: 'PLAN_LIMIT_EXCEEDED',
-        message: 'Supera el limite del plan',
+        message: 'Supera el límite del plan',
         mappedData,
       };
     }
@@ -999,7 +999,7 @@ export class ImportsService implements OnModuleDestroy {
       if (message.includes('barcode')) {
         return {
           code: 'DUPLICATE_BARCODE_DB',
-          message: 'Codigo de barras ya existe en la base de datos',
+          message: 'Código de barras ya existe en la base de datos',
           field: 'barcode',
           mappedData,
         };
@@ -1170,13 +1170,13 @@ export class ImportsService implements OnModuleDestroy {
     const job = this.jobs.get(jobId);
 
     if (!job) {
-      throw new NotFoundException('No se encontró la importacion solicitada');
+      throw new NotFoundException('No se encontró la importación solicitada');
     }
 
     if (job.userId !== userId) {
       // Same response as a nonexistent job: a foreign id must not confirm
       // existence (url-identifier-policy §5).
-      throw new NotFoundException('No se encontró la importacion solicitada');
+      throw new NotFoundException('No se encontró la importación solicitada');
     }
 
     return job;
@@ -1196,7 +1196,7 @@ export class ImportsService implements OnModuleDestroy {
 
   private validateIncomingFile(file: Express.Multer.File) {
     if (!file || !file.buffer) {
-      throw new BadRequestException('Archivo no recibido o invalido');
+      throw new BadRequestException('Archivo no recibido o inválido');
     }
 
     const lowerName = file.originalname.toLowerCase();
@@ -1248,7 +1248,7 @@ export class ImportsService implements OnModuleDestroy {
     const rows = this.parseCsvRows(content, delimiter);
 
     if (rows.length === 0) {
-      throw new BadRequestException('El archivo CSV esta vacio');
+      throw new BadRequestException('El archivo CSV está vacío');
     }
 
     const headers = rows[0].map((header) => normalizeText(header));

@@ -89,7 +89,7 @@ describe('ImportsController', () => {
   describe('sheet-aware status dispatch', () => {
     it('falls back to the multi-sheet service when the product service does not own the job', () => {
       importsServiceMock.getImportStatus.mockImplementation(() => {
-        throw new NotFoundException('No se encontró la importacion solicitada');
+        throw new NotFoundException('No se encontró la importación solicitada');
       });
       multiSheetImportServiceMock.getImportStatus.mockReturnValue({
         jobId: 'full-job',

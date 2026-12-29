@@ -79,6 +79,8 @@ const COLUMN_ALIASES: Record<ImportFieldKey, string[]> = {
     'tax_rate',
     'tasa_impuesto',
     'porcentaje_iva',
+    'impuesto_porcentaje',
+    'iva_porcentaje',
   ],
   description: [
     'descripcion',
@@ -108,6 +110,11 @@ export function isProductCodeHeader(header: string): boolean {
     COLUMN_ALIASES.sku.includes(normalized) ||
     COLUMN_ALIASES.barcode.includes(normalized)
   );
+}
+
+/** Whether a column holds the tax rate of a product. */
+export function isProductTaxHeader(header: string): boolean {
+  return COLUMN_ALIASES.taxRate.includes(normalizeHeader(header));
 }
 
 export function detectColumnMapping(headers: string[]): ColumnDetectionResult {
@@ -151,13 +158,55 @@ export const SHEET_REQUIRED_FIELDS: Record<SheetId, string[]> = {
   usuarios: ['email', 'password'],
 };
 
+/** Spanish column name of each importable field: the template and the messages. */
+export const DISPLAY_HEADERS: Record<string, string> = {
+  name: 'Nombre',
+  sku: 'SKU',
+  barcode: 'Codigo de Barras',
+  category: 'Categoria',
+  salePrice: 'Precio Venta',
+  costPrice: 'Precio Costo',
+  stock: 'Stock',
+  minStock: 'Stock Minimo',
+  taxRate: 'Impuesto',
+  description: 'Descripcion',
+  documentType: 'Tipo de Documento',
+  documentNumber: 'Documento',
+  email: 'Email',
+  phone: 'Telefono',
+  segment: 'Segmento',
+  password: 'Contraseña',
+  role: 'Rol',
+  address: 'Direccion',
+  contactName: 'Nombre de Contacto',
+  bank: 'Banco',
+  accountNumber: 'Numero de Cuenta',
+  accountType: 'Tipo de Cuenta',
+  referencia: 'Referencia',
+  placaMoto: 'Placa de la Moto',
+  type: 'Tipo de Producto',
+  tracksStock: 'Maneja Inventario',
+  taxCode: 'Codigo de Impuesto',
+};
+
 /**
  * Per-entity column alias tables, keyed by import field name and normalized
  * via {@link normalizeHeader}. The Productos table reuses the existing
  * product-only aliases so both code paths share one source of truth.
  */
 export const SHEET_COLUMN_ALIASES: Record<SheetId, Record<string, string[]>> = {
-  productos: COLUMN_ALIASES,
+  // Type, stock tracking and tax code are read by the multi-sheet importer only.
+  productos: {
+    ...COLUMN_ALIASES,
+    type: ['tipo_producto', 'tipo_de_producto', 'product_type'],
+    tracksStock: [
+      'maneja_inventario',
+      'maneja_stock',
+      'controla_stock',
+      'tracks_stock',
+    ],
+    taxCode: ['codigo_impuesto', 'codigo_de_impuesto', 'tax_code'],
+  },
   clientes: {
     name: ['nombre', 'name', 'cliente', 'customer', 'nombre_cliente'],
     documentType: [
@@ -179,6 +228,9 @@ export const SHEET_COLUMN_ALIASES: Record<SheetId, Record<string, string[]>> = {
     email: ['email', 'correo', 'correo_electronico', 'mail'],
     phone: ['telefono', 'phone', 'celular', 'movil'],
     segment: ['segmento', 'segment', 'tipo_cliente'],
+    address: ['direccion', 'address', 'domicilio'],
+    referencia: ['referencia', 'punto_referencia'],
+    placaMoto: ['placa', 'placa_moto', 'placa_de_la_moto', 'matricula'],
   },
   proveedores: {
     name: ['nombre', 'name', 'proveedor', 'supplier', 'razon_social'],
@@ -194,6 +246,23 @@ export const SHEET_COLUMN_ALIASES: Record<SheetId, Record<string, string[]>> = {
     ],
     email: ['email', 'correo', 'correo_electronico', 'mail'],
     phone: ['telefono', 'phone', 'celular', 'movil'],
+    address: ['direccion', 'address', 'domicilio'],
+    contactName: [
+      'contacto',
+      'nombre_contacto',
+      'nombre_de_contacto',
+      'persona_de_contacto',
+      'contact_name',
+    ],
+    bank: ['banco', 'bank', 'entidad', 'banco_entidad'],
+    accountNumber: [
+      'numero_cuenta',
+      'numero_de_cuenta',
+      'numero_de_cuenta_o_llave',
+      'cuenta',
+      'account_number',
+      'llave',
+    ],
     accountType: [
       'tipo_cuenta',
       'account_type',
@@ -243,6 +312,32 @@ export function detectColumns(
     mapping,
     missingRequiredFields,
   };
+}
+
+/**
+ * What each column of a sheet is used for, the way {@link detectColumns} picks
+ * them: the first column of a field wins. A `null` field is ignored;
+ * `usedInstead` names the column that already holds that field.
+ */
+export function describeColumns(
+  sheetId: SheetId,
+  headers: string[],
+): Array<{ header: string; field: string | null; usedInstead?: string }> {
+  const aliases = Object.entries(SHEET_COLUMN_ALIASES[sheetId]);
+  const used = new Map<string, string>();
+
+  return headers.map((header) => {
+    const normalized = normalizeHeader(header);
+    const field = aliases.find(([, names]) => names.includes(normalized))?.[0];
+    if (!field) return { header, field: null };
+
+    const usedInstead = used.get(field);
+    if (usedInstead !== undefined) {
+      return { header, field: null, usedInstead };
+    }
+    used.set(field, header);
+    return { header, field };
+  });
 }
 
 /**

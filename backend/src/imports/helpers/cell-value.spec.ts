@@ -1,5 +1,5 @@
 import * as ExcelJS from 'exceljs';
-import { readCell } from './cell-value';
+import { readCell, readPercentCell } from './cell-value';
 
 describe('readCell', () => {
   // A file from a spreadsheet keeps the number under the link; the ExcelJS
@@ -29,4 +29,32 @@ describe('readCell', () => {
 
     expect(readCell(loaded.worksheets[0].getCell('A1'))).toBe('#N/A');
   });
+});
+
+describe('readPercentCell', () => {
+  async function read(value: number, numFmt: string) {
+    const source = new ExcelJS.Workbook();
+    const cell = source.addWorksheet('Productos').getCell('A1');
+    cell.value = value;
+    cell.numFmt = numFmt;
+    const loaded = new ExcelJS.Workbook();
+    await loaded.xlsx.load(await source.xlsx.writeBuffer());
+    return readPercentCell(loaded.worksheets[0].getCell('A1'));
+  }
+
+  // Excel multiplies by 100 to show these.
+  it.each(['0%', '0.00%', '0 %', '0.0\\ %', '#,##0.0%;-#,##0.0%', '\\\\0%'])(
+    'reads the percentage of the format %s',
+    async (numFmt) => {
+      await expect(read(0.19, numFmt)).resolves.toBe(19);
+    },
+  );
+
+  // A literal sign: Excel shows the number as it is.
+  it.each(['0"%"', '0_%'])(
+    'keeps the number under the format %s',
+    async (numFmt) => {
+      await expect(read(0.5, numFmt)).resolves.toBe(0.5);
+    },
+  );
 });

@@ -363,6 +363,33 @@ describe('ImportsService', () => {
     expect(status.errors[0].sheetId).toBe('productos');
   });
 
+  // The parser is shared: what it now keeps for a retry must still do here.
+  it('keeps the generated SKU and the inferred cost of a retried row', async () => {
+    const buffer = await buildXlsxBuffer([
+      ['Pan', '', 5000, '', 'x', '', 0, ''],
+    ]);
+    const started = await service.startProductsImport(
+      makeFile(buffer),
+      'user-1',
+      'org-1',
+    );
+    await flush();
+
+    const status = await service.retryImportRow(started.jobId, 'user-1', {
+      rowIndex: 2,
+      correctedData: { stock: 3 },
+    });
+
+    expect(productsService.create).toHaveBeenCalledWith(
+      expect.objectContaining({ sku: 'IMP-001', costPrice: 5000, stock: 3 }),
+      'user-1',
+      'org-1',
+    );
+    expect(status.warnings).toEqual([
+      expect.objectContaining({ row: 2, code: 'COST_INFERRED' }),
+    ]);
+  });
+
   it('reports PLAN_LIMIT_EXCEEDED on the row when a retry arrives at a full quota and creates nothing', async () => {
     planLimits.getLimitStatus.mockResolvedValue({
       current: 0,
@@ -399,13 +426,13 @@ describe('ImportsService', () => {
     expect(status.errors[0]).toMatchObject({
       row: 2,
       code: 'PLAN_LIMIT_EXCEEDED',
-      message: 'Supera el limite del plan',
+      message: 'Supera el límite del plan',
       retried: true,
       retriedSuccess: false,
     });
     expect(status.sheets[0].rowErrors?.[0]).toMatchObject({
       code: 'PLAN_LIMIT_EXCEEDED',
-      message: 'Supera el limite del plan',
+      message: 'Supera el límite del plan',
       retriedSuccess: false,
     });
   });
@@ -438,11 +465,11 @@ describe('ImportsService', () => {
     expect(status.errors[0]).toMatchObject({
       row: 2,
       code: 'PLAN_LIMIT_EXCEEDED',
-      message: 'Supera el limite del plan',
+      message: 'Supera el límite del plan',
     });
     expect(status.sheets[0].rowErrors?.[0]).toMatchObject({
       code: 'PLAN_LIMIT_EXCEEDED',
-      message: 'Supera el limite del plan',
+      message: 'Supera el límite del plan',
     });
   });
 
@@ -481,7 +508,7 @@ describe('ImportsService', () => {
     expect(status.errors[0]).toMatchObject({
       row: 2,
       code: 'PLAN_LIMIT_EXCEEDED',
-      message: 'Supera el limite del plan',
+      message: 'Supera el límite del plan',
       retried: true,
       retriedSuccess: false,
     });

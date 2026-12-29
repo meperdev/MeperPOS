@@ -12,6 +12,8 @@ import {
 } from '../../helpers/column-detector';
 import { validateUserRow } from '../../helpers/validators/user';
 import { normalizeLookupKey } from '../../helpers/row-validator';
+import { findDtoError } from '../../helpers/dto-check';
+import { CreateUserDto } from '../../../users/dto/create-user.dto';
 import { UsersService } from '../../../users/users.service';
 
 const USER_EDITABLE_FIELDS = ['email', 'password', 'name', 'role'];
@@ -59,6 +61,13 @@ export class UserHandler implements ImportSheetHandler {
           mappedData: { ...result.data },
         },
       };
+    }
+
+    const invalid = findDtoError(CreateUserDto, result.data, {
+      ...result.data,
+    });
+    if (invalid) {
+      return { ok: false, error: invalid };
     }
 
     ctx.existingKeys.add(emailKey);
