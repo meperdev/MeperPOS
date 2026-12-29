@@ -144,6 +144,20 @@ export async function applySiteStockDelta(
   return { applied: false, reason: 'insufficient-stock' };
 }
 
+/**
+ * The rule {@link applySiteStockDelta} enforces in SQL, for a writer that
+ * reads the balance first: a change that lowers it must still cover what is
+ * reserved there.
+ */
+export function keepsReservations(
+  balance: { stock: number; reservedStock: number },
+  stockDelta: number,
+): boolean {
+  return (
+    stockDelta >= 0 || balance.stock + stockDelta - balance.reservedStock >= 0
+  );
+}
+
 function assertInteger(label: string, value: number): void {
   if (!Number.isInteger(value)) {
     throw new SiteStockError(`${label} must be an integer, received ${value}`);
