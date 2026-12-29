@@ -613,6 +613,9 @@ export class MultiSheetImportService implements OnModuleDestroy {
       job.completedAt = new Date();
       job.error = PUBLIC_IMPORT_MESSAGES.JOB_FAILED;
       this.addEvent(job, 'ERROR', PUBLIC_IMPORT_MESSAGES.JOB_FAILED, 1);
+    } finally {
+      // The parsed file can hold passwords; a retry works from its row error.
+      job.parsedSheets = [];
     }
   }
 
@@ -1359,6 +1362,9 @@ export class MultiSheetImportService implements OnModuleDestroy {
   }
 
   private buildStatusResponse(job: MultiSheetJob) {
+    // Polled while the job runs: the counters, and each row error only once.
+    const running = job.status === 'PARSING' || job.status === 'PROCESSING';
+
     return {
       jobId: job.id,
       status: job.status,
@@ -1387,11 +1393,10 @@ export class MultiSheetImportService implements OnModuleDestroy {
         planLimitMessage: sheet.planLimitMessage,
         roleRejected: sheet.roleRejected,
         roleRejectedMessage: sheet.roleRejectedMessage,
-        rowErrors: sheet.rowErrors.map((error) =>
-          this.toPublicRowError(job, error),
-        ),
       })),
-      errors: job.rowErrors.map((error) => this.toPublicRowError(job, error)),
+      errors: running
+        ? []
+        : job.rowErrors.map((error) => this.toPublicRowError(job, error)),
       warnings: job.warnings.map((warning) => ({
         row: warning.rowIndex,
         code: warning.warningCode,

@@ -83,7 +83,6 @@ function makeSheet(overrides: Partial<ImportSheetStatus> = {}): ImportSheetStatu
     errors: 0,
     warnings: 0,
     notices: [],
-    rowErrors: [],
     ...overrides,
   };
 }
@@ -102,7 +101,7 @@ function makeFullStatus(
     errorCount: 1,
     warningCount: 0,
     ignoredSheets: [],
-    sheets: [makeSheet(), makeSheet({ sheetId: "clientes", errors: 1, rowErrors: [makeRow()] })],
+    sheets: [makeSheet(), makeSheet({ sheetId: "clientes", errors: 1 })],
     errors: [makeRow()],
     ...overrides,
   };

@@ -21,6 +21,12 @@ interface SheetFixture {
   rows: ExcelJS.CellValue[][];
 }
 
+/** The row errors the status lists for one sheet. */
+const errorsOf = <T extends { sheetId: string }>(
+  { errors }: { errors: T[] },
+  sheetId: string,
+) => errors.filter((error) => error.sheetId === sheetId);
+
 async function buildWorkbookBuffer(sheets: SheetFixture[]): Promise<Buffer> {
   const workbook = new ExcelJS.Workbook();
   for (const sheet of sheets) {
@@ -360,7 +366,7 @@ describe('MultiSheetImportService', () => {
       expect(productos?.planLimitRejected).not.toBe(true);
       expect(productos?.imported).toBe(1);
       expect(productos?.errors).toBe(2);
-      expect(productos?.rowErrors.map((error) => error.code)).toEqual([
+      expect(errorsOf(status, 'productos').map((error) => error.code)).toEqual([
         'DUPLICATE_SKU',
         'INVALID_PRICE',
       ]);
@@ -406,13 +412,12 @@ describe('MultiSheetImportService', () => {
         OrgRole.ADMIN,
       );
       await flush();
-      const productos = service
-        .getImportStatus(started.jobId, 'user-1')
-        .sheets.find((s) => s.sheetId === 'productos');
+      const status = service.getImportStatus(started.jobId, 'user-1');
+      const productos = status.sheets.find((s) => s.sheetId === 'productos');
       expect(productos?.status).toBe('COMPLETED');
       expect(productos?.planLimitRejected).not.toBe(true);
       expect(productos?.imported).toBe(1);
-      expect(productos?.rowErrors.map((e) => e.code)).toEqual([
+      expect(errorsOf(status, 'productos').map((e) => e.code)).toEqual([
         'DUPLICATE_BARCODE',
       ]);
     });
@@ -451,7 +456,7 @@ describe('MultiSheetImportService', () => {
       expect(usuarios?.planLimitRejected).not.toBe(true);
       expect(usuarios?.imported).toBe(1);
       expect(usuarios?.errors).toBe(1);
-      expect(usuarios?.rowErrors.map((e) => e.code)).toEqual([
+      expect(errorsOf(status, 'usuarios').map((e) => e.code)).toEqual([
         'DUPLICATE_EMAIL',
       ]);
       expect(usersService.create).toHaveBeenCalledTimes(1);
@@ -596,7 +601,7 @@ describe('MultiSheetImportService', () => {
       const clientes = status.sheets.find((s) => s.sheetId === 'clientes');
       expect(clientes?.status).toBe('COMPLETED');
       expect(clientes?.errors).toBe(1);
-      expect(clientes?.rowErrors[0]).toMatchObject({
+      expect(errorsOf(status, 'clientes')[0]).toMatchObject({
         row: 2,
         code: 'PLAN_LIMIT_EXCEEDED',
         message: 'Supera el límite del plan',
@@ -638,7 +643,7 @@ describe('MultiSheetImportService', () => {
       expect(productos?.planLimitRejected).not.toBe(true);
       expect(productos?.imported).toBe(0);
       expect(productos?.errors).toBe(1);
-      expect(productos?.rowErrors[0]).toMatchObject({
+      expect(errorsOf(status, 'productos')[0]).toMatchObject({
         row: 2,
         code: 'PLAN_LIMIT_EXCEEDED',
         message: 'Supera el límite del plan',
@@ -692,7 +697,7 @@ describe('MultiSheetImportService', () => {
       expect(status.errorCount).toBe(1);
       const clientes = status.sheets.find((s) => s.sheetId === 'clientes');
       expect(clientes?.status).toBe('COMPLETED');
-      expect(clientes?.rowErrors[0]).toMatchObject({
+      expect(errorsOf(status, 'clientes')[0]).toMatchObject({
         row: 2,
         code: 'PLAN_LIMIT_EXCEEDED',
         message: 'Supera el límite del plan',
@@ -789,8 +794,8 @@ describe('MultiSheetImportService', () => {
       const sheet = status.sheets.find((s) => s.sheetId === 'productos');
       expect(sheet?.imported).toBe(1);
       expect(sheet?.errors).toBe(1);
-      expect(sheet?.rowErrors).toHaveLength(1);
-      expect(sheet?.rowErrors[0].code).toBe('INVALID_PRICE');
+      expect(errorsOf(status, 'productos')).toHaveLength(1);
+      expect(errorsOf(status, 'productos')[0].code).toBe('INVALID_PRICE');
     });
   });
 
@@ -1218,8 +1223,7 @@ describe('MultiSheetImportService', () => {
       expect(status.errorCount).toBe(0);
       expect(status.importedCount).toBe(1);
       expect(customersService.create).toHaveBeenCalledTimes(1);
-      const clientes = status.sheets.find((s) => s.sheetId === 'clientes');
-      expect(clientes?.rowErrors[0].retriedSuccess).toBe(true);
+      expect(errorsOf(status, 'clientes')[0].retriedSuccess).toBe(true);
     });
 
     it('delegates retry to the correct sheet handler by sheetId', async () => {

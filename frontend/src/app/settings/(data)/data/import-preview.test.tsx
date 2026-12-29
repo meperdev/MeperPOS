@@ -124,7 +124,6 @@ function statusSheet(overrides: Partial<ImportSheetStatus> = {}): ImportSheetSta
     errors: 0,
     warnings: 0,
     notices: [],
-    rowErrors: [],
     ...overrides,
   };
 }

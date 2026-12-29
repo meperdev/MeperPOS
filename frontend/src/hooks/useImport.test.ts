@@ -64,7 +64,6 @@ function makeSheet(overrides: Partial<ImportSheetStatus> = {}): ImportSheetStatu
     errors: 1,
     warnings: 0,
     notices: [],
-    rowErrors: [makeRowError()],
     ...overrides,
   };
 }
@@ -83,7 +82,7 @@ function makeFullStatus(
     errorCount: 1,
     warningCount: 0,
     ignoredSheets: [],
-    sheets: [makeSheet(), makeSheet({ sheetId: "clientes", errors: 0, rowErrors: [] })],
+    sheets: [makeSheet(), makeSheet({ sheetId: "clientes", errors: 0 })],
     errors: [makeRowError({ sheetId: "clientes" })],
     ...overrides,
   };
@@ -199,6 +198,28 @@ describe("useImport", () => {
       expect(job.result.current.jobId).toBeNull();
       expect(job.result.current.startData).toBeNull();
       expect(apiMock.get).not.toHaveBeenCalled();
+    });
+
+    it("polls a running job every 2 seconds", async () => {
+      const app = setup();
+      const job = renderHook(() => useFullImport(), { wrapper: app.session });
+      app.setStatus(makeFullStatus({ status: "PROCESSING" }));
+      await act(async () => {
+        await job.result.current.startImport.mutateAsync(new File([], "data.xlsx"));
+      });
+      await waitFor(() => expect(job.result.current.statusQuery.data?.status).toBe("PROCESSING"));
+      vi.useFakeTimers();
+      try {
+        // The interval in place was timed with real timers: restart it.
+        await act(async () => { await job.result.current.statusQuery.refetch(); });
+        apiMock.get.mockClear();
+        await act(async () => { await vi.advanceTimersByTimeAsync(1900); });
+        expect(apiMock.get).not.toHaveBeenCalled();
+        await act(async () => { await vi.advanceTimersByTimeAsync(200); });
+        expect(apiMock.get).toHaveBeenCalledTimes(1);
+      } finally {
+        vi.useRealTimers();
+      }
     });
 
     it("stops polling when a processing job disappears from the server", async () => {

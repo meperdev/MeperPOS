@@ -470,3 +470,120 @@ describe('Import batches: the same result as row by row', () => {
     expect(status.importedCount).toBe(1);
   });
 });
+
+describe('Import status and memory', () => {
+  let service: MultiSheetImportService;
+  let prisma: any;
+  let products: { create: jest.Mock; createBatch: jest.Mock };
+
+  beforeEach(() => {
+    prisma = {
+      product: { findMany: jest.fn().mockResolvedValue([]) },
+      customer: { findMany: jest.fn().mockResolvedValue([]) },
+      category: {
+        findFirst: jest
+          .fn()
+          .mockResolvedValue({ id: 'cat-1', name: 'General', active: true }),
+      },
+    };
+    products = {
+      create: jest.fn().mockResolvedValue(undefined),
+      createBatch: jest.fn().mockResolvedValue(undefined),
+    };
+    service = new MultiSheetImportService(
+      prisma,
+      planLimits() as never,
+      products as never,
+      { createBatch: jest.fn() } as never,
+      {} as never,
+      {} as never,
+      { isEnabled: jest.fn().mockResolvedValue(true) } as never,
+    );
+  });
+
+  /** 400 products, the first of them without a name. */
+  const sheet = () => {
+    const fixture = productSheet(400);
+    fixture.rows[0] = ['', 'BAD', 100, 1];
+    return fixture;
+  };
+
+  it('carries the counters while a job runs and every row error once when it ends', async () => {
+    let release = () => {};
+    const held = new Promise<void>((resolve) => (release = resolve));
+    products.createBatch
+      .mockResolvedValueOnce(undefined)
+      .mockReturnValueOnce(held);
+
+    const started = await service.startFullImport(
+      await buildFile([sheet()]),
+      'user-1',
+      'org-1',
+      OrgRole.ADMIN,
+    );
+    while (products.createBatch.mock.calls.length < 2) {
+      await new Promise((resolve) => setImmediate(resolve));
+    }
+    const running = service.getImportStatus(started.jobId, 'user-1');
+
+    expect(running).toMatchObject({
+      status: 'PROCESSING',
+      processedRows: 201,
+      importedCount: 200,
+      errorCount: 1,
+      sheets: [{ processedRows: 201, imported: 200, errors: 1 }],
+      errors: [],
+    });
+    expect(running.sheets[0]).not.toHaveProperty('rowErrors');
+
+    release();
+    const ended = await finished(service, started.jobId);
+
+    expect(ended.errors).toEqual([
+      expect.objectContaining({ row: 2, sheetId: 'productos' }),
+    ]);
+    expect(ended.sheets[0]).not.toHaveProperty('rowErrors');
+  });
+
+  it('carries the row errors of a job that failed', async () => {
+    prisma.customer.findMany.mockRejectedValue(new Error('db down'));
+
+    const status = await runImport(service, sheet(), customerSheet(['1']));
+
+    expect(status.status).toBe('FAILED');
+    expect(status.errors).toEqual([expect.objectContaining({ row: 2 })]);
+  });
+
+  it.each(['COMPLETED', 'FAILED'])(
+    'forgets the parsed file of a %s job and still retries its rows',
+    async (ending) => {
+      if (ending === 'FAILED') {
+        prisma.customer.findMany.mockRejectedValue(new Error('db down'));
+      }
+      const status = await runImport(service, sheet(), customerSheet(['1']));
+      expect(status.status).toBe(ending);
+      // Memory is not observable from outside: the job itself is asked.
+      expect((service as any).jobs.get(status.jobId).parsedSheets).toEqual([]);
+
+      const retried = await service.retryImportRow(
+        status.jobId,
+        'user-1',
+        {
+          rowIndex: 2,
+          sheetId: 'productos',
+          correctedData: { name: 'Corregido' },
+        },
+        OrgRole.ADMIN,
+      );
+
+      expect(products.create).toHaveBeenCalledWith(
+        expect.objectContaining({ name: 'Corregido', sku: 'BAD' }),
+        'user-1',
+        'org-1',
+      );
+      expect(retried.errors).toEqual([
+        expect.objectContaining({ retried: true, retriedSuccess: true }),
+      ]);
+    },
+  );
+});

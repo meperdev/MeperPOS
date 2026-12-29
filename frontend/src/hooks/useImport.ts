@@ -124,7 +124,7 @@ export function useImport<TMode extends ImportMode = "products">(
       if (isMissingJob(query.state.error)) return false;
       const status = query.state.data?.status;
       if (status === "PARSING" || status === "PROCESSING") {
-        return 1000;
+        return 2000;
       }
 
       return false;

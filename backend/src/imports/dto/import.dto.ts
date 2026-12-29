@@ -358,11 +358,6 @@ export class ImportSheetStatusDto {
   @MaxLength(500)
   roleRejectedMessage?: string;
 
-  @ApiProperty({ type: [ImportRowErrorDto] })
-  @ValidateNested({ each: true })
-  @Type(() => ImportRowErrorDto)
-  rowErrors: ImportRowErrorDto[];
-
   @ApiProperty({ type: [ImportNoticeDto] })
   notices: ImportNoticeDto[];
 }

@@ -546,7 +546,6 @@ export interface ImportSheetStatus {
   planLimitMessage?: string;
   roleRejected?: boolean;
   roleRejectedMessage?: string;
-  rowErrors: ImportSheetRowError[];
 }
 
 export type ImportNoticeCode =

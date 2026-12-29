@@ -14,7 +14,6 @@ function makeSheet(overrides: Partial<ImportSheetStatus> = {}): ImportSheetStatu
     errors: 1,
     warnings: 0,
     notices: [],
-    rowErrors: [],
     ...overrides,
   };
 }

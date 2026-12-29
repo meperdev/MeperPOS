@@ -39,7 +39,7 @@ describe('ImportDtos', () => {
   });
 
   describe('sheet-aware job status breakdown', () => {
-    it('validates a per-sheet status with counters and rowErrors', async () => {
+    it('validates a per-sheet status with counters', async () => {
       const sheet = plainToInstance(ImportSheetStatusDto, {
         sheetId: 'productos',
         status: 'COMPLETED',
@@ -49,7 +49,6 @@ describe('ImportDtos', () => {
         skipped: 0,
         errors: 0,
         warnings: 0,
-        rowErrors: [],
       });
       const errors = await validate(sheet);
       expect(errors).toEqual([]);
