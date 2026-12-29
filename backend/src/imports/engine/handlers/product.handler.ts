@@ -86,6 +86,8 @@ export interface ParsedProductData {
   type: ProductType;
   tracksStock: boolean;
   taxCode?: DianTaxCode;
+  /** The `Imagen` cell; never part of what creates the product. */
+  image?: string;
 }
 
 /** `7.70E+12` or `7,70E+12`: a code a spreadsheet rounded to a number. */
@@ -222,9 +224,11 @@ export function parseProductRow(
   mapped: Record<string, unknown>,
   rowIndex: number,
 ): ParseProductRowResult {
-  const excelError = findExcelError(mapped);
+  // A bad photo address never stops the row, an Excel error included.
+  const { image, ...cells } = mapped;
+  const excelError = findExcelError(cells);
   if (excelError) {
-    return { kind: 'error', ...excelError };
+    return { kind: 'error', ...excelError, mappedData: { ...mapped } };
   }
   const fail = (error: Refused): ParseProductRowResult => ({
     kind: 'error',
@@ -310,6 +314,7 @@ export function parseProductRow(
       type,
       tracksStock: tracked,
       taxCode,
+      image: normalizeText(image) || undefined,
     },
   };
 }
@@ -328,6 +333,8 @@ export interface WrittenProductRow {
   sku?: string;
   type?: ProductType;
   tracksStock?: boolean;
+  /** The photo address, whatever it says. */
+  image?: string;
   error?: Refused;
 }
 
@@ -344,7 +351,8 @@ export function parseWrittenRow(
     return error;
   };
 
-  const { stock, ...others } = mapped;
+  const { stock, image, ...others } = mapped;
+  if (normalizeText(image)) row.image = normalizeText(image);
   if (normalizeText(stock)) {
     const quantity = excelError({ stock }) ?? readStock(stock);
     if (isRefused(quantity)) row.stockError = quantity;
@@ -636,8 +644,15 @@ export class ProductHandler implements ImportSheetHandler {
     ctx: SheetRowContext,
   ): Promise<RowOutcome> {
     const { category, input } = await this.toCreation(data, ctx);
-    await this.productsService.create(input, ctx.userId, ctx.organizationId);
-    return { category };
+    const created = await this.productsService.create(
+      input,
+      ctx.userId,
+      ctx.organizationId,
+    );
+    const url = data.image as string | undefined;
+    return url
+      ? { category, photo: { productId: created.id, url } }
+      : { category };
   }
 
   async createBatch(
@@ -650,12 +665,17 @@ export class ProductHandler implements ImportSheetHandler {
     for (const data of rows) {
       creations.push(await this.toCreation(data, ctx));
     }
-    await this.productsService.createBatch(
+    const ids = await this.productsService.createBatch(
       creations.map(({ input }) => input),
       ctx.userId,
       ctx.organizationId,
     );
-    return creations.map(({ category }) => ({ category }));
+    return creations.map(({ category }, index) => {
+      const url = rows[index].image as string | undefined;
+      return url
+        ? { category, photo: { productId: ids[index], url } }
+        : { category };
+    });
   }
 
   /** What a row asks `ProductsService` for, with its category resolved. */

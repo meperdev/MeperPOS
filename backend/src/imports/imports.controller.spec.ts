@@ -49,6 +49,7 @@ describe('ImportsController', () => {
     'confirmImport',
     'getImportStatus',
     'retryImportRow',
+    'retryImages',
   ] as const)('restricts %s to ADMIN', (route) => {
     expect(
       Reflect.getMetadata(ROLES_KEY, ImportsController.prototype[route]),

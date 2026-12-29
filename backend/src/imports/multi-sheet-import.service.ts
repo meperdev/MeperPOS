@@ -14,6 +14,10 @@ import { PrismaService } from '../prisma/prisma.service';
 import { PlanLimitService } from '../plan-limits/plan-limits.service';
 import type { LimitType } from '../plan-limits/plan-limits.constants';
 import { ProductsService } from '../products/products.service';
+import {
+  drain,
+  ProductImagesService,
+} from '../products/product-images.service';
 import { CustomersService } from '../customers/customers.service';
 import { SuppliersService } from '../suppliers/suppliers.service';
 import { UsersService } from '../users/users.service';
@@ -73,6 +77,7 @@ import type {
   SheetStatus,
   ValidationResult,
 } from './engine/import-sheet-handler.interface';
+import { toPublicImageUrl } from '../cloudinary/image-source';
 import { hasEffectiveRole } from '../common/guards/role-hierarchy';
 
 type MultiSheetJobStatus =
@@ -143,6 +148,23 @@ type CheckedRow = CheckedNewRow | CheckedExistingRow;
 const isExisting = (checked: CheckedRow): checked is CheckedExistingRow =>
   checked.result.ok && !!checked.result.match;
 
+/** A photo a written row asks for. */
+interface RowPhoto {
+  productId: string;
+  url: string;
+  row: number;
+}
+
+/** The photo phase of a job: it runs after the rows, and on each retry. */
+interface JobPhotos {
+  running: boolean;
+  total: number;
+  saved: number;
+  skipped: number;
+  queue: RowPhoto[];
+  failures: Array<{ photo: RowPhoto; message: string }>;
+}
+
 interface ParsedWorkbookSheet {
   name: string;
   sheetId?: SheetId;
@@ -186,10 +208,13 @@ interface MultiSheetJob {
   errorCount: number;
   /** What the person chose for products that exist; skip until confirmed. */
   productChoice: Required<
-    Pick<ConfirmImportProductsDto, 'existing' | 'stock'>
+    Pick<ConfirmImportProductsDto, 'existing' | 'stock' | 'images'>
   > &
     Pick<ConfirmImportProductsDto, 'locationId'>;
   actor?: RequestUser;
+  /** Of rows written, not yet handed to the photo phase. */
+  pendingPhotos: RowPhoto[];
+  photos?: JobPhotos;
   /** Sites the person can choose from, known once a row matches. */
   sites?: ImportSite[];
   /** The products the run found, for its retries. */
@@ -227,6 +252,10 @@ const BATCH_SIZE = 200;
 const JOB_TTL_MS = 30 * 60 * 1000;
 const MAX_RECENT_EVENTS = 10;
 const MAX_PREVIEW_ERRORS = 100;
+const MAX_PHOTO_ERRORS = 100;
+const PHOTOS_AT_ONCE = 5;
+/** Before the one retry of a photo Cloudinary refused for going too fast. */
+const RATE_LIMIT_WAIT_MS = 30_000;
 const PREVIEW_SAMPLE_ROWS = 5;
 /** What a clientes sheet leaves out when the vehicles module is off. */
 const VEHICLE_FIELDS: ReadonlySet<string> = new Set(['placaMoto']);
@@ -256,6 +285,7 @@ export class MultiSheetImportService implements OnModuleDestroy {
   /** The row errors whose retry is running. */
   private readonly retrying = new WeakSet<ImportRowError>();
   private readonly cleanupInterval: NodeJS.Timeout;
+  private stopped = false;
 
   constructor(
     private readonly prisma: PrismaService,
@@ -265,6 +295,7 @@ export class MultiSheetImportService implements OnModuleDestroy {
     private readonly suppliersService: SuppliersService,
     private readonly usersService: UsersService,
     private readonly modules: BusinessModulesService,
+    private readonly productImages: ProductImagesService,
   ) {
     this.cleanupInterval = setInterval(
       () => this.cleanupExpiredJobs(),
@@ -274,7 +305,10 @@ export class MultiSheetImportService implements OnModuleDestroy {
   }
 
   onModuleDestroy() {
+    this.stopped = true;
     clearInterval(this.cleanupInterval);
+    // No photo starts from here on; those in flight finish by themselves.
+    for (const job of this.jobs.values()) job.photos?.queue.splice(0);
   }
 
   /** Preview and confirm in one step. */
@@ -401,16 +435,19 @@ export class MultiSheetImportService implements OnModuleDestroy {
    */
   private async resolveProductChoice(
     job: MultiSheetJob,
-    { existing, stock, locationId }: ConfirmImportProductsDto,
+    { existing, stock, locationId, images }: ConfirmImportProductsDto,
   ): Promise<{
     productChoice: MultiSheetJob['productChoice'];
     sites?: ImportSite[];
   }> {
     if (existing !== 'update') {
-      return { productChoice: { existing: 'skip', stock: 'keep' } };
+      return {
+        productChoice: { existing: 'skip', stock: 'keep', images: 'missing' },
+      };
     }
+    const photos = images === 'replace' ? images : 'missing';
     if (stock !== 'add' && stock !== 'replace') {
-      return { productChoice: { existing, stock: 'keep' } };
+      return { productChoice: { existing, stock: 'keep', images: photos } };
     }
 
     const sites = await loadWritableSites(this.prisma, job.organizationId);
@@ -424,7 +461,7 @@ export class MultiSheetImportService implements OnModuleDestroy {
       );
     }
     return {
-      productChoice: { existing, stock, locationId: site.id },
+      productChoice: { existing, stock, locationId: site.id, images: photos },
       sites,
     };
   }
@@ -554,7 +591,86 @@ export class MultiSheetImportService implements OnModuleDestroy {
     } finally {
       this.retrying.delete(unresolved);
     }
+    // While the rows run, their end hands the photos over.
+    if (job.status === 'COMPLETED' || job.status === 'FAILED') {
+      this.startPhotos(job);
+    }
     return this.buildStatusResponse(job);
+  }
+
+  /** Runs the photos that failed again. */
+  retryImages(
+    jobId: string,
+    userId: string,
+    organizationId: string | undefined,
+  ) {
+    const job = this.getJobOrThrow(jobId, userId);
+    if (job.organizationId !== organizationId) {
+      throw new NotFoundException(JOB_NOT_FOUND_MESSAGE);
+    }
+    const { photos } = job;
+    if (photos?.running) {
+      throw new ConflictException('Las fotos ya se están cargando');
+    }
+    if (photos?.failures.length) {
+      photos.queue.push(...photos.failures.splice(0).map((item) => item.photo));
+      this.runPhotos(job, photos);
+    }
+    return this.buildStatusResponse(job);
+  }
+
+  private startPhotos(job: MultiSheetJob) {
+    const pending = job.pendingPhotos.splice(0);
+    if (pending.length === 0 || this.stopped) return;
+    const photos = (job.photos ??= {
+      running: false,
+      total: 0,
+      saved: 0,
+      skipped: 0,
+      queue: [],
+      failures: [],
+    });
+    photos.total += pending.length;
+    photos.queue.push(...pending);
+    if (!photos.running) this.runPhotos(job, photos);
+  }
+
+  /** Empties the queue, what is added meanwhile included. */
+  private runPhotos(job: MultiSheetJob, photos: JobPhotos) {
+    photos.running = true;
+    void (async () => {
+      while (photos.queue.length > 0) {
+        await drain(photos.queue, PHOTOS_AT_ONCE, (photo) =>
+          this.savePhoto(job, photos, photo),
+        );
+      }
+      photos.running = false;
+      // The job is kept from the end of its work.
+      job.completedAt = new Date();
+    })();
+  }
+
+  private async savePhoto(
+    job: MultiSheetJob,
+    photos: JobPhotos,
+    photo: RowPhoto,
+  ) {
+    const save = () =>
+      this.productImages.save(
+        { productId: photo.productId, source: photo.url },
+        job.productChoice.images === 'replace',
+        { userId: job.userId, organizationId: job.organizationId },
+      );
+    let result = await save();
+    if (result.rateLimited) {
+      await new Promise((resolve) =>
+        setTimeout(resolve, RATE_LIMIT_WAIT_MS).unref(),
+      );
+      if (!this.stopped) result = await save();
+    }
+    if (result.status === 'saved') photos.saved += 1;
+    else if (result.status === 'skipped') photos.skipped += 1;
+    else photos.failures.push({ photo, message: result.message! });
   }
 
   private async retryRow(
@@ -673,6 +789,7 @@ export class MultiSheetImportService implements OnModuleDestroy {
     try {
       const outcome = await handler.createRow(result.data, ctx);
       sheet.notices.addRow(dto.rowIndex, result.data, outcome?.category);
+      this.collectPhoto(job, dto.rowIndex, outcome?.photo);
       job.importedCount += 1;
       sheet.imported += 1;
       this.resolveError(
@@ -792,7 +909,8 @@ export class MultiSheetImportService implements OnModuleDestroy {
       updatedCount: 0,
       unchangedCount: 0,
       errorCount: 0,
-      productChoice: { existing: 'skip', stock: 'keep' },
+      productChoice: { existing: 'skip', stock: 'keep', images: 'missing' },
+      pendingPhotos: [],
       ignoredSheets: parsedSheets
         .filter(
           (sheet) =>
@@ -847,6 +965,8 @@ export class MultiSheetImportService implements OnModuleDestroy {
       // The parsed file can hold passwords; a retry works from its row error.
       job.parsedSheets = [];
     }
+    // No await since the status ended: a poll sees both or neither.
+    this.startPhotos(job);
   }
 
   /**
@@ -1210,6 +1330,7 @@ export class MultiSheetImportService implements OnModuleDestroy {
       ...sheet,
       existing: null,
       willCreate: 0,
+      newImages: 0,
       errorCount: 0,
       rejected: true,
       rejectionMessage,
@@ -1283,6 +1404,10 @@ export class MultiSheetImportService implements OnModuleDestroy {
       ...sheet,
       existing,
       willCreate: run.creatable.length,
+      newImages: run.creatable.filter(
+        ({ data }) =>
+          typeof data.image === 'string' && toPublicImageUrl(data.image),
+      ).length,
       errorCount: run.errors.length,
       rejected: false,
       notices: notices.toNotices(),
@@ -1322,6 +1447,7 @@ export class MultiSheetImportService implements OnModuleDestroy {
       const plan = planUpdate(match, 'keep');
       if ('error' in plan) return undefined;
       notices.addNotUpdated(rowIndex, plan.notUpdated);
+      notices.addImage(rowIndex, match.written.image);
       return plan.categoryName;
     });
     // Named as a create would name them; nothing is reported as created.
@@ -1565,7 +1691,7 @@ export class MultiSheetImportService implements OnModuleDestroy {
   private countExisting(
     job: MultiSheetJob,
     sheet: SheetJobState,
-    { row, update, outcome }: CheckedExistingRow,
+    { row, result, update, outcome }: CheckedExistingRow,
   ) {
     if (outcome === 'skipped') {
       sheet.skipped += 1;
@@ -1573,6 +1699,13 @@ export class MultiSheetImportService implements OnModuleDestroy {
       return;
     }
     sheet.notices.addNotUpdated(row.rowIndex, update!.notUpdated);
+    const { product, written } = result.match;
+    sheet.notices.addImage(row.rowIndex, written.image);
+    this.collectPhoto(
+      job,
+      row.rowIndex,
+      written.image ? { productId: product.id, url: written.image } : undefined,
+    );
     if (outcome === 'updated') {
       sheet.updated += 1;
       job.updatedCount += 1;
@@ -1727,9 +1860,18 @@ export class MultiSheetImportService implements OnModuleDestroy {
     outcome: RowOutcome | void,
   ) {
     sheet.notices.addRow(rowIndex, data, outcome?.category);
+    this.collectPhoto(job, rowIndex, outcome?.photo);
     job.importedCount += 1;
     sheet.imported += 1;
     this.addEvent(job, 'SUCCESS', `Fila ${rowIndex} importada`, rowIndex);
+  }
+
+  private collectPhoto(
+    job: MultiSheetJob,
+    row: number,
+    photo: RowOutcome['photo'],
+  ) {
+    if (photo) job.pendingPhotos.push({ ...photo, row });
   }
 
   private addRowError(
@@ -1945,6 +2087,27 @@ export class MultiSheetImportService implements OnModuleDestroy {
         job.totalRows > 0
           ? Math.min(100, Math.round((job.processedRows / job.totalRows) * 100))
           : 0,
+      images: job.photos ? this.toPublicPhotos(job.photos) : null,
+    };
+  }
+
+  private toPublicPhotos({
+    running,
+    total,
+    saved,
+    skipped,
+    failures,
+  }: JobPhotos) {
+    return {
+      status: running ? ('RUNNING' as const) : ('COMPLETED' as const),
+      total,
+      saved,
+      skipped,
+      failed: failures.length,
+      errors: failures
+        .map(({ photo, message }) => ({ row: photo.row, message }))
+        .sort((a, b) => a.row - b.row)
+        .slice(0, MAX_PHOTO_ERRORS),
     };
   }
 
@@ -1986,6 +2149,14 @@ export class MultiSheetImportService implements OnModuleDestroy {
   }
 
   private isExpired(job: MultiSheetJob): boolean {
+    // A job with work running never expires.
+    if (
+      job.status === 'PARSING' ||
+      job.status === 'PROCESSING' ||
+      job.photos?.running
+    ) {
+      return false;
+    }
     const referenceTime = job.completedAt?.getTime() ?? job.startedAt.getTime();
     return Date.now() - referenceTime > JOB_TTL_MS;
   }

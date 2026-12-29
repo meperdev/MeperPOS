@@ -8,6 +8,7 @@ import {
   type ProductRefusal,
 } from '../../products/products.service';
 import { tracksStock } from '../../products/product-type.logic';
+import { toPublicImageUrl } from '../../cloudinary/image-source';
 import { DISPLAY_HEADERS } from '../helpers/column-detector';
 import { normalizeCategoryName } from '../helpers/row-validator';
 import {
@@ -213,6 +214,7 @@ export function summarizeExisting(
     matched: rows.length,
     withChanges: 0,
     withStock: 0,
+    withImage: { total: 0, alreadyHave: 0 },
     blocked: [],
     blockedCount: { keep: 0, add: 0, replace: 0 },
     willUpdate: { keep: 0, add: 0, replace: 0 },
@@ -263,6 +265,10 @@ export function summarizeExisting(
     );
     if (!plan) return;
 
+    if (written.image && toPublicImageUrl(written.image)) {
+      summary.withImage.total += 1;
+      if (product.imageUrl) summary.withImage.alreadyHave += 1;
+    }
     if (plan.changedFields.length > 0) summary.withChanges += 1;
     // Told here, per site: a replace can fail at one site and not another.
     const choices: ImportExistingChangeDto['choices'] = {};

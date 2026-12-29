@@ -205,6 +205,21 @@ export class ImportsController {
     }
   }
 
+  @Post(':jobId/retry-images')
+  @Roles(OrgRole.ADMIN)
+  @ApiOkResponse({ type: ImportJobStatusResponseDto })
+  @ApiOperation({ summary: 'Run the failed photos of an import again' })
+  retryImages(
+    @Param('jobId') jobId: string,
+    @CurrentUser() user: RequestUser,
+  ): any {
+    return this.multiSheetImportService.retryImages(
+      jobId,
+      user.userId,
+      user.organizationId,
+    );
+  }
+
   @Post(':jobId/retry-row')
   @Roles(OrgRole.ADMIN)
   @ApiOkResponse({ type: ImportJobStatusResponseDto })

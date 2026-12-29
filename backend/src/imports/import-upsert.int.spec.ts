@@ -59,6 +59,7 @@ describe('Import: existing products', () => {
       {} as never,
       {} as never,
       { isEnabled: jest.fn().mockResolvedValue(true) } as never,
+      {} as never,
     );
   const productsOn = (client: unknown) =>
     new ProductsService(
@@ -1270,13 +1271,11 @@ describe('Import: existing products', () => {
       const results = await Promise.allSettled([start(), start()]);
       await finished(before.jobId);
 
-      expect(results.map(({ status }) => status)).toEqual([
-        'fulfilled',
-        'rejected',
+      // Either may take the job: both read the sites first.
+      const refused = results.filter((result) => result.status === 'rejected');
+      expect(refused).toEqual([
+        { status: 'rejected', reason: expect.any(ConflictException) },
       ]);
-      expect((results[1] as PromiseRejectedResult).reason).toBeInstanceOf(
-        ConflictException,
-      );
       expect((await stored('A-1')).stock).toBe(15);
     });
 

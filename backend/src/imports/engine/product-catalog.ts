@@ -4,12 +4,17 @@ import {
   isOperationalSite,
   siteLimitForPlan,
 } from '../../locations/authorized-site';
+import {
+  ProductCodeIndex,
+  type CodeMatch,
+} from '../../products/product-code-index';
 import { normalizeLookupKey } from '../helpers/row-validator';
 
 /** A stored product with what matching and the before/after need. */
 export type CatalogProduct = StoredProduct & {
   sku: string;
   category: { name: string } | null;
+  imageUrl?: string | null;
   locationStocks: Array<{
     locationId: string;
     stock: number;
@@ -24,45 +29,21 @@ export interface ImportSite {
   isDefault: boolean;
 }
 
-export type ProductMatch =
-  | { product: CatalogProduct; by: 'sku' | 'barcode' }
-  | { conflict: string; field: 'sku' | 'barcode' };
-
-const listSkus = (products: CatalogProduct[]) =>
-  products.map((product) => `«${product.sku}»`).join(', ');
-
-function append(
-  index: Map<string, CatalogProduct[]>,
-  key: string,
-  product: CatalogProduct,
-) {
-  const products = index.get(key);
-  if (products) products.push(product);
-  else index.set(key, [product]);
-}
+export type ProductMatch = CodeMatch<CatalogProduct>;
 
 /** The organization's products, read once per sheet, and how a row finds one. */
-export class ProductCatalog {
-  private readonly bySku = new Map<string, CatalogProduct>();
-  private readonly byCaselessSku = new Map<string, CatalogProduct[]>();
-  /** Also without accents: alike, but another code. */
-  private readonly byFoldedSku = new Map<string, CatalogProduct[]>();
-  private readonly byBarcode = new Map<string, CatalogProduct>();
+export class ProductCatalog extends ProductCodeIndex<CatalogProduct> {
   private readonly names = new Set<string>();
   /** SKUs no generated number may take: stored ones and the file's own. */
   private readonly takenSkus = new Set<string>();
   readonly ids: ReadonlySet<string>;
 
   constructor(products: CatalogProduct[]) {
+    super(products);
     this.ids = new Set(products.map((product) => product.id));
     for (const product of products) {
-      const folded = normalizeLookupKey(product.sku);
-      this.bySku.set(product.sku, product);
-      append(this.byCaselessSku, product.sku.toLowerCase(), product);
-      append(this.byFoldedSku, folded, product);
-      if (product.barcode) this.byBarcode.set(product.barcode, product);
       this.names.add(normalizeLookupKey(product.name));
-      this.takenSkus.add(folded);
+      this.takenSkus.add(normalizeLookupKey(product.sku));
     }
   }
 
@@ -76,50 +57,6 @@ export class ProductCatalog {
 
   hasName(name: string): boolean {
     return this.names.has(normalizeLookupKey(name));
-  }
-
-  /**
-   * By the written SKU first (exact, else ignoring case when only one product
-   * fits), then by barcode. Never a guess: codes that point at two products,
-   * or a SKU alike only without accents, are a conflict. `undefined` is a
-   * product that does not exist.
-   */
-  match(sku: string, barcode: string): ProductMatch | undefined {
-    let found = sku ? this.bySku.get(sku) : undefined;
-    if (sku && !found) {
-      const caseless = this.byCaselessSku.get(sku.toLowerCase()) ?? [];
-      if (caseless.length > 1) {
-        return {
-          conflict: `Hay varios productos cuyo SKU solo cambia en mayúsculas: ${listSkus(caseless)}. Escribe el SKU exactamente.`,
-          field: 'sku',
-        };
-      }
-      found = caseless[0];
-      const alike = this.byFoldedSku.get(normalizeLookupKey(sku));
-      if (!found && alike) {
-        return {
-          conflict: `El SKU ${sku} no existe, pero se parece a ${listSkus(alike)}: las tildes y la ñ lo hacen otro código. Escribe el SKU exactamente.`,
-          field: 'sku',
-        };
-      }
-    }
-
-    const holder = barcode ? this.byBarcode.get(barcode) : undefined;
-    if (found) {
-      return holder && holder !== found
-        ? {
-            conflict: `El SKU es de «${found.name}» y el código de barras es de «${holder.name}» (SKU ${holder.sku}).`,
-            field: 'barcode',
-          }
-        : { product: found, by: 'sku' };
-    }
-    if (!holder) return undefined;
-    return sku
-      ? {
-          conflict: `El código de barras es de «${holder.name}», que tiene el SKU ${holder.sku} y no ${sku}.`,
-          field: 'sku',
-        }
-      : { product: holder, by: 'barcode' };
   }
 }
 
@@ -153,6 +90,7 @@ export async function loadProductCatalog(
         reservedStock: true,
         promotionType: true,
         promotionValue: true,
+        imageUrl: true,
       },
     }),
     prisma.productStock.findMany({

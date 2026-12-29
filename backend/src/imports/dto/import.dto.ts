@@ -85,6 +85,7 @@ export class ImportNoticeDto {
       'DUPLICATE_COLUMNS',
       'DISABLED_COLUMNS',
       'NOT_UPDATED_FIELDS',
+      'INVALID_IMAGE_URL',
       'CATEGORY_CREATED',
       'CATEGORY_REACTIVATED',
       'TAX_INHERITED',
@@ -163,6 +164,11 @@ export const IMPORT_STOCK_CHOICES = ['keep', 'add', 'replace'] as const;
 
 export type ImportStockChoice = (typeof IMPORT_STOCK_CHOICES)[number];
 
+/** Which existing products take the photo of their row. */
+export const IMPORT_IMAGE_CHOICES = ['missing', 'replace'] as const;
+
+export type ImportImageChoice = (typeof IMPORT_IMAGE_CHOICES)[number];
+
 /** What to do with the rows whose product already exists. */
 export class ConfirmImportProductsDto {
   @ApiProperty({ enum: ['skip', 'update'] })
@@ -182,6 +188,16 @@ export class ConfirmImportProductsDto {
   @IsString()
   @MaxLength(64)
   locationId?: string;
+
+  @ApiPropertyOptional({
+    enum: IMPORT_IMAGE_CHOICES,
+    default: 'missing',
+    description:
+      'With `update`: whether a product that has a photo gets the new one.',
+  })
+  @IsOptional()
+  @IsIn(IMPORT_IMAGE_CHOICES)
+  images?: ImportImageChoice;
 }
 
 export class ConfirmImportDto {
@@ -280,6 +296,15 @@ export class ImportStockCountsDto {
   replace: number;
 }
 
+/** Rows of existing products with a usable photo address. */
+export class ImportExistingImagesDto {
+  @ApiProperty()
+  total: number;
+
+  @ApiProperty({ description: 'Their product already has a photo.' })
+  alreadyHave: number;
+}
+
 /** The rows of the productos sheet whose product already exists. */
 export class ImportExistingDto {
   @ApiProperty()
@@ -290,6 +315,9 @@ export class ImportExistingDto {
 
   @ApiProperty({ description: 'A written quantity on a tracked product.' })
   withStock: number;
+
+  @ApiProperty({ type: ImportExistingImagesDto })
+  withImage: ImportExistingImagesDto;
 
   @ApiProperty({
     type: [ImportBlockedRowDto],
@@ -332,6 +360,12 @@ export class ImportPreviewSheetDto {
 
   @ApiProperty({ example: 9, description: '0 when the sheet is rejected.' })
   willCreate: number;
+
+  @ApiProperty({
+    example: 7,
+    description: 'Rows to create with a valid photo address.',
+  })
+  newImages: number;
 
   @ApiProperty({ example: 1 })
   errorCount: number;
@@ -546,6 +580,35 @@ export class ImportSheetStatusDto {
   notices: ImportNoticeDto[];
 }
 
+export class ImportImageErrorDto {
+  @ApiProperty({ example: 5 })
+  row: number;
+
+  @ApiProperty()
+  message: string;
+}
+
+/** The photos of the `Imagen` column, copied after the rows are written. */
+export class ImportImagesDto {
+  @ApiProperty({ enum: ['RUNNING', 'COMPLETED'] })
+  status: 'RUNNING' | 'COMPLETED';
+
+  @ApiProperty()
+  total: number;
+
+  @ApiProperty()
+  saved: number;
+
+  @ApiProperty()
+  skipped: number;
+
+  @ApiProperty()
+  failed: number;
+
+  @ApiProperty({ type: [ImportImageErrorDto], description: 'First 100.' })
+  errors: ImportImageErrorDto[];
+}
+
 /** Shape of the multi-entity import job status / per-sheet breakdown. */
 export class ImportJobStatusResponseDto {
   @ApiProperty({ example: 'a1b2c3d4' })
@@ -604,4 +667,10 @@ export class ImportJobStatusResponseDto {
   @ValidateNested({ each: true })
   @Type(() => ImportRowErrorDto)
   errors: ImportRowErrorDto[] = [];
+  @ApiProperty({
+    type: ImportImagesDto,
+    nullable: true,
+    description: 'null when no row asked for a photo.',
+  })
+  images: ImportImagesDto | null;
 }

@@ -52,6 +52,7 @@ const EXAMPLE_VALUES: Record<string, string | number> = {
   type: 'Producto',
   tracksStock: 'Sí',
   taxCode: 'IVA',
+  image: 'https://ejemplo.com/foto.jpg',
 };
 
 export interface TemplateColumn {
@@ -179,6 +180,7 @@ export class TemplateService {
       '',
       'Cada fila se crea mediante el servicio de creacion de la entidad.',
       'Productos - Un producto que ya existe (mismo SKU o código de barras) se deja como está, salvo que elijas actualizarlo antes de confirmar. Una celda vacía no borra nada y para cambiar precios basta con el SKU y la columna que cambia.',
+      'Productos - En «Imagen» puedes escribir la dirección https:// pública de una foto jpg, png, webp o gif. Las fotos se copian después de guardar las filas.',
       'Puedes corregir errores y reintentar fila por fila desde la interfaz.',
     );
 
