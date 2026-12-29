@@ -1,4 +1,8 @@
-import { Injectable, BadRequestException } from '@nestjs/common';
+import {
+  BadRequestException,
+  Injectable,
+  ServiceUnavailableException,
+} from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { v2 as cloudinary } from 'cloudinary';
 import * as streamifier from 'streamifier';
@@ -10,6 +14,7 @@ import {
   toPublicImageUrl,
   UPLOAD_TIMEOUT_MS,
 } from './image-source';
+import { recordProtectedDiagnostic } from '../common/errors/protected-diagnostics';
 
 /** A photo Cloudinary did not store. Holds no address: it may carry secrets. */
 export class ImageUploadError extends Error {
@@ -23,8 +28,8 @@ export class ImageUploadError extends Error {
 }
 
 /**
- * Servicio híbrido: Intenta Cloudinary primero, fallback a almacenamiento local
- * Útil para desarrollo sin internet o cuando Cloudinary no responde
+ * Guarda las imágenes en Cloudinary. Solo escribe en disco local cuando el
+ * entorno lo pide (`CLOUDINARY_FALLBACK_LOCAL=true`, para desarrollo sin internet)
  */
 @Injectable()
 export class CloudinaryService {
@@ -159,18 +164,15 @@ export class CloudinaryService {
       return this.uploadLocal(file, folder);
     }
 
-    // Intentar Cloudinary
+    // A failure is told, never hidden behind a local file: nothing serves those
+    // to the browser, so the image would look saved and show broken.
     try {
       return await this.uploadCloudinary(file, folder);
     } catch (error) {
-      // Si falla por conexión, usar fallback local automáticamente
-      if (error.message?.includes('Cloudinary') || error.code === 'ENOTFOUND') {
-        console.warn(
-          '⚠️ Cloudinary no disponible, usando almacenamiento local',
-        );
-        return this.uploadLocal(file, folder);
-      }
-      throw error;
+      recordProtectedDiagnostic({ boundary: 'image-upload' }, error);
+      throw new ServiceUnavailableException(
+        'No se pudo guardar la imagen. Inténtalo de nuevo; si sigue fallando, prueba con otra.',
+      );
     }
   }
 
@@ -187,13 +189,11 @@ export class CloudinaryService {
         },
         (error, result) => {
           if (error) {
-            reject(
-              new BadRequestException('Error uploading image to Cloudinary'),
-            );
+            reject(new ImageUploadError(error.http_code));
           } else if (result) {
             resolve(result.secure_url);
           } else {
-            reject(new BadRequestException('No result from Cloudinary'));
+            reject(new ImageUploadError());
           }
         },
       );

@@ -1539,8 +1539,11 @@ export class ProductsService {
       }
     }
 
-    // Normalize empty barcode to null before comparing or saving
-    const normalizedBarcode = updateProductDto.barcode?.trim() || null;
+    // An absent barcode keeps the stored one; an empty one clears it.
+    const normalizedBarcode =
+      updateProductDto.barcode === undefined
+        ? existingProduct.barcode
+        : normalizeBarcode(updateProductDto.barcode);
 
     if (normalizedBarcode && normalizedBarcode !== existingProduct.barcode) {
       const existingBarcode = await this.prisma.product.findUnique({
@@ -2179,46 +2182,6 @@ export class ProductsService {
   async uploadImage(file: Express.Multer.File) {
     const imageUrl = await this.cloudinaryService.uploadImage(file, 'products');
     return { imageUrl };
-  }
-
-  async uploadProductImage(
-    productId: string,
-    file: Express.Multer.File,
-    organizationId: string | undefined,
-  ) {
-    if (!organizationId) {
-      throw new BadRequestException(
-        'Organization ID is required for this operation',
-      );
-    }
-    const product = await this.prisma.product.findFirst({
-      where: { id: productId, organizationId },
-    });
-
-    if (!product) {
-      throw new NotFoundException('Product not found');
-    }
-
-    const imageUrl = await this.cloudinaryService.uploadImage(file, 'products');
-
-    if (product.imageUrl) {
-      try {
-        const publicId = this.cloudinaryService.extractPublicId(
-          product.imageUrl,
-        );
-        await this.cloudinaryService.deleteImage(publicId);
-      } catch (error) {
-        console.error('Error deleting old image:', error);
-      }
-    }
-
-    const updatedProduct = await this.prisma.product.update({
-      where: { id: productId },
-      data: { imageUrl },
-      include: { category: true },
-    });
-
-    return updatedProduct;
   }
 
   async reactivate(id: string, organizationId: string | undefined) {

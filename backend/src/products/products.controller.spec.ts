@@ -25,7 +25,6 @@ describe('ProductsController — promotion write authorization', () => {
     reactivate: jest.fn(),
     getLowStockProducts: jest.fn(),
     uploadImage: jest.fn(),
-    uploadProductImage: jest.fn(),
   };
 
   const createContext = (
