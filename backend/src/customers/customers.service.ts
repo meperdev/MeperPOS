@@ -94,14 +94,12 @@ export class CustomersService {
       const created = await tx.customer.create({
         data: { ...createCustomerDto, organizationId },
       });
-      if (createCustomerDto.placaMoto?.trim()) {
-        await synchronizeLegacyCustomerPlate(
-          tx,
-          organizationId,
-          created.id,
-          createCustomerDto.placaMoto,
-        );
-      }
+      await this.openPlate(
+        tx,
+        organizationId,
+        created.id,
+        createCustomerDto.placaMoto,
+      );
       return created;
     }, PLAN_LIMIT_TRANSACTION_OPTIONS);
     const customer = await transaction.catch((error: unknown) => {
@@ -118,6 +116,58 @@ export class CustomersService {
     this.planLimitService.invalidateCache('customers', organizationId);
 
     return customer;
+  }
+
+  /**
+   * {@link create} for many customers in one transaction: all of them are
+   * stored or none. A taken document is refused by its unique constraint, not
+   * read beforehand.
+   */
+  async createBatch(
+    dtos: CreateCustomerDto[],
+    organizationId: string | undefined,
+  ): Promise<void> {
+    if (!organizationId) {
+      throw new BadRequestException(
+        'Organization ID is required for this operation',
+      );
+    }
+
+    await this.prisma.$transaction(async (tx) => {
+      await this.planLimitService.assertCanCreateWithinTx(
+        tx,
+        'customers',
+        organizationId,
+        dtos.length,
+      );
+      const created = await tx.customer.createManyAndReturn({
+        data: dtos.map((dto) => ({ ...dto, organizationId })),
+        select: { id: true, placaMoto: true },
+      });
+      // One vehicle per plate: only these rows cost a query of their own.
+      for (const { id, placaMoto } of created) {
+        await this.openPlate(tx, organizationId, id, placaMoto);
+      }
+    }, PLAN_LIMIT_TRANSACTION_OPTIONS);
+
+    this.planLimitService.invalidateCache('customers', organizationId);
+  }
+
+  /** The vehicle of the plate a customer is created with. */
+  private async openPlate(
+    tx: Prisma.TransactionClient,
+    organizationId: string,
+    customerId: string,
+    plate: string | null | undefined,
+  ) {
+    if (plate?.trim()) {
+      await synchronizeLegacyCustomerPlate(
+        tx,
+        organizationId,
+        customerId,
+        plate,
+      );
+    }
   }
 
   async findAll(

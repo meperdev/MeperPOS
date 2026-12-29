@@ -37,13 +37,19 @@ const products = (
   ...rows: ExcelJS.CellValue[][]
 ): SheetFixture => ({ name: 'Productos', headers, rows });
 
+/** A batch of the fake services creates its rows, one `create` each. */
+const batching = (create: jest.Mock) =>
+  jest.fn(async (rows: unknown[], ...context: unknown[]) => {
+    for (const row of rows) await create(row, ...context);
+  });
+
 describe('Import transparency', () => {
   let service: MultiSheetImportService;
   let prisma: any;
   let planLimits: { getLimitStatus: jest.Mock; invalidateCache: jest.Mock };
-  let productsService: { create: jest.Mock };
-  let customersService: { create: jest.Mock };
-  let suppliersService: { create: jest.Mock };
+  let productsService: { create: jest.Mock; createBatch: jest.Mock };
+  let customersService: { create: jest.Mock; createBatch: jest.Mock };
+  let suppliersService: { create: jest.Mock; createBatch: jest.Mock };
   let usersService: { create: jest.Mock };
   let modules: { isEnabled: jest.Mock };
 
@@ -87,9 +93,21 @@ describe('Import transparency', () => {
         .mockResolvedValue({ current: 0, limit: -1, exceeded: false }),
       invalidateCache: jest.fn(),
     };
-    productsService = { create: jest.fn().mockResolvedValue(undefined) };
-    customersService = { create: jest.fn().mockResolvedValue(undefined) };
-    suppliersService = { create: jest.fn().mockResolvedValue(undefined) };
+    const productsCreate = jest.fn().mockResolvedValue(undefined);
+    productsService = {
+      create: productsCreate,
+      createBatch: batching(productsCreate),
+    };
+    const customersCreate = jest.fn().mockResolvedValue(undefined);
+    customersService = {
+      create: customersCreate,
+      createBatch: batching(customersCreate),
+    };
+    const suppliersCreate = jest.fn().mockResolvedValue(undefined);
+    suppliersService = {
+      create: suppliersCreate,
+      createBatch: batching(suppliersCreate),
+    };
     usersService = { create: jest.fn().mockResolvedValue(undefined) };
     modules = { isEnabled: jest.fn().mockResolvedValue(true) };
     service = new MultiSheetImportService(
@@ -200,6 +218,7 @@ describe('Import transparency', () => {
     );
 
     it('keeps the type and stock tracking of a row on retry', async () => {
+      productsService.createBatch.mockRejectedValueOnce(new Error('boom'));
       productsService.create.mockRejectedValueOnce(new Error('boom'));
       const failed = await run(
         products(headers, [
@@ -364,6 +383,10 @@ describe('Import transparency', () => {
       ['Admin', 'ADMIN'],
       ['inventory_user', 'INVENTORY_USER'],
     ])('reads the role %s', async (written, role) => {
+      // Only the primary owner gets as far as creating an ADMIN.
+      prisma.organizationUser.findFirst.mockResolvedValue({
+        isPrimaryOwner: true,
+      });
       await run({
         name: 'Usuarios',
         headers: ['Email', 'Contraseña', 'Nombre', 'Rol'],
@@ -893,7 +916,8 @@ describe('Import transparency', () => {
       expect(after.errors).toEqual(expected);
       expect(before.willCreate).toBe(1);
       expect(after.importedCount).toBe(1);
-      expect(prisma.user.findMany).toHaveBeenCalledTimes(1);
+      // Once for the preview and once for the run, which refuses them too.
+      expect(prisma.user.findMany).toHaveBeenCalledTimes(2);
     });
 
     it('lets the primary owner preview an ADMIN row', async () => {
@@ -1102,6 +1126,7 @@ describe('Import transparency', () => {
     });
 
     it('keeps an assumed value assumed when the row is retried', async () => {
+      productsService.createBatch.mockRejectedValueOnce(new Error('boom'));
       productsService.create.mockRejectedValueOnce(new Error('boom'));
       const failed = await run(
         products(

@@ -2,6 +2,7 @@ import { Injectable } from '@nestjs/common';
 import type {
   ImportSheetHandler,
   ParsedFileRow,
+  RowOutcome,
   SheetRowContext,
   ValidationResult,
 } from '../import-sheet-handler.interface';
@@ -76,5 +77,13 @@ export class CustomerHandler implements ImportSheetHandler {
     ctx: SheetRowContext,
   ): Promise<void> {
     await this.customersService.create(data as never, ctx.organizationId);
+  }
+
+  async createBatch(
+    rows: Record<string, unknown>[],
+    ctx: SheetRowContext,
+  ): Promise<RowOutcome[]> {
+    await this.customersService.createBatch(rows as never, ctx.organizationId);
+    return rows.map(() => ({}));
   }
 }

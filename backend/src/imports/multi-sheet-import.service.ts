@@ -44,9 +44,11 @@ import type {
   ImportSheetHandler,
   ParsedFileRow,
   RowError,
+  RowOutcome,
   SheetId,
   SheetRowContext,
   SheetStatus,
+  ValidationResult,
 } from './engine/import-sheet-handler.interface';
 import { hasEffectiveRole } from '../common/guards/role-hierarchy';
 
@@ -89,11 +91,15 @@ interface ImportOwner {
 interface DryRun {
   creatable: Array<{ rowIndex: number; data: Record<string, unknown> }>;
   errors: Array<RowError & { rowIndex: number }>;
-  /**
-   * The rows that would reach their create step, in order: the creatable ones
-   * and those only the database refuses.
-   */
-  attempted: Record<string, unknown>[];
+}
+
+/** What the create services would refuse, told from one read of the database. */
+type FindRefusal = (data: Record<string, unknown>) => Error | undefined;
+
+/** A row and what the checks before writing said of it. */
+interface CheckedRow {
+  row: ParsedFileRow;
+  result: ValidationResult;
 }
 
 interface ParsedWorkbookSheet {
@@ -161,6 +167,8 @@ const SHEET_LIMIT_TYPES: Partial<Record<SheetId, LimitType>> = {
 };
 
 const MAX_FILE_ROWS = 5000;
+/** Rows written in one transaction. */
+const BATCH_SIZE = 200;
 const JOB_TTL_MS = 30 * 60 * 1000;
 const MAX_RECENT_EVENTS = 10;
 const MAX_PREVIEW_ERRORS = 100;
@@ -674,6 +682,10 @@ export class MultiSheetImportService implements OnModuleDestroy {
       sheetId,
       job.organizationId,
     );
+    // Read once, and shared by the plan gate and the rows.
+    let refusals: Promise<FindRefusal> | undefined;
+    const loadRefusals = () =>
+      (refusals ??= this.loadCreationRefusals(job, sheetId, parsed.rows));
 
     const overLimit = await this.findPlanOverflow(
       sheetId,
@@ -685,6 +697,7 @@ export class MultiSheetImportService implements OnModuleDestroy {
             sheetId,
             parsed.rows,
             existingKeys,
+            await loadRefusals(),
             disabledFields,
           )
         ).creatable.length,
@@ -705,11 +718,8 @@ export class MultiSheetImportService implements OnModuleDestroy {
     sheet.status = 'PROCESSING';
     const ctx = this.sheetContext(job, sheet, existingKeys, disabledFields);
 
-    for (const row of parsed.rows) {
-      sheet.processedRows += 1;
-      job.processedRows += 1;
-      await this.processRow(job, sheet, handler, row, ctx);
-    }
+    const findRefusal = await loadRefusals();
+    await this.writeRows(job, sheet, handler, parsed.rows, ctx, findRefusal);
 
     sheet.status = 'COMPLETED';
     this.addEvent(job, 'INFO', `Hoja ${sheetId} procesada`, 1);
@@ -793,36 +803,47 @@ export class MultiSheetImportService implements OnModuleDestroy {
     sheetId: SheetId,
     rows: ParsedFileRow[],
     existingKeys: Set<string>,
+    findRefusal: FindRefusal,
     disabledFields?: ReadonlySet<string>,
   ): Promise<DryRun> {
     const handler = this.buildRegistry().get(sheetId)!;
     const ctx = this.rowContext(owner, new Set(existingKeys), disabledFields);
-    const findRefusal = await this.loadCreationRefusals(owner, sheetId, rows);
-    const run: DryRun = { creatable: [], errors: [], attempted: [] };
+    const run: DryRun = { creatable: [], errors: [] };
 
     for (const row of rows) {
       const { rowIndex } = row;
-      const result = handler.validateRow(row, ctx);
-      if (!result.ok) {
+      const result = this.checkRow(handler, row, ctx, findRefusal);
+      if (result.ok) {
+        run.creatable.push({ rowIndex, data: result.data });
+      } else {
         run.errors.push({ rowIndex, ...result.error });
-        continue;
       }
-
-      run.attempted.push(result.data);
-      const refusal = findRefusal(result.data);
-      if (refusal) {
-        // As in the real run, a row that is not created frees its codes.
-        handler.releaseRow?.(result.data);
-        run.errors.push({
-          rowIndex,
-          ...this.mapCreationError(refusal, rowIndex, result.data),
-        });
-        continue;
-      }
-      run.creatable.push({ rowIndex, data: result.data });
     }
 
     return run;
+  }
+
+  /**
+   * Every check of a row that writes nothing. A refused row is not created, so
+   * it frees its codes.
+   */
+  private checkRow(
+    handler: ImportSheetHandler,
+    row: ParsedFileRow,
+    ctx: SheetRowContext,
+    findRefusal: FindRefusal,
+  ): ValidationResult {
+    const result = handler.validateRow(row, ctx);
+    if (!result.ok) return result;
+
+    const refusal = findRefusal(result.data);
+    if (!refusal) return result;
+
+    handler.releaseRow?.(result.data);
+    return {
+      ok: false,
+      error: this.mapCreationError(refusal, row.rowIndex, result.data),
+    };
   }
 
   /**
@@ -835,7 +856,7 @@ export class MultiSheetImportService implements OnModuleDestroy {
     owner: ImportOwner,
     sheetId: SheetId,
     rows: ParsedFileRow[],
-  ): Promise<(data: Record<string, unknown>) => Error | undefined> {
+  ): Promise<FindRefusal> {
     if (sheetId === 'productos') {
       const barcodes = new Set<string>();
       for (const row of rows) {
@@ -952,6 +973,7 @@ export class MultiSheetImportService implements OnModuleDestroy {
       sheetId,
       parsed.rows,
       existingKeys,
+      await this.loadCreationRefusals(job, sheetId, parsed.rows),
       disabledFields,
     );
     const overLimit = await this.findPlanOverflow(
@@ -969,13 +991,13 @@ export class MultiSheetImportService implements OnModuleDestroy {
       ...this.rowContext(job, existingKeys),
       onCategoryChange: (change, name) => notices.addCategory(change, name),
     };
-    const planned = await handler.planCreation?.(run.attempted, ctx);
-    const categories = new Map(
-      run.attempted.map((data, index) => [data, planned?.[index]?.category]),
+    const planned = await handler.planCreation?.(
+      run.creatable.map(({ data }) => data),
+      ctx,
     );
-    for (const { rowIndex, data } of run.creatable) {
-      notices.addRow(rowIndex, data, categories.get(data));
-    }
+    run.creatable.forEach(({ rowIndex, data }, index) =>
+      notices.addRow(rowIndex, data, planned?.[index]?.category),
+    );
 
     return {
       ...sheet,
@@ -993,12 +1015,12 @@ export class MultiSheetImportService implements OnModuleDestroy {
         })),
       sample: run.creatable
         .slice(0, PREVIEW_SAMPLE_ROWS)
-        .map(({ rowIndex, data }) => ({
+        .map(({ rowIndex, data }, index) => ({
           row: rowIndex,
           values: this.sampleValues(handler, {
             ...data,
-            ...(categories.get(data)
-              ? { category: categories.get(data)!.name }
+            ...(planned?.[index]?.category
+              ? { category: planned[index].category.name }
               : {}),
           }),
         })),
@@ -1066,14 +1088,96 @@ export class MultiSheetImportService implements OnModuleDestroy {
     };
   }
 
-  private async processRow(
+  /**
+   * Creates the rows of a sheet, in batches where its handler can. Either way
+   * each row ends up counted and reported as if created one by one, in order.
+   */
+  private async writeRows(
     job: MultiSheetJob,
     sheet: SheetJobState,
     handler: ImportSheetHandler,
-    row: ParsedFileRow,
+    rows: ParsedFileRow[],
+    ctx: SheetRowContext,
+    findRefusal: FindRefusal,
+  ) {
+    let batch: CheckedRow[] = [];
+    let creatable = 0;
+
+    for (const [index, row] of rows.entries()) {
+      const result = this.checkRow(handler, row, ctx, findRefusal);
+      if (!handler.createBatch) {
+        await this.createOne(job, sheet, handler, { row, result }, ctx);
+        continue;
+      }
+
+      batch.push({ row, result });
+      if (result.ok) creatable += 1;
+      if (creatable === BATCH_SIZE || index === rows.length - 1) {
+        await this.writeBatch(job, sheet, handler, batch, ctx, findRefusal);
+        batch = [];
+        creatable = 0;
+      }
+    }
+  }
+
+  private async writeBatch(
+    job: MultiSheetJob,
+    sheet: SheetJobState,
+    handler: ImportSheetHandler,
+    batch: CheckedRow[],
+    ctx: SheetRowContext,
+    findRefusal: FindRefusal,
+  ) {
+    const creatable = batch.flatMap(({ result }) =>
+      result.ok ? [result.data] : [],
+    );
+    let outcomes: RowOutcome[] = [];
+    try {
+      if (creatable.length > 0) {
+        outcomes = await handler.createBatch!(creatable, ctx);
+      }
+    } catch (error) {
+      recordProtectedDiagnostic(
+        {
+          boundary: 'multi-sheet-import-batch',
+          jobId: job.id,
+          row: batch[0].row.rowIndex,
+        },
+        error,
+      );
+      // Nothing was stored: the rows go one by one, each with its own error.
+      // Where a row frees its codes when it fails, the rows are checked again,
+      // after releasing them all, so a later row can take them.
+      creatable.forEach((data) => handler.releaseRow?.(data));
+      for (const checked of batch) {
+        const { row } = checked;
+        const result = handler.releaseRow
+          ? this.checkRow(handler, row, ctx, findRefusal)
+          : checked.result;
+        await this.createOne(job, sheet, handler, { row, result }, ctx);
+      }
+      return;
+    }
+
+    let next = 0;
+    for (const { row, result } of batch) {
+      this.countProcessed(job, sheet);
+      if (result.ok) {
+        this.addImportedRow(job, sheet, row, result.data, outcomes[next++]);
+      } else {
+        this.addRowError(job, sheet, handler, row, result.error, ctx);
+      }
+    }
+  }
+
+  private async createOne(
+    job: MultiSheetJob,
+    sheet: SheetJobState,
+    handler: ImportSheetHandler,
+    { row, result }: CheckedRow,
     ctx: SheetRowContext,
   ) {
-    const result = handler.validateRow(row, ctx);
+    this.countProcessed(job, sheet);
     if (!result.ok) {
       this.addRowError(job, sheet, handler, row, result.error, ctx);
       return;
@@ -1081,15 +1185,7 @@ export class MultiSheetImportService implements OnModuleDestroy {
 
     try {
       const outcome = await handler.createRow(result.data, ctx);
-      sheet.notices.addRow(row.rowIndex, result.data, outcome?.category);
-      job.importedCount += 1;
-      sheet.imported += 1;
-      this.addEvent(
-        job,
-        'SUCCESS',
-        `Fila ${row.rowIndex} importada`,
-        row.rowIndex,
-      );
+      this.addImportedRow(job, sheet, row, result.data, outcome);
     } catch (error) {
       recordProtectedDiagnostic(
         {
@@ -1103,6 +1199,24 @@ export class MultiSheetImportService implements OnModuleDestroy {
       const mapped = this.mapCreationError(error, row.rowIndex, result.data);
       this.addRowError(job, sheet, handler, row, mapped, ctx);
     }
+  }
+
+  private countProcessed(job: MultiSheetJob, sheet: SheetJobState) {
+    sheet.processedRows += 1;
+    job.processedRows += 1;
+  }
+
+  private addImportedRow(
+    job: MultiSheetJob,
+    sheet: SheetJobState,
+    { rowIndex }: ParsedFileRow,
+    data: Record<string, unknown>,
+    outcome: RowOutcome | void,
+  ) {
+    sheet.notices.addRow(rowIndex, data, outcome?.category);
+    job.importedCount += 1;
+    sheet.imported += 1;
+    this.addEvent(job, 'SUCCESS', `Fila ${rowIndex} importada`, rowIndex);
   }
 
   private addRowError(

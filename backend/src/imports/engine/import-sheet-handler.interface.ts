@@ -105,6 +105,14 @@ export interface ImportSheetHandler {
     data: Record<string, unknown>,
     ctx: SheetRowContext,
   ): Promise<RowOutcome | void>;
+  /**
+   * `createRow` for many rows at once, one outcome per row: all of them are
+   * created or none.
+   */
+  createBatch?(
+    rows: Record<string, unknown>[],
+    ctx: SheetRowContext,
+  ): Promise<RowOutcome[]>;
   /** What `createRow` would do for these rows, in order, without writing. */
   planCreation?(
     rows: Record<string, unknown>[],

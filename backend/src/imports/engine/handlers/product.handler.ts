@@ -409,15 +409,40 @@ export class ProductHandler implements ImportSheetHandler {
     data: Record<string, unknown>,
     ctx: SheetRowContext,
   ): Promise<RowOutcome> {
-    const parsed = data as unknown as ParsedProductData;
-    const category = await this.resolveCategory(parsed.category, ctx);
+    const { category, input } = await this.toCreation(data, ctx);
+    await this.productsService.create(input, ctx.userId, ctx.organizationId);
+    return { category };
+  }
 
-    await this.productsService.create(
-      { ...toProductInput(parsed), categoryId: category.id },
+  async createBatch(
+    rows: Record<string, unknown>[],
+    ctx: SheetRowContext,
+  ): Promise<RowOutcome[]> {
+    // One after the other: rows that name a new category must find it.
+    const creations: Array<Awaited<ReturnType<ProductHandler['toCreation']>>> =
+      [];
+    for (const data of rows) {
+      creations.push(await this.toCreation(data, ctx));
+    }
+    await this.productsService.createBatch(
+      creations.map(({ input }) => input),
       ctx.userId,
       ctx.organizationId,
     );
-    return { category };
+    return creations.map(({ category }) => ({ category }));
+  }
+
+  /** What a row asks `ProductsService` for, with its category resolved. */
+  private async toCreation(
+    data: Record<string, unknown>,
+    ctx: SheetRowContext,
+  ) {
+    const parsed = data as unknown as ParsedProductData;
+    const category = await this.resolveCategory(parsed.category, ctx);
+    return {
+      category,
+      input: { ...toProductInput(parsed), categoryId: category.id },
+    };
   }
 
   /**

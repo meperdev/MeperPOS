@@ -42,6 +42,12 @@ function makeFile(buffer: Buffer, name = 'import.xlsx'): Express.Multer.File {
   } as Express.Multer.File;
 }
 
+/** A batch of the fake services creates its rows, one `create` each. */
+const batching = (create: jest.Mock) =>
+  jest.fn(async (rows: unknown[], ...context: unknown[]) => {
+    for (const row of rows) await create(row, ...context);
+  });
+
 describe('MultiSheetImportService', () => {
   let service: MultiSheetImportService;
   let prisma: any;
@@ -51,9 +57,9 @@ describe('MultiSheetImportService', () => {
     invalidateCache: jest.Mock;
     checkLimit: jest.Mock;
   };
-  let productsService: { create: jest.Mock };
-  let customersService: { create: jest.Mock };
-  let suppliersService: { create: jest.Mock };
+  let productsService: { create: jest.Mock; createBatch: jest.Mock };
+  let customersService: { create: jest.Mock; createBatch: jest.Mock };
+  let suppliersService: { create: jest.Mock; createBatch: jest.Mock };
   let usersService: { create: jest.Mock };
 
   beforeEach(() => {
@@ -87,9 +93,21 @@ describe('MultiSheetImportService', () => {
         .fn()
         .mockResolvedValue({ allowed: true, current: 0, limit: -1 }),
     };
-    productsService = { create: jest.fn().mockResolvedValue(undefined) };
-    customersService = { create: jest.fn().mockResolvedValue(undefined) };
-    suppliersService = { create: jest.fn().mockResolvedValue(undefined) };
+    const productsCreate = jest.fn().mockResolvedValue(undefined);
+    productsService = {
+      create: productsCreate,
+      createBatch: batching(productsCreate),
+    };
+    const customersCreate = jest.fn().mockResolvedValue(undefined);
+    customersService = {
+      create: customersCreate,
+      createBatch: batching(customersCreate),
+    };
+    const suppliersCreate = jest.fn().mockResolvedValue(undefined);
+    suppliersService = {
+      create: suppliersCreate,
+      createBatch: batching(suppliersCreate),
+    };
     usersService = { create: jest.fn().mockResolvedValue(undefined) };
 
     service = new MultiSheetImportService(
@@ -1289,6 +1307,7 @@ describe('MultiSheetImportService', () => {
     });
 
     it('imports the row on retry after it failed to save', async () => {
+      productsService.createBatch.mockRejectedValueOnce(new Error('db down'));
       productsService.create.mockRejectedValueOnce(new Error('db down'));
       const jobId = await importProducts([bread]);
 
@@ -1296,6 +1315,7 @@ describe('MultiSheetImportService', () => {
     });
 
     it('imports the row on retry after a retry failed to save', async () => {
+      productsService.createBatch.mockRejectedValueOnce(new Error('db down'));
       productsService.create
         .mockRejectedValueOnce(new Error('db down'))
         .mockRejectedValueOnce(new Error('db down'));
@@ -1306,6 +1326,7 @@ describe('MultiSheetImportService', () => {
     });
 
     it('imports the row on retry after the plan limit refused a retry', async () => {
+      productsService.createBatch.mockRejectedValueOnce(new Error('db down'));
       productsService.create.mockRejectedValueOnce(new Error('db down'));
       const jobId = await importProducts([bread]);
       planLimits.getLimitStatus.mockResolvedValueOnce({
@@ -1322,6 +1343,7 @@ describe('MultiSheetImportService', () => {
     });
 
     it('lets a later row use the codes of a row that failed to save', async () => {
+      productsService.createBatch.mockRejectedValueOnce(new Error('db down'));
       productsService.create.mockRejectedValueOnce(new Error('db down'));
       const jobId = await importProducts([bread, bread]);
 
@@ -1471,6 +1493,7 @@ describe('MultiSheetImportService', () => {
 
   it('sanitizes unexpected row, event, and job diagnostics in multi-sheet status', async () => {
     const marker = 'sensitive-multi-sheet-db-marker';
+    productsService.createBatch.mockRejectedValueOnce(new Error(marker));
     productsService.create.mockRejectedValueOnce(new Error(marker));
     const recordDiagnostic = jest.spyOn(
       protectedDiagnostics,

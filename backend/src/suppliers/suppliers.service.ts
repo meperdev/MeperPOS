@@ -30,6 +30,23 @@ export class SuppliersService {
     });
   }
 
+  /**
+   * {@link create} for many suppliers in one insert: all of them are stored or
+   * none. A taken document is refused by its unique constraint, not read
+   * beforehand.
+   */
+  async createBatch(
+    dtos: CreateSupplierDto[],
+    organizationId: string | undefined,
+  ): Promise<void> {
+    if (!organizationId) {
+      throw new BadRequestException('Organization ID is required for this operation');
+    }
+    await this.prisma.supplier.createMany({
+      data: dtos.map((dto) => ({ ...dto, organizationId })),
+    });
+  }
+
   async findAll(query: QuerySuppliersDto, organizationId: string | undefined) {
     const page = query.page ?? 1;
     const limit = query.limit ?? 10;
