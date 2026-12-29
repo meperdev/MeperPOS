@@ -103,6 +103,7 @@ describe('Import batches: database calls', () => {
         findMany: call('product.findMany', none),
         createManyAndReturn: call('product.createManyAndReturn', returned),
       },
+      productStock: { findMany: call('productStock.findMany', none) },
       category: {
         findFirst: call('category.findFirst', () => ({
           id: 'cat-1',
@@ -157,9 +158,10 @@ describe('Import batches: database calls', () => {
     expect(calls).toEqual({
       // Existing SKUs and the job's one category.
       'product.findMany': 1,
+      'productStock.findMany': 1,
       'category.findFirst': 1,
       // Per batch.
-      'category.findMany': 5,
+      'category.findMany': 6,
       $transaction: 5,
       'product.createManyAndReturn': 5,
       'location.findFirst': 5,
@@ -220,6 +222,7 @@ describe('Import batches: the same result as row by row', () => {
     saved = [];
     refuse = () => undefined;
     prisma = {
+      productStock: { findMany: jest.fn().mockResolvedValue([]) },
       product: { findMany: jest.fn().mockResolvedValue([]) },
       customer: { findMany: jest.fn().mockResolvedValue([]) },
       user: { findMany: jest.fn().mockResolvedValue([]) },
@@ -360,9 +363,9 @@ describe('Import batches: the same result as row by row', () => {
   ];
 
   function barcodeInDatabase() {
-    prisma.product.findMany.mockImplementation(({ where }: any) =>
-      Promise.resolve(where.barcode ? [{ barcode: 'TAKEN' }] : []),
-    );
+    prisma.product.findMany.mockResolvedValue([
+      { id: 'db', sku: 'DB', barcode: 'TAKEN', name: 'En la base' },
+    ]);
   }
 
   const refusedSheet: SheetFixture = {
@@ -397,12 +400,12 @@ describe('Import batches: the same result as row by row', () => {
       [{ data: { name: 'Licores', organizationId: 'org-1' } }],
     ]);
     expect(status.errors.map(({ row, code }) => [row, code])).toEqual([
-      [2, 'DUPLICATE_BARCODE'],
+      [2, 'MATCH_CONFLICT'],
       [4, 'EMPTY_NAME'],
       [255, 'DUPLICATE_SKU'],
     ]);
-    // One read of the barcodes, however many batches.
-    expect(prisma.product.findMany).toHaveBeenCalledTimes(2);
+    // One read of the products, however many batches.
+    expect(prisma.product.findMany).toHaveBeenCalledTimes(1);
   });
 
   it('previews what the run then does', async () => {
@@ -414,7 +417,7 @@ describe('Import batches: the same result as row by row', () => {
       'org-1',
       OrgRole.ADMIN,
     );
-    service.confirmImport(before.jobId, 'user-1', 'org-1', OrgRole.ADMIN);
+    await service.confirmImport(before.jobId, 'user-1', 'org-1', OrgRole.ADMIN);
     const after = await finished(service, before.jobId);
 
     expect(before.willCreate).toBe(after.importedCount);
@@ -478,9 +481,11 @@ describe('Import status and memory', () => {
 
   beforeEach(() => {
     prisma = {
+      productStock: { findMany: jest.fn().mockResolvedValue([]) },
       product: { findMany: jest.fn().mockResolvedValue([]) },
       customer: { findMany: jest.fn().mockResolvedValue([]) },
       category: {
+        findMany: jest.fn().mockResolvedValue([]),
         findFirst: jest
           .fn()
           .mockResolvedValue({ id: 'cat-1', name: 'General', active: true }),

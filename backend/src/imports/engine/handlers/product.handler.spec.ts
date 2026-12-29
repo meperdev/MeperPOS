@@ -4,6 +4,7 @@ import type {
   SheetRowContext,
 } from '../import-sheet-handler.interface';
 import { buildGeneratedSku } from '../../helpers/row-validator';
+import { ProductCatalog } from '../product-catalog';
 
 describe('parseProductRow', () => {
   it('accepts a minimal valid row and defaults sku/category/cost fields', () => {
@@ -304,18 +305,21 @@ describe('ProductHandler', () => {
       }
     });
 
-    it('detects a sku already present in the organization (seeded existing keys)', () => {
-      const ctx = makeCtx({ existingKeys: new Set(['pan']) });
+    it('matches a sku already present in the organization instead of creating it', () => {
+      const catalog = new ProductCatalog([
+        { id: 'p1', sku: 'pan', name: 'Pan', barcode: null } as never,
+      ]);
+      const ctx = makeCtx({ catalog });
 
       const result = handler.validateRow(
         makeRow({ 'Nombre': 'Pan', 'SKU': 'Pan', 'Precio': '5000', 'Stock': '10' }),
         ctx,
       );
 
-      expect(result.ok).toBe(false);
-      if (!result.ok) {
-        expect(result.error.errorCode).toBe('DUPLICATE_SKU');
-      }
+      expect(result).toMatchObject({
+        ok: true,
+        match: { product: { id: 'p1' }, written: { quantity: 10 } },
+      });
     });
 
     it('returns parsed product data on a valid row', () => {

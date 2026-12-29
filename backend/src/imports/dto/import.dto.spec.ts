@@ -48,6 +48,8 @@ describe('ImportDtos', () => {
         imported: 1,
         skipped: 0,
         errors: 0,
+        updated: 0,
+        unchanged: 0,
         warnings: 0,
       });
       const errors = await validate(sheet);

@@ -71,6 +71,7 @@ describe('MultiSheetImportService', () => {
   beforeEach(() => {
     prisma = {
       product: { findMany: jest.fn().mockResolvedValue([]) },
+      productStock: { findMany: jest.fn().mockResolvedValue([]) },
       customer: { findMany: jest.fn().mockResolvedValue([]) },
       supplier: { findMany: jest.fn().mockResolvedValue([]) },
       organizationUser: {
@@ -80,6 +81,7 @@ describe('MultiSheetImportService', () => {
       // The users dry run asks which emails are registered anywhere.
       user: { findMany: jest.fn().mockResolvedValue([]) },
       category: {
+        findMany: jest.fn().mockResolvedValue([]),
         findFirst: jest
           .fn()
           .mockResolvedValue({ id: 'cat-1', name: 'General', active: true }),
@@ -418,7 +420,7 @@ describe('MultiSheetImportService', () => {
       expect(productos?.planLimitRejected).not.toBe(true);
       expect(productos?.imported).toBe(1);
       expect(errorsOf(status, 'productos').map((e) => e.code)).toEqual([
-        'DUPLICATE_BARCODE',
+        'MATCH_CONFLICT',
       ]);
     });
 

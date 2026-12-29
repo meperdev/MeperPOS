@@ -158,6 +158,20 @@ describe('ImportsController', () => {
     });
   });
 
+  it('passes the chosen treatment of existing products, with who chose it', () => {
+    const products = { existing: 'update', stock: 'add' } as const;
+
+    controller.confirmImport('job-1', cashierUser, { products });
+
+    expect(multiSheetImportServiceMock.confirmImport).toHaveBeenCalledWith(
+      'job-1',
+      cashierUser.userId,
+      cashierUser.organizationId,
+      cashierUser.role,
+      { products, actor: cashierUser },
+    );
+  });
+
   describe('sheet-aware retry dispatch', () => {
     it('routes a non-productos sheetId to the multi-sheet service', async () => {
       await controller.retryImportRow(

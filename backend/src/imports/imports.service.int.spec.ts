@@ -128,14 +128,14 @@ describe('ImportsService — Integration (Two-Org Isolation)', () => {
       'ADMIN',
     );
 
-    expect(() =>
+    await expect(
       multiSheetService.confirmImport(
         preview.jobId,
         fixture.userAId,
         fixture.orgBId,
         'ADMIN',
       ),
-    ).toThrow(NotFoundException);
+    ).rejects.toThrow(NotFoundException);
     expect(
       multiSheetService.getImportStatus(preview.jobId, fixture.userAId).status,
     ).toBe('PREVIEW');

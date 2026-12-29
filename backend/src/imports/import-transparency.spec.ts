@@ -69,6 +69,7 @@ describe('Import transparency', () => {
   beforeEach(() => {
     prisma = {
       product: model(),
+      productStock: model(),
       customer: model(),
       supplier: model(),
       organizationUser: model(),
@@ -592,7 +593,7 @@ describe('Import transparency', () => {
   }
 
   async function confirm(jobId: string) {
-    service.confirmImport(jobId, 'user-1', 'org-1', OrgRole.ADMIN);
+    await service.confirmImport(jobId, 'user-1', 'org-1', OrgRole.ADMIN);
     await flush();
     return service.getImportStatus(jobId, 'user-1');
   }
@@ -710,7 +711,7 @@ describe('Import transparency', () => {
     it('imports only once confirmed', async () => {
       const result = await preview(...everySheet);
 
-      const confirmed = service.confirmImport(
+      const confirmed = await service.confirmImport(
         result.jobId,
         'user-1',
         'org-1',
@@ -738,19 +739,29 @@ describe('Import transparency', () => {
       const attempt = (user: string, organization: string | undefined) => () =>
         service.confirmImport(jobId, user, organization, OrgRole.ADMIN);
 
-      expect(attempt('user-2', 'org-1')).toThrow(NotFoundException);
-      expect(attempt('user-1', 'org-2')).toThrow(NotFoundException);
-      expect(attempt('user-1', undefined)).toThrow(NotFoundException);
-      expect(() =>
+      await expect(attempt('user-2', 'org-1')()).rejects.toThrow(
+        NotFoundException,
+      );
+      await expect(attempt('user-1', 'org-2')()).rejects.toThrow(
+        NotFoundException,
+      );
+      await expect(attempt('user-1', undefined)()).rejects.toThrow(
+        NotFoundException,
+      );
+      await expect(
         service.confirmImport('nope', 'user-1', 'org-1', OrgRole.ADMIN),
-      ).toThrow(NotFoundException);
+      ).rejects.toThrow(NotFoundException);
       await flush();
       expectNothingWritten();
 
-      attempt('user-1', 'org-1')();
-      expect(attempt('user-1', 'org-1')).toThrow(ConflictException);
+      await attempt('user-1', 'org-1')();
+      await expect(attempt('user-1', 'org-1')()).rejects.toThrow(
+        ConflictException,
+      );
       await flush();
-      expect(attempt('user-1', 'org-1')).toThrow(ConflictException);
+      await expect(attempt('user-1', 'org-1')()).rejects.toThrow(
+        ConflictException,
+      );
       expect(productsService.create).toHaveBeenCalledTimes(1);
     });
 
@@ -776,11 +787,11 @@ describe('Import transparency', () => {
 
         const stale = await start();
         minutes(31);
-        expect(() => confirmAs(stale.jobId)).toThrow(NotFoundException);
+        await expect(confirmAs(stale.jobId)).rejects.toThrow(NotFoundException);
 
         const fresh = await start();
         minutes(29);
-        confirmAs(fresh.jobId);
+        await confirmAs(fresh.jobId);
         await jest.advanceTimersByTimeAsync(10 * 60_000);
         expect(timed.getImportStatus(fresh.jobId, 'user-1').status).toBe(
           'COMPLETED',
@@ -832,16 +843,14 @@ describe('Import transparency', () => {
     });
 
     it('counts in the preview what the confirm then does', async () => {
-      const inDatabase = [{ sku: 'DB-SKU', barcode: 'DB-BAR' }];
-      prisma.product.findMany.mockImplementation(({ where }: any) =>
-        Promise.resolve(
-          where.barcode
-            ? inDatabase.filter(({ barcode }) =>
-                where.barcode.in.includes(barcode),
-              )
-            : inDatabase,
-        ),
-      );
+      prisma.product.findMany.mockResolvedValue([
+        { id: 'db', sku: 'DB-SKU', barcode: 'DB-BAR', name: 'En la base' },
+      ]);
+      // A matched row reads the sites the person could move stock at.
+      prisma.organization = {
+        findUniqueOrThrow: jest.fn().mockResolvedValue({ plan: 'BASIC' }),
+      };
+      prisma.location = { findMany: jest.fn().mockResolvedValue([]) };
       productsService.create.mockImplementation((input: any) =>
         input.barcode === 'DB-BAR'
           ? Promise.reject(new ConflictException('Barcode already exists'))
@@ -870,8 +879,16 @@ describe('Import transparency', () => {
       const before = await preview(sheet);
       const after = await confirm(before.jobId);
 
-      expect(before).toMatchObject({ willCreate: 3, errorCount: 6 });
-      expect(after).toMatchObject({ importedCount: 3, errorCount: 6 });
+      expect(before).toMatchObject({
+        willCreate: 3,
+        errorCount: 5,
+        existingCount: 1,
+      });
+      expect(after).toMatchObject({
+        importedCount: 3,
+        errorCount: 5,
+        skippedCount: 1,
+      });
       expect(before.sheets[0].errors).toEqual(
         after.errors.map(({ row, code, message, field }) => ({
           row,
@@ -934,7 +951,7 @@ describe('Import transparency', () => {
       expect(result).toMatchObject({ willCreate: 1, errorCount: 0 });
     });
 
-    it('returns the first 100 errors and 5 sample rows, with one read per kind', async () => {
+    it('returns the first 100 errors and 5 sample rows, with a fixed number of reads', async () => {
       const result = await preview(
         products(
           ['Nombre', 'Precio Venta', 'Stock', 'Codigo de Barras'],
@@ -946,8 +963,9 @@ describe('Import transparency', () => {
       expect(result).toMatchObject({ errorCount: 130, willCreate: 7 });
       expect(result.sheets[0].errors).toHaveLength(100);
       expect(result.sheets[0].sample).toHaveLength(5);
-      expect(prisma.product.findMany).toHaveBeenCalledTimes(2);
-      expect(prisma.category.findMany).toHaveBeenCalledTimes(1);
+      expect(prisma.product.findMany).toHaveBeenCalledTimes(1);
+      // The catalogue's names and the ones the rows ask for.
+      expect(prisma.category.findMany).toHaveBeenCalledTimes(2);
       expect(prisma.category.findFirst).not.toHaveBeenCalled();
     });
   });
