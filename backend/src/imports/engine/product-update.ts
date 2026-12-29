@@ -63,30 +63,32 @@ const REFUSALS: Record<ProductRefusal, Refused> = {
   },
   BARCODE: {
     errorCode: 'DUPLICATE_BARCODE',
-    message: 'Código de barras ya existe en la base de datos',
+    message:
+      'Otro producto ya tiene este código de barras. Escribe uno distinto.',
     field: 'barcode',
   },
   TAX: {
     errorCode: 'INVALID_FIELD',
-    message: 'El código de impuesto necesita un impuesto mayor que 0',
+    message:
+      'Un código de impuesto necesita un impuesto mayor que 0. Escribe el impuesto o borra el código.',
     field: 'taxCode',
   },
   PROMOTION: {
     errorCode: 'INVALID_PRICE',
     message:
-      'El precio de venta no es compatible con la promoción activa del producto. Cambia o quita la promoción primero.',
+      'No es compatible con la promoción activa del producto. Cambia o quita la promoción primero.',
     field: 'salePrice',
   },
   UNTRACKED: {
     errorCode: 'INVALID_STOCK',
     message:
-      'Un servicio o un producto sin inventario no lleva stock. Deja la celda vacía o escribe 0',
+      'Un servicio o un producto sin inventario no lleva stock. Deja la celda vacía o escribe 0.',
     field: 'stock',
   },
   RESERVED: {
     errorCode: 'STOCK_BELOW_RESERVED',
     message:
-      'El stock quedaría por debajo de las unidades reservadas del producto.',
+      'Quedaría por debajo de las unidades reservadas del producto. Escribe una cantidad mayor.',
     field: 'stock',
   },
 };
@@ -213,6 +215,7 @@ export function summarizeExisting(
   const summary: ImportExistingDto = {
     matched: rows.length,
     withChanges: 0,
+    changesByField: {},
     withStock: 0,
     withImage: { total: 0, alreadyHave: 0 },
     blocked: [],
@@ -270,6 +273,9 @@ export function summarizeExisting(
       if (product.imageUrl) summary.withImage.alreadyHave += 1;
     }
     if (plan.changedFields.length > 0) summary.withChanges += 1;
+    for (const field of plan.changedFields) {
+      summary.changesByField[field] = (summary.changesByField[field] ?? 0) + 1;
+    }
     // Told here, per site: a replace can fail at one site and not another.
     const choices: ImportExistingChangeDto['choices'] = {};
     let wanted = false;

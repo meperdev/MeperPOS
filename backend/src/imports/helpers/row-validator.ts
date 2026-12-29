@@ -48,13 +48,10 @@ export function findExcelError(
     return undefined;
   }
 
-  // Nothing a password cell holds is ever repeated back.
-  const shown =
-    field === 'password' ? '' : ` (${normalizeText(mapped[field])})`;
-
   return {
     errorCode: 'INVALID_CELL',
-    message: `La celda tiene un error de Excel${shown}. Corrígelo para importar la fila.`,
+    // The cell travels apart, in the evidence, where a password never does.
+    message: 'La celda tiene un error de Excel. Escribe el dato que va ahí.',
     field,
     mappedData: { ...mapped },
   };

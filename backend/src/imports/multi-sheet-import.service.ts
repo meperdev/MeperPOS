@@ -31,6 +31,7 @@ import {
 } from './helpers/column-detector';
 import { isBlankWorksheet, readWorksheet } from './helpers/worksheet-reader';
 import { normalizeLookupKey, normalizeText } from './helpers/row-validator';
+import { editableCells, rowEvidence, type KeyOwner } from './helpers/evidence';
 import { SheetNotices } from './engine/import-notices';
 import type {
   ConfirmImportProductsDto,
@@ -118,9 +119,15 @@ interface ImportOwner {
 /** What a sheet would do, without writing anything. */
 interface DryRun {
   creatable: Array<{ rowIndex: number; data: Record<string, unknown> }>;
-  errors: Array<RowError & { rowIndex: number }>;
+  errors: Array<
+    RowError & { rowIndex: number; cells: Record<string, unknown> }
+  >;
   /** Rows whose product already exists. */
-  existing: Array<{ rowIndex: number; match: ExistingRow }>;
+  existing: Array<{
+    rowIndex: number;
+    match: ExistingRow;
+    cells: Record<string, unknown>;
+  }>;
 }
 
 /** What the create services would refuse, told from one read of the database. */
@@ -188,6 +195,8 @@ interface SheetJobState {
   planLimitMessage?: string;
   roleRejected?: boolean;
   roleRejectedMessage?: string;
+  /** Why it was refused, when the missing columns do not say it. */
+  rejectionMessage?: string;
   mapping: Record<string, string>;
   rowErrors: ImportRowError[];
 }
@@ -690,6 +699,7 @@ export class MultiSheetImportService implements OnModuleDestroy {
       dto.correctedData,
       handler.editableFields,
     );
+    unresolved.cells = { ...unresolved.cells, ...corrected };
     // The screen corrects one field at a time: the earlier ones stay written.
     unresolved.corrected = { ...unresolved.corrected, ...corrected };
     const merged: Record<string, unknown> = {
@@ -1021,6 +1031,7 @@ export class MultiSheetImportService implements OnModuleDestroy {
         );
       } else {
         sheet.missingRequiredFields = detection.missingRequiredFields;
+        if (rejection.unmatched) sheet.rejectionMessage = rejection.message;
         this.addEvent(
           job,
           'WARNING',
@@ -1097,7 +1108,11 @@ export class MultiSheetImportService implements OnModuleDestroy {
     detection: SheetColumnDetectionResult,
     rows: ParsedFileRow[],
   ): Promise<{
-    rejection?: { reason: 'role' | 'columns'; message: string };
+    rejection?: {
+      reason: 'role' | 'columns';
+      message: string;
+      unmatched?: boolean;
+    };
     catalog?: ProductCatalog;
   }> {
     const rejection = this.findSheetRejection(
@@ -1112,19 +1127,42 @@ export class MultiSheetImportService implements OnModuleDestroy {
 
     const catalog = await loadProductCatalog(this.prisma, owner.organizationId);
     let matched = false;
+    let coded = false;
+    // A code that points at two products is not an unknown one.
+    let known = false;
     for (const row of rows) {
       const cells = mapRawRow(sheetId, row.rawData);
       const writtenSku = normalizeText(cells.sku);
       if (writtenSku) catalog.reserveSku(writtenSku);
       if (rejection && !matched) {
-        const found = catalog.match(
-          writtenSku,
-          normalizeText(cells.barcode).replace(/^'/, ''),
-        );
+        const barcode = normalizeText(cells.barcode).replace(/^'/, '');
+        const found = catalog.match(writtenSku, barcode);
+        coded ||= !!(writtenSku || barcode);
+        known ||= !!found;
         matched = !!found && 'product' in found;
       }
     }
-    return { rejection: matched ? undefined : rejection, catalog };
+    if (matched || !rejection) return { catalog };
+    return {
+      rejection:
+        coded && !known
+          ? {
+              ...rejection,
+              message: this.unmatchedMessage(detection.missingRequiredFields),
+              unmatched: true,
+            }
+          : rejection,
+      catalog,
+    };
+  }
+
+  /** A price list whose codes are all unknown. */
+  private unmatchedMessage(fields: string[]): string {
+    const columns = fields.map(
+      (field) => `«${DISPLAY_HEADERS[field] ?? field}»`,
+    );
+    const add = columns.length === 1 ? 'la columna' : 'las columnas';
+    return `Ningún producto de tu inventario tiene estos códigos. Para actualizar, revisa los SKU; para crearlos, agrega ${add} ${columns.join(', ')}.`;
   }
 
   /** Why a sheet cannot be imported at all, from its headers and the caller. */
@@ -1202,14 +1240,14 @@ export class MultiSheetImportService implements OnModuleDestroy {
     owner: ImportOwner,
     sheetId: SheetId,
     rows: ParsedFileRow[],
-    existingKeys: Set<string>,
+    existingKeys: Map<string, KeyOwner>,
     findRefusal: FindRefusal,
     disabledFields?: ReadonlySet<string>,
     catalog?: ProductCatalog,
   ): Promise<DryRun> {
     const handler = this.buildRegistry().get(sheetId)!;
     const ctx = {
-      ...this.rowContext(owner, new Set(existingKeys), disabledFields),
+      ...this.rowContext(owner, new Map(existingKeys), disabledFields),
       catalog,
     };
     const run: DryRun = { creatable: [], errors: [], existing: [] };
@@ -1218,11 +1256,13 @@ export class MultiSheetImportService implements OnModuleDestroy {
       const { rowIndex } = row;
       const result = this.checkRow(handler, row, ctx, findRefusal);
       if (result.ok && result.match) {
-        run.existing.push({ rowIndex, match: result.match });
+        const { match, cells } = result;
+        run.existing.push({ rowIndex, match, cells });
       } else if (result.ok) {
         run.creatable.push({ rowIndex, data: result.data });
       } else {
-        run.errors.push({ rowIndex, ...result.error });
+        const cells = mapRawRow(sheetId, row.rawData);
+        run.errors.push({ rowIndex, ...result.error, cells });
       }
     }
 
@@ -1399,6 +1439,16 @@ export class MultiSheetImportService implements OnModuleDestroy {
           categoriesOfCreates,
         )
       : null;
+    if (existing) {
+      const rows = new Map(run.existing.map((row) => [row.rowIndex, row]));
+      existing.blocked = existing.blocked.map((entry) => {
+        const { cells, match } = rows.get(entry.row)!;
+        return {
+          ...entry,
+          ...rowEvidence(sheetId, cells, entry.field, match.product),
+        };
+      });
+    }
 
     return {
       ...sheet,
@@ -1413,11 +1463,12 @@ export class MultiSheetImportService implements OnModuleDestroy {
       notices: notices.toNotices(),
       errors: run.errors
         .slice(0, MAX_PREVIEW_ERRORS)
-        .map(({ rowIndex, errorCode, message, field }) => ({
+        .map(({ rowIndex, errorCode, message, field, cells }) => ({
           row: rowIndex,
           code: errorCode,
           message,
           ...(field ? { field } : {}),
+          ...rowEvidence(sheetId, cells, field),
         })),
       sample: run.creatable
         .slice(0, PREVIEW_SAMPLE_ROWS)
@@ -1455,7 +1506,7 @@ export class MultiSheetImportService implements OnModuleDestroy {
     const planned = await handler.planCreation!(
       moves.flatMap((category) => (category ? [{ category }] : [])),
       {
-        ...this.rowContext(job, new Set()),
+        ...this.rowContext(job, new Map()),
         onCategoryChange: (_, name) => {
           if (!categoriesOfCreates.has(name)) newCategories.push(name);
         },
@@ -1503,7 +1554,7 @@ export class MultiSheetImportService implements OnModuleDestroy {
 
   private rowContext(
     owner: ImportOwner,
-    existingKeys: Set<string>,
+    existingKeys: Map<string, KeyOwner>,
     disabledFields?: ReadonlySet<string>,
   ): SheetRowContext {
     return {
@@ -1521,7 +1572,7 @@ export class MultiSheetImportService implements OnModuleDestroy {
   private sheetContext(
     job: MultiSheetJob,
     sheet: SheetJobState,
-    existingKeys: Set<string>,
+    existingKeys: Map<string, KeyOwner>,
     disabledFields?: ReadonlySet<string>,
   ): SheetRowContext {
     return {
@@ -1734,7 +1785,8 @@ export class MultiSheetImportService implements OnModuleDestroy {
       this.countExisting(job, sheet, checked);
       return;
     }
-    this.addRowError(job, sheet, handler, row, outcome, ctx);
+    const { product } = checked.result.match;
+    this.addRowError(job, sheet, handler, row, outcome, ctx, product);
   }
 
   private async writeBatch(
@@ -1881,6 +1933,7 @@ export class MultiSheetImportService implements OnModuleDestroy {
     row: ParsedFileRow,
     error: RowError,
     { disabledFields }: SheetRowContext,
+    product?: { name: string; sku: string },
   ) {
     sheet.errors += 1;
     job.errorCount += 1;
@@ -1900,6 +1953,8 @@ export class MultiSheetImportService implements OnModuleDestroy {
               (field) => !disabledFields?.has(field),
             ),
       retried: false,
+      cells: mapRawRow(sheet.sheetId, row.rawData),
+      known: product && { name: product.name, sku: product.sku },
     };
     sheet.rowErrors.push(importRowError);
     job.rowErrors.push(importRowError);
@@ -1948,7 +2003,8 @@ export class MultiSheetImportService implements OnModuleDestroy {
     ) {
       return {
         errorCode: 'FORBIDDEN_ROLE',
-        message: 'Solo el propietario puede crear administradores',
+        message:
+          'Solo el propietario puede crear administradores. Escribe Cajero o Inventario.',
         field: 'role',
         mappedData,
       };
@@ -1958,7 +2014,7 @@ export class MultiSheetImportService implements OnModuleDestroy {
       if (message.includes('sku')) {
         return {
           errorCode: 'DUPLICATE_SKU',
-          message: 'SKU ya existe en la base de datos',
+          message: 'Otro producto ya tiene este SKU. Escribe uno distinto.',
           field: 'sku',
           mappedData,
         };
@@ -1966,7 +2022,8 @@ export class MultiSheetImportService implements OnModuleDestroy {
       if (message.includes('barcode')) {
         return {
           errorCode: 'DUPLICATE_BARCODE',
-          message: 'Código de barras ya existe en la base de datos',
+          message:
+            'Otro producto ya tiene este código de barras. Escribe uno distinto.',
           field: 'barcode',
           mappedData,
         };
@@ -2052,6 +2109,7 @@ export class MultiSheetImportService implements OnModuleDestroy {
         warnings: sheet.notices.assumedRows,
         notices: sheet.notices.toNotices(),
         missingRequiredFields: sheet.missingRequiredFields,
+        rejectionMessage: sheet.rejectionMessage,
         planLimitRejected: sheet.planLimitRejected,
         planLimitMessage: sheet.planLimitMessage,
         roleRejected: sheet.roleRejected,
@@ -2118,6 +2176,8 @@ export class MultiSheetImportService implements OnModuleDestroy {
       code: error.errorCode,
       message: error.message,
       ...(error.field ? { field: error.field } : {}),
+      ...rowEvidence(error.sheetId, error.cells, error.field, error.known),
+      rowData: editableCells(error.sheetId, error.cells, error.editableFields),
       correlationId: job.correlationId,
       editableFields: error.editableFields,
       retried: error.retried,
@@ -2161,47 +2221,48 @@ export class MultiSheetImportService implements OnModuleDestroy {
     return Date.now() - referenceTime > JOB_TTL_MS;
   }
 
+  /** The documents or emails the organization holds, and who holds each. */
   private async loadExistingKeys(
     sheetId: SheetId,
     organizationId: string,
-  ): Promise<Set<string>> {
-    let keys: string[] = [];
+  ): Promise<Map<string, KeyOwner>> {
+    let records: Array<{ key: string | null; name: string }> = [];
 
     // Products are matched against their catalog instead: see `openSheet`.
     switch (sheetId) {
-      case 'clientes': {
-        const customers = await this.prisma.customer.findMany({
-          where: { organizationId },
-          select: { documentNumber: true },
-        });
-        keys = customers
-          .map((customer) => normalizeLookupKey(customer.documentNumber))
-          .filter(Boolean);
-        break;
-      }
+      case 'clientes':
       case 'proveedores': {
-        const suppliers = await this.prisma.supplier.findMany({
+        const query = {
           where: { organizationId },
-          select: { documentNumber: true },
-        });
-        keys = suppliers
-          .map((supplier) => normalizeLookupKey(supplier.documentNumber))
-          .filter(Boolean);
+          select: { documentNumber: true, name: true },
+        };
+        const stored = await (sheetId === 'clientes'
+          ? this.prisma.customer.findMany(query)
+          : this.prisma.supplier.findMany(query));
+        records = stored.map(({ documentNumber, name }) => ({
+          key: documentNumber,
+          name,
+        }));
         break;
       }
       case 'usuarios': {
         const memberships = await this.prisma.organizationUser.findMany({
           where: { organizationId },
-          select: { user: { select: { email: true } } },
+          select: { user: { select: { email: true, name: true } } },
         });
-        keys = memberships
-          .map((membership) => normalizeLookupKey(membership.user.email))
-          .filter(Boolean);
+        records = memberships.map(({ user }) => ({
+          key: user.email,
+          name: user.name,
+        }));
         break;
       }
     }
 
-    return new Set(keys);
+    return new Map(
+      records.flatMap(({ key, name }) =>
+        key ? [[normalizeLookupKey(key), { name }] as const] : [],
+      ),
+    );
   }
 
   private validateIncomingFile(file: Express.Multer.File) {

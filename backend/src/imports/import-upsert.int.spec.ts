@@ -834,7 +834,7 @@ describe('Import: existing products', () => {
       expect(before.sheets[0]).toMatchObject({
         rejected: true,
         rejectionMessage:
-          'Faltan las columnas obligatorias: «Nombre», «Stock».',
+          'Ningún producto de tu inventario tiene estos códigos. Para actualizar, revisa los SKU; para crearlos, agrega las columnas «Nombre», «Stock».',
         existing: null,
       });
     });

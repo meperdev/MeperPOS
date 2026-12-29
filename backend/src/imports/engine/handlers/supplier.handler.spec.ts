@@ -16,7 +16,7 @@ describe('SupplierHandler', () => {
       userId: 'user-1',
       prisma: {},
       planLimits: {},
-      existingKeys: new Set<string>(),
+      existingKeys: new Map(),
       ...overrides,
     } as unknown as SheetRowContext;
   }
@@ -50,7 +50,7 @@ describe('SupplierHandler', () => {
     });
 
     it('rejects a document number already present in the organization', () => {
-      const ctx = makeCtx({ existingKeys: new Set(['900123456']) });
+      const ctx = makeCtx({ existingKeys: new Map([['900123456', { name: 'Guardado' }]]) });
 
       const result = handler.validateRow(
         makeRow({ 'Nombre': 'Distribuidora XYZ', 'Documento': '900123456' }),

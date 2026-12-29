@@ -13,6 +13,7 @@ import {
 import { validateUserRow } from '../../helpers/validators/user';
 import { normalizeLookupKey } from '../../helpers/row-validator';
 import { findDtoError } from '../../helpers/dto-check';
+import { clashMessage } from '../../helpers/evidence';
 import { CreateUserDto } from '../../../users/dto/create-user.dto';
 import { UsersService } from '../../../users/users.service';
 
@@ -51,12 +52,18 @@ export class UserHandler implements ImportSheetHandler {
     }
 
     const emailKey = normalizeLookupKey(result.data.email);
-    if (ctx.existingKeys.has(emailKey)) {
+    const owner = ctx.existingKeys.get(emailKey);
+    if (owner) {
       return {
         ok: false,
         error: {
           errorCode: 'DUPLICATE_EMAIL',
-          message: 'Ya existe un usuario con ese correo',
+          message: clashMessage(
+            'El email',
+            result.data.email,
+            owner,
+            'del usuario',
+          ),
           field: 'email',
           mappedData: { ...result.data },
         },
@@ -70,7 +77,11 @@ export class UserHandler implements ImportSheetHandler {
       return { ok: false, error: invalid };
     }
 
-    ctx.existingKeys.add(emailKey);
+    ctx.existingKeys.set(emailKey, {
+      row: row.rowIndex,
+      // The name column may hold a password typed in the wrong place.
+      name: '',
+    });
     return { ok: true, data: { ...result.data } };
   }
 

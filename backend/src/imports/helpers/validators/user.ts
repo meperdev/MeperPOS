@@ -22,6 +22,10 @@ const ROLE_LABELS = valueLabels<UserRole>({
   INVENTORY_USER: ['Inventario', 'Bodega'],
 });
 
+/** Whether a cell names one of the roles. */
+export const isRoleLabel = (written: string): boolean =>
+  !!lookupLabel(ROLE_LABELS, written);
+
 /** Role applied when a row does not specify one. */
 export const DEFAULT_USER_ROLE: UserRole = 'CASHIER';
 
@@ -44,11 +48,11 @@ export type UserValidationResult =
 function passwordPolicyError(password: string): string | null {
   if (!validatePasswordPolicy(password)) return null;
   if (password.length < PASSWORD_MIN_LENGTH) {
-    return `La contraseña debe tener al menos ${PASSWORD_MIN_LENGTH} caracteres`;
+    return `Es muy corta. Escribe una de al menos ${PASSWORD_MIN_LENGTH} caracteres.`;
   }
   return password.length > PASSWORD_MAX_LENGTH
-    ? `La contraseña no puede superar ${PASSWORD_MAX_LENGTH} caracteres`
-    : 'Esa contraseña es demasiado común. Elige otra.';
+    ? `Es muy larga. Escribe una de máximo ${PASSWORD_MAX_LENGTH} caracteres.`
+    : 'Es demasiado común. Escribe otra.';
 }
 
 function isValidEmail(value: string): boolean {
@@ -89,7 +93,7 @@ export function validateUserRow(
       ok: false,
       error: {
         errorCode: 'EMPTY_EMAIL',
-        message: 'Correo electrónico requerido',
+        message: 'Falta el correo. Escribe uno como nombre@dominio.com.',
         field: 'email',
         mappedData,
       },
@@ -101,7 +105,7 @@ export function validateUserRow(
       ok: false,
       error: {
         errorCode: 'INVALID_EMAIL',
-        message: 'Correo electrónico inválido',
+        message: 'No es un correo válido. Escríbelo como nombre@dominio.com.',
         field: 'email',
         mappedData,
       },
@@ -113,7 +117,7 @@ export function validateUserRow(
       ok: false,
       error: {
         errorCode: 'EMPTY_PASSWORD',
-        message: 'Contraseña requerida',
+        message: `Falta la contraseña. Escribe una de al menos ${PASSWORD_MIN_LENGTH} caracteres.`,
         field: 'password',
         mappedData,
       },
@@ -122,7 +126,7 @@ export function validateUserRow(
 
   const policyMessage =
     password === PUBLISHED_TEMPLATE_PASSWORD
-      ? 'Esa contraseña es la de ejemplo de la plantilla y es pública. Elige otra.'
+      ? 'Es la de ejemplo de la plantilla y es pública. Escribe otra.'
       : passwordPolicyError(password);
   if (policyMessage) {
     return {
@@ -141,7 +145,7 @@ export function validateUserRow(
       ok: false,
       error: {
         errorCode: 'EMPTY_NAME',
-        message: 'Nombre de usuario requerido',
+        message: 'Falta el nombre. Escribe cómo se llama la persona.',
         field: 'name',
         mappedData,
       },
@@ -155,7 +159,8 @@ export function validateUserRow(
       ok: false,
       error: {
         errorCode: 'INVALID_ROLE',
-        message: 'Rol de usuario inválido',
+        message:
+          'No es un rol. Escribe Administrador, Cajero o Inventario, o deja la celda vacía.',
         field: 'role',
         mappedData: { ...mappedData },
       },

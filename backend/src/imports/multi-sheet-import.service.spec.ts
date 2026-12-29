@@ -1104,7 +1104,9 @@ describe('MultiSheetImportService', () => {
             row: 2,
             code: 'INVALID_CELL',
             field: 'costPrice',
-            message: `La celda tiene un error de Excel (${code}). Corrígelo para importar la fila.`,
+            message:
+              'La celda tiene un error de Excel. Escribe el dato que va ahí.',
+            value: code,
           },
         ],
       });
@@ -1438,7 +1440,7 @@ describe('MultiSheetImportService', () => {
             code: 'INVALID_PASSWORD',
             field: 'password',
             message:
-              'Esa contraseña es la de ejemplo de la plantilla y es pública. Elige otra.',
+              'Es la de ejemplo de la plantilla y es pública. Escribe otra.',
           },
         ],
       });

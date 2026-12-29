@@ -16,7 +16,7 @@ describe('UserHandler', () => {
       userId: 'user-1',
       prisma: {},
       planLimits: {},
-      existingKeys: new Set<string>(),
+      existingKeys: new Map(),
       ...overrides,
     } as unknown as SheetRowContext;
   }
@@ -51,7 +51,7 @@ describe('UserHandler', () => {
     });
 
     it('rejects an email already registered (pre-seeded existing key)', () => {
-      const ctx = makeCtx({ existingKeys: new Set(['user@example.com']) });
+      const ctx = makeCtx({ existingKeys: new Map([['user@example.com', { name: 'Guardado' }]]) });
 
       const result = handler.validateRow(
         makeRow({

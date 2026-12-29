@@ -280,7 +280,7 @@ describe('Import batches: the same result as row by row', () => {
         {
           row: 58,
           code: 'DUPLICATE_SKU',
-          message: 'SKU ya existe en la base de datos',
+          message: 'Otro producto ya tiene este SKU. Escribe uno distinto.',
           field: 'sku',
         },
       ],
@@ -425,11 +425,13 @@ describe('Import batches: the same result as row by row', () => {
     expect(before.willCreate).toBe(after.importedCount);
     expect(before.errorCount).toBe(after.errorCount);
     expect(before.sheets[0].errors).toEqual(
-      after.errors.map(({ row, code, message, field }) => ({
+      after.errors.map(({ row, code, message, field, subject, value }) => ({
         row,
         code,
         message,
         ...(field ? { field } : {}),
+        ...(subject ? { subject } : {}),
+        ...(value === undefined ? {} : { value }),
       })),
     );
     expect(before.sheets[0].notices).toEqual(after.sheets[0].notices);
@@ -468,7 +470,8 @@ describe('Import batches: the same result as row by row', () => {
       expect.objectContaining({
         row: 3,
         code: 'FORBIDDEN_ROLE',
-        message: 'Solo el propietario puede crear administradores',
+        message:
+          'Solo el propietario puede crear administradores. Escribe Cajero o Inventario.',
         field: 'role',
       }),
     ]);

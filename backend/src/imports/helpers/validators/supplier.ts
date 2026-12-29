@@ -4,6 +4,7 @@ import {
   normalizeLookupKey,
   normalizeText,
 } from '../row-validator';
+import { clashMessage, type KeyOwner } from '../evidence';
 import { lookupLabel, valueLabels } from '../labels';
 
 /** Recognized supplier account types (mirrors the `SupplierAccountType` enum). */
@@ -42,7 +43,7 @@ export type SupplierValidationResult =
  */
 export function validateSupplierRow(
   mapped: Record<string, unknown>,
-  existingDocuments: Set<string>,
+  existingDocuments: ReadonlyMap<string, KeyOwner>,
 ): SupplierValidationResult {
   const excelError = findExcelError(mapped);
   if (excelError) {
@@ -76,7 +77,7 @@ export function validateSupplierRow(
       ok: false,
       error: {
         errorCode: 'EMPTY_NAME',
-        message: 'Nombre de proveedor requerido',
+        message: 'Falta el nombre. Escribe cómo se llama el proveedor.',
         field: 'name',
         mappedData,
       },
@@ -88,7 +89,8 @@ export function validateSupplierRow(
       ok: false,
       error: {
         errorCode: 'EMPTY_DOCUMENT',
-        message: 'Número de documento requerido',
+        message:
+          'Falta el número de documento. Escríbelo, por ejemplo 900123456-7.',
         field: 'documentNumber',
         mappedData,
       },
@@ -96,12 +98,18 @@ export function validateSupplierRow(
   }
 
   const documentKey = normalizeLookupKey(documentNumber);
-  if (existingDocuments.has(documentKey)) {
+  const owner = existingDocuments.get(documentKey);
+  if (owner) {
     return {
       ok: false,
       error: {
         errorCode: 'DUPLICATE_DOCUMENT',
-        message: 'Ya existe un proveedor con ese número de documento',
+        message: clashMessage(
+          'El documento',
+          documentNumber,
+          owner,
+          'del proveedor',
+        ),
         field: 'documentNumber',
         mappedData,
       },
@@ -117,7 +125,8 @@ export function validateSupplierRow(
       ok: false,
       error: {
         errorCode: 'INVALID_ACCOUNT_TYPE',
-        message: 'Tipo de cuenta inválido (use Ahorros o Corriente)',
+        message:
+          'No es un tipo de cuenta. Escribe Ahorros o Corriente, o deja la celda vacía.',
         field: 'accountType',
         mappedData: { ...mappedData },
       },
