@@ -68,7 +68,7 @@ S12. In the productos card: «N productos ya existen» with a two-option choice 
 - [x] T2 S1-S11 — importer: match, plan, confirm options, status (Risk: items 1 and 3).
 - [x] T3 S12 — screen.
 - [x] T5 S2 S13 — corrections (Risk: item 1).
-- [ ] T4 — browser check, timing, independent verification, native review by slice.
+- [x] T4 — browser check, timing, independent verification, native review by slice.
 
 ## Log
 L1. 2026-12-29, user: «Seguimos con fase 4: Y tambine apoyo que no lo tocaria, pero entonces que decida la persona? si sumarlo o reemplazarlo? O que dices tu?». Agent's answer, given before starting: yes, the person decides, with "do not touch" by default.
@@ -79,4 +79,7 @@ L5. Measuring with 10,000 stored products found that the preview failed on Postg
 L6. Independent verification of e0264c1e on PostgreSQL: S3-S5, S7, S9-S12 met (about 2,000 rows of blank and column subsets without a wrong write; 340 scenarios of update and adjustSiteStock identical; concurrent sales, adjustments and transfers lost nothing). Blockers: a malformed confirm body updated products, a batch fallback created a duplicate of an existing product, and parallel retries added stock more than once. See S13.
 L7. T5 done: every reproduction failed first and passes now (17 new backend tests, 1 of the screen); imports 433, screen 126. `confirmImport` is asynchronous since it validates the site; `changes[].choices` added to the contract.
 L8. Timing again with 28,488 stored products: updating 5,000 took 20.5 s with the same 383 queries. PostgreSQL chose the site index for the balances of a batch and read every balance of the site 50 times. The two reads became one joined to the ids by primary key: 9.1 s, 358 queries, independent of the size of the catalogue. Preview 2.8 s, 9 queries.
-L9. Unpublished history rewritten into reviewable slices with the same final tree: 66deb094 products, 3301b06c importer, 1273e274 its tests, 67b93170 screen. This branch (feat/importer-upsert-slices) is the one to publish; feat/importer-upsert keeps the earlier history.
+L9. Unpublished history rewritten into slices on feat/importer-product-updates, the branch to publish: 0095bb15 products, 3f0511f2 importer, a6d6109f its tests, 61808f67 screen, 532c8429 last correction. feat/importer-upsert and feat/importer-upsert-slices keep earlier histories.
+L10. Native review. 0095bb15: found that replacing on a site without a balance row added a concurrent entry instead of replacing it (12 instead of 5, reproduced), corrected and approved (review-a7781a12f700068b). 3f0511f2: NOT reviewed, the reviewer passed the tool's 120 s first-output bound and the tool forbids relaunching it unchanged. 532c8429: approved (review-c4be376b6148687c).
+L11. Second independent verification of 1e1a9886, which also read the importer slice critically: the three earlier blockers hold; found that a commit reported late (P2028) was applied again, corrected in 532c8429 with its test. Full suites on 1e1a9886: backend 6207 passed, 214 skipped, frontend 3365, 0 failed, types, lint and build clean; after 532c8429 the imports and update-batch suites (452) and types.
+L12. Known and left: P2028 for a transaction that never started also reports rows as unconfirmed (nothing stored); a receipt or transfer that opens a site row at the same instant can get a deadlock error and must be repeated; form-encoded bodies with the literal choice do update; a commit lost while creating reports the stored rows as duplicates.
