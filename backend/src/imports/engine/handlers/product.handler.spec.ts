@@ -87,6 +87,9 @@ describe('parseProductRow', () => {
 
   it.each([
     '12 x 500',
+    '25 mil',
+    '10K',
+    '1,5 millones',
     '1e3',
     '10-20',
     '1.50.00',

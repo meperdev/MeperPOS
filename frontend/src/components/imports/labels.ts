@@ -36,6 +36,7 @@ export const CODE_LABELS: Record<string, string> = {
   EMPTY_DOCUMENT: "Documento vacío",
   EMPTY_DOCUMENT_TYPE: "Tipo de documento vacío",
   EMPTY_ROW: "Fila vacía",
+  INVALID_CELL: "Celda con error de Excel",
   INVALID_PRICE: "Precio inválido",
   INVALID_STOCK: "Stock inválido",
   INVALID_COST_PRICE: "Precio de costo inválido",

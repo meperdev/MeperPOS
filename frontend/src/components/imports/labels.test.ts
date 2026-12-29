@@ -6,6 +6,7 @@ describe("getImportErrorCodeLabel", () => {
     expect(getImportErrorCodeLabel("DUPLICATE_SKU")).toBe("SKU duplicado");
     expect(getImportErrorCodeLabel("INVALID_EMAIL")).toBe("Correo inválido");
     expect(getImportErrorCodeLabel("INVALID_BARCODE")).toBe("Código de barras inválido");
+    expect(getImportErrorCodeLabel("INVALID_CELL")).toBe("Celda con error de Excel");
     expect(getImportErrorCodeLabel("UNKNOWN_ERROR")).toBe("Error desconocido");
   });
 

@@ -101,8 +101,13 @@ export function parseDecimal(value: unknown): number | null {
 
   const [, prefix, body, suffix] =
     /^(\D*)(\d(?:[\s\S]*\d)?)(\D*)$/.exec(normalizeText(value)) ?? [];
-  // A mark glued before the digits (`.5`) or a sign after them (`1500-`).
-  if (body === undefined || /[.,]$/.test(prefix) || suffix.includes('-')) {
+  // A mark glued before the digits (`.5`), or a sign (`1500-`) or a scale
+  // (`25 mil`, `10K`) after them.
+  if (
+    body === undefined ||
+    /[.,]$/.test(prefix) ||
+    /-|^\s*(?:k|mil|mill[oó]n(?:es)?)(?![a-z])/i.test(suffix)
+  ) {
     return null;
   }
 
