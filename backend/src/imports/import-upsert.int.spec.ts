@@ -1127,18 +1127,23 @@ describe('Import: existing products', () => {
       ...organization,
       data: { plan: 'PRO' },
     });
-    await products.createBatch(
-      Array.from({ length: count }, (_, index) => ({
-        name: `Grande ${index}`,
-        sku: `GR-${index}`,
-        salePrice: 100,
-        costPrice: 50,
-        stock: 3,
-        categoryId,
-      })) as never,
-      fixture.userAId,
-      orgId,
-    );
+    // In parts, as the importer writes: one transaction for all of them can
+    // outlast its 30 seconds on a slow disk.
+    const part = 1_000;
+    for (let from = 0; from < count; from += part) {
+      await products.createBatch(
+        Array.from({ length: part }, (_, index) => ({
+          name: `Grande ${from + index}`,
+          sku: `GR-${from + index}`,
+          salePrice: 100,
+          costPrice: 50,
+          stock: 3,
+          categoryId,
+        })) as never,
+        fixture.userAId,
+        orgId,
+      );
+    }
 
     const review = await preview(
       ['SKU', 'Precio Venta', 'Stock'],
@@ -1156,7 +1161,7 @@ describe('Import: existing products', () => {
     expect(
       Object.values(review.sheets[0].existing!.changes[0].stock!.current),
     ).toEqual([3]);
-  }, 60_000);
+  }, 180_000);
 
   describe('S13 corrections', () => {
     const pipe = new ValidationPipe({
