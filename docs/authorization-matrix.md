@@ -308,7 +308,6 @@ and only receives stock, loans and tasks.
 | /api/products/:id/stock-by-site | GET | any org role | org-scoped; lists only the sites the caller can read (ADMIN/SUPER_ADMIN all, others assigned) | backend/src/products/products.stock-by-site.postgres.spec.ts |
 | /api/products/:id/stock-adjustments | POST | ADMIN | org-scoped; site authorized in the transaction (404 when unassigned or foreign); audited PRODUCT_STOCK_ADJUST | backend/src/products/products.stock-by-site.postgres.spec.ts |
 | /api/products/upload | POST | ADMIN | org-scoped | backend/src/products/products.controller.spec.ts |
-| /api/products/:id/upload | POST | ADMIN | org-scoped | backend/src/products/products.service.int.spec.ts |
 | /api/products/images/match | POST | ADMIN | org-scoped; 503 without Cloudinary | backend/src/products/product-images.int.spec.ts |
 | /api/products/images | POST | ADMIN | org-scoped; only active products of the organization; at most 10 files of 5 MB; audited PRODUCT_UPDATE; 503 without Cloudinary | backend/src/products/product-images.int.spec.ts |
 

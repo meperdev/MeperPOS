@@ -350,6 +350,27 @@ describe('ProductsService — Opt-in tax resolution', () => {
       expect(result.categoryId).toBe('cat-2');
     });
 
+    it.each([
+      ['an absent barcode', { imageUrl: 'https://cdn/x.jpg' }, '7701234567890'],
+      ['an empty barcode', { barcode: '' }, null],
+      ['a blank barcode', { barcode: '  ' }, null],
+      ['a new barcode', { barcode: ' 770 ' }, '770'],
+    ])('stores the right code for %s', async (_, changes, stored) => {
+      prismaMock.product.findFirst
+        .mockResolvedValueOnce(buildProduct({ barcode: '7701234567890' }))
+        .mockResolvedValueOnce(buildProduct({ barcode: stored }));
+      prismaMock.product.findUnique.mockResolvedValue(null);
+      prismaMock.product.updateMany.mockResolvedValueOnce({ count: 1 });
+
+      await service.update('prod-1', changes, USER_ID, ORG_ID);
+
+      expect(prismaMock.product.updateMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({ barcode: stored }),
+        }),
+      );
+    });
+
     it('stores taxable + rate when explicitly provided', async () => {
       const existing = buildProduct({ taxRate: 16, version: 1 });
       prismaMock.product.findFirst.mockResolvedValueOnce(existing);

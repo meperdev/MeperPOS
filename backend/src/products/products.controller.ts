@@ -345,43 +345,4 @@ export class ProductsController {
     return this.productsService.uploadImage(file);
   }
 
-  @Post(':id/upload')
-  @Roles(OrgRole.ADMIN)
-  @UseInterceptors(FileInterceptor('image'))
-  @ApiConsumes('multipart/form-data')
-  @ApiBody({
-    schema: {
-      type: 'object',
-      properties: {
-        image: {
-          type: 'string',
-          format: 'binary',
-        },
-      },
-    },
-  })
-  @ApiOperation({ summary: 'Upload image for specific product' })
-  async uploadProductImage(
-    @Param('id') id: string,
-    @CurrentUser() user: RequestUser,
-    @UploadedFile(
-      new ParseFilePipeBuilder()
-        .addFileTypeValidator({
-          fileType: /(jpg|jpeg|png|gif|webp)$/,
-        })
-        .addMaxSizeValidator({
-          maxSize: 5 * 1024 * 1024, // 5MB
-        })
-        .build({
-          errorHttpStatusCode: HttpStatus.UNPROCESSABLE_ENTITY,
-        }),
-    )
-    file: Express.Multer.File,
-  ) {
-    return this.productsService.uploadProductImage(
-      id,
-      file,
-      user.organizationId,
-    );
-  }
 }

@@ -182,7 +182,6 @@ POST   /api/payroll/periods                                       A--  [payroll/
 POST   /api/payroll/replacement-payments                          A--  [payroll/payroll.controller.ts]
 POST   /api/products                                              A--  [products/products.controller.ts]
 POST   /api/products/:id/stock-adjustments                        A--  [products/products.controller.ts]
-POST   /api/products/:id/upload                                   A--  [products/products.controller.ts]
 POST   /api/products/images                                       A--  [products/product-images.controller.ts]
 POST   /api/products/images/match                                 A--  [products/product-images.controller.ts]
 POST   /api/products/upload                                       A--  [products/products.controller.ts]
