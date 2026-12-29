@@ -173,7 +173,7 @@ export class TemplateService {
 
     lines.push(
       '(*) indica columna requerida para importar esa hoja.',
-      'Descarga la plantilla, completa cada hoja y súbela en Configuración > Importar y exportar datos.',
+      'Descarga la plantilla, completa cada hoja y súbela en Administración > Importar y exportar.',
       '',
     );
 
