@@ -81,7 +81,7 @@ S11. Choosing a file and pressing «Revisar archivo» shows the preview; «Impor
 - [x] T2 S6 S7 S8 — backend: dry run, preview and confirm routes, notices (Risk: item 2, new ADMIN routes). d80ec5ff.
 - [x] T3 S8 S11 — frontend: preview screen, result notices, labels. bd1a857e.
 - [x] T5 S1 S4 S7 S11 S12 — corrections of L6 (Risk: items 1 and 2). Folded into the three commits above.
-- [ ] T4 — visual check, independent verification, docs, native review.
+- [x] T4 — visual check, independent verification, docs, native review.
 
 ## Log
 L1. 2026-12-28, user on phase 1's close («¿Hago push y abro el PR? [...] Después seguiría con la fase 2: vista previa, avisos y campos faltantes»): «NO, continua con la fase 2».
@@ -92,3 +92,4 @@ L5. Known and left: generated SKUs come from the row number, so a second file wi
 L6. Independent verification of 4ec31255: S2-S6 and S8-S11 met; S1 (plate ignores the vehicles module) and S7 (notices lost on retry) unmet, see S12. Preview of 5,000 rows 0.5-2.0 s with a flat number of queries (4-5 products, 14 for four sheets); 5,000 errors are 9.6 KB. Full suites with the accents: backend 6095 passed, frontend 3337 passed, 0 failed. The legacy /imports/products reads percent cells, `Impuesto (%)` and repeated headers like the multi-sheet importer: accepted, same defect fixed in the shared reader.
 L7. T5 done. Dropped from S12: telling the literal format `0\%` from `0%`. ExcelJS erases the difference on load, and the only way was patching its internal format reader for the whole process; such a format is rare and the preview shows the tax before anything is saved.
 L8. The native review refused the whole range (context budget), so the unpublished history was rewritten into three slices with the same final tree: 79f337bc fields and checks, d80ec5ff preview and notices, bd1a857e screen. Hashes in L4-L6 name the earlier history.
+L9. Final tree: backend 6115 passed, 214 skipped, frontend 3339 passed, 0 failed. Native review: 79f337bc approved (review-69b8f90920709085), d80ec5ff approved (review-34b671c0fa464b27), bd1a857e not due (medium). Non-blocking follow-ups: a preview tells an ADMIN whether an email exists in another organization, without creating anything (the import already did, one creation at a time); two overlapping previews of the same user keep the one that finishes last; a status read of an unconfirmed preview omits the disabled plate notice; add a retry test that writes an assumed cost and SKU. This branch (feat/importer-transparency-slices) is the one to publish; feat/importer-transparency keeps the earlier history.
