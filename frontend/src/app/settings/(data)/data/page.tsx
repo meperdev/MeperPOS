@@ -325,10 +325,11 @@ export default function ImportDataSettingsPage() {
             )}
             {!hasStarted && preview && (
               <p className="sr-only">
-                Revisión lista:{" "}
-                {preview.willCreate === 1
-                  ? "1 fila se creará."
-                  : `${preview.willCreate.toLocaleString("es-CO")} filas se crearán.`}
+                {preview.willCreate === 0
+                  ? "Revisión lista."
+                  : preview.willCreate === 1
+                    ? "Revisión lista: 1 fila se creará."
+                    : `Revisión lista: ${preview.willCreate.toLocaleString("es-CO")} filas se crearán.`}
               </p>
             )}
           </div>

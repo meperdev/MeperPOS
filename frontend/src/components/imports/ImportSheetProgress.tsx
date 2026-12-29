@@ -33,6 +33,7 @@ const statusVariant: Record<
 function rejectionReason(sheet: ImportSheetStatus): string | undefined {
   if (sheet.roleRejected) return sheet.roleRejectedMessage;
   if (sheet.planLimitRejected) return sheet.planLimitMessage;
+  if (sheet.rejectionMessage) return sheet.rejectionMessage;
   return sheet.missingRequiredFields?.length
     ? missingColumnsMessage(sheet.missingRequiredFields)
     : undefined;

@@ -8,12 +8,12 @@ import { Card } from "@/components/ui/Card";
 import { Table, TableCell, TableHeader, TableRow } from "@/components/ui/Table";
 import { cn } from "@/lib/utils";
 import { ImportNotices } from "./ImportNotices";
+import { ImportRowEvidence } from "./ImportRowEvidence";
 import {
   COUNT_FIELDS,
   MONEY_FIELDS,
   fieldLabel,
   formatImportValue,
-  getImportErrorCodeLabel,
   sheetLabel,
 } from "./labels";
 import type { ImportPreviewSheet } from "@/types";
@@ -35,21 +35,22 @@ function resultLine(sheet: ImportPreviewSheet): string {
       ? "No se creará su única fila"
       : `No se creará ninguna de sus ${count(sheet.totalRows)} filas`;
   }
-  const created = `${count(sheet.willCreate)} ${sheet.willCreate === 1 ? "se creará" : "se crearán"}`;
-  return sheet.errorCount ? `${created}, ${count(sheet.errorCount)} con error` : created;
+  const { willCreate, errorCount, existing } = sheet;
+  const matched = existing?.matched ?? 0;
+  const parts = [
+    willCreate > 0 && `${count(willCreate)} ${willCreate === 1 ? "se creará" : "se crearán"}`,
+    matched > 0 && `${count(matched)} ${matched === 1 ? "ya existe" : "ya existen"}`,
+    errorCount > 0 && `${count(errorCount)} con error`,
+  ].filter(Boolean);
+  return parts.join(", ") || "Ninguna fila para crear";
 }
 
 function ErrorList({ errors }: { errors: ImportPreviewSheet["errors"] }) {
   return (
     <ul className="divide-y divide-danger/10">
       {errors.map((error) => (
-        <li key={`${error.row}-${error.code}`} className="space-y-1 px-3 py-2">
-          <div className="flex flex-wrap items-center gap-2 text-[13px] text-muted-foreground">
-            <span className="tabular-nums">Fila {error.row}</span>
-            <Badge variant="danger">{getImportErrorCodeLabel(error.code)}</Badge>
-            {error.field && <span>{fieldLabel(error.field)}</span>}
-          </div>
-          <p className="break-words text-sm text-foreground">{error.message}</p>
+        <li key={`${error.row}-${error.code}`} className="px-3 py-2">
+          <ImportRowEvidence {...error} />
         </li>
       ))}
     </ul>

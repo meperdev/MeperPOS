@@ -22,7 +22,9 @@ function actionLabel(
   update: { count: number; upTo: boolean },
   photos: number,
 ) {
-  if (create === 0 && update.count === 0 && photos > 0) return `Cargar ${photoCount(photos)}`;
+  if (create === 0 && update.count === 0) {
+    return photos > 0 ? `Cargar ${photoCount(photos)}` : "Importar";
+  }
   const updated = `${update.upTo ? "hasta " : ""}${count(update.count)}`;
   if (update.count === 0) return `Crear ${count(create)} ${create === 1 ? "fila" : "filas"}`;
   if (create > 0) return `Crear ${count(create)} y actualizar ${updated}`;
@@ -48,13 +50,71 @@ function existingSummary(
   return `${exist}: se ${verb} ${update.upTo ? "hasta " : ""}${count(update.count)}.${also}`;
 }
 
+/** A counter at zero says nothing, so it is left out. */
 function Total({ testId, label, value }: { testId: string; label: string; value: number }) {
+  if (value === 0) return null;
   return (
     <div data-testid={testId}>
       <dt className="text-[13px] text-muted-foreground">{label}</dt>
       <dd className="stat-number text-xl font-semibold text-foreground sm:text-[28px]">
         {count(value)}
       </dd>
+    </div>
+  );
+}
+
+/**
+ * The confirm button and what it does, or why it cannot. Said at the top and
+ * again after the sheets, from one set of values.
+ */
+function ConfirmAction({
+  summary,
+  reason,
+  label,
+  atEnd = false,
+  confirming,
+  onConfirm,
+  children,
+}: {
+  summary: React.ReactNode;
+  reason: string | null;
+  label: string;
+  atEnd?: boolean;
+  confirming: boolean;
+  onConfirm: () => void;
+  children?: React.ReactNode;
+}) {
+  const id = useId();
+
+  return (
+    <div className="space-y-2">
+      {summary && (
+        <p
+          id={`${id}-summary`}
+          // Announced once: only the first of the two copies is live.
+          aria-live={atEnd ? undefined : "polite"}
+          className="text-sm tabular-nums text-foreground"
+        >
+          {summary}
+        </p>
+      )}
+      {reason && (
+        <p id={`${id}-reason`} className="text-sm text-danger-text">
+          {reason}
+        </p>
+      )}
+      <div className="flex flex-wrap gap-2">
+        <Button
+          onClick={onConfirm}
+          loading={confirming}
+          disabled={!!reason}
+          aria-label={atEnd ? `${label} (al final de la revisión)` : undefined}
+          aria-describedby={reason ? `${id}-reason` : summary ? `${id}-summary` : undefined}
+        >
+          {label}
+        </Button>
+        {children}
+      </div>
     </div>
   );
 }
@@ -105,7 +165,25 @@ export function ImportPreviewReview({
       : rejected.length === preview.sheets.length
         ? "No hay nada que importar: todas las hojas fueron rechazadas."
         : "No hay nada que importar: ninguna fila se puede crear. Corrige el archivo y revísalo de nuevo.";
-  const reasonId = `${totalsId}-reason`;
+  const creates =
+    preview.willCreate === 0
+      ? null
+      : preview.willCreate === 1
+        ? "Se creará 1 fila."
+        : `Se crearán ${count(preview.willCreate)} filas.`;
+  const action = {
+    summary: (creates || existing) && (
+      <>
+        {creates && <span>{creates}</span>}
+        {creates && existing && " "}
+        {existing && <span>{existingSummary(existing.matched, updating, update, photos)}</span>}
+      </>
+    ),
+    reason: nothingReason,
+    label: actionLabel(preview.willCreate, update, photos),
+    confirming,
+    onConfirm,
+  };
 
   return (
     <div className="space-y-3">
@@ -156,31 +234,11 @@ export function ImportPreviewReview({
           )}
         </div>
 
-        {existing && (
-          <p aria-live="polite" className="text-sm tabular-nums text-foreground">
-            {existingSummary(existing.matched, updating, update, photos)}
-          </p>
-        )}
-
-        {nothingReason && (
-          <p id={reasonId} className="text-sm text-danger-text">
-            {nothingReason}
-          </p>
-        )}
-
-        <div className="flex flex-wrap gap-2">
-          <Button
-            onClick={onConfirm}
-            loading={confirming}
-            disabled={nothing}
-            aria-describedby={nothingReason ? reasonId : undefined}
-          >
-            {actionLabel(preview.willCreate, update, photos)}
-          </Button>
+        <ConfirmAction {...action}>
           <Button variant="secondary" onClick={onChooseAnother} disabled={confirming}>
             Elegir otro archivo
           </Button>
-        </div>
+        </ConfirmAction>
       </Card>
 
       {preview.sheets.map((sheet) => {
@@ -221,6 +279,10 @@ export function ImportPreviewReview({
           </ImportPreviewSheetCard>
         );
       })}
+
+      <Card className="p-4">
+        <ConfirmAction {...action} atEnd />
+      </Card>
     </div>
   );
 }
