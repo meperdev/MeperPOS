@@ -7,8 +7,10 @@ import { api } from "@/lib/api";
 import { invalidateAfterWrite } from "./invalidateAfterWrite";
 import type { UseQueryResult } from "@tanstack/react-query";
 import type {
+  ImportConfirmResponse,
   ImportFullJobStatus,
   ImportJobStatus,
+  ImportPreview,
   ImportSheetId,
   ImportStartResponse,
 } from "@/types";
@@ -17,6 +19,12 @@ export type ImportMode = "products" | "full";
 
 function isMissingJob(error: unknown) {
   return isAxiosError(error) && error.response?.status === 404;
+}
+
+function fileForm(file: File) {
+  const formData = new FormData();
+  formData.append("file", file);
+  return formData;
 }
 
 export type RetryRowPayload = {
@@ -30,7 +38,9 @@ export type RetryRowPayload = {
  * Generalizes the product-only importer to the multi-sheet importer.
  * Pass `{ mode: "full" }` to use `POST /imports/full`, the sheet-aware
  * `/imports/:jobId/status` and `/imports/:jobId/retry-row` (sending `sheetId`),
- * and `GET /imports/full-template`. The default `"products"` mode preserves the
+ * and `GET /imports/full-template`. The multi-sheet screen starts through
+ * `previewImport` (`/imports/full/preview`, writes nothing) and `confirmImport`
+ * (`/imports/:jobId/confirm`). The default `"products"` mode preserves the
  * legacy product-import endpoints and query keys (the product-only UI was
  * folded into the multi-sheet importer, which now lives under `/settings`).
  */
@@ -41,9 +51,10 @@ export function useImport<TMode extends ImportMode = "products">(
   const isFull = mode === "full";
   const queryClient = useQueryClient();
   const [job, setJob] = useState<{
-    data: ImportStartResponse;
+    data: Pick<ImportStartResponse, "jobId" | "totalRows">;
     scope: string | null | undefined;
   } | null>(null);
+  const [preview, setPreview] = useState<ImportPreview | null>(null);
   const startData = job?.data ?? null;
   const jobId = startData?.jobId ?? null;
   // Resetting a mutation does not stop a late onSuccess from running.
@@ -56,18 +67,47 @@ export function useImport<TMode extends ImportMode = "products">(
   const startImport = useMutation({
     mutationKey: ["imports", mode, "start"],
     onMutate: () => ({ generation: generation.current, scope: options.readScope?.() }),
-    mutationFn: (file: File) => {
-      const formData = new FormData();
-      formData.append("file", file);
-
-      return api
-        .postWithFormData<ImportStartResponse>(startUrl, formData)
-        .then((res) => res.data);
-    },
+    mutationFn: (file: File) =>
+      api
+        .postWithFormData<ImportStartResponse>(startUrl, fileForm(file))
+        .then((res) => res.data),
     onSuccess: (data, _file, started) => {
       if (started?.generation === generation.current) {
         setJob({ data, scope: started.scope });
       }
+    },
+  });
+
+  const previewImport = useMutation({
+    mutationKey: ["imports", mode, "preview"],
+    onMutate: () => generation.current,
+    mutationFn: (file: File) =>
+      api
+        .postWithFormData<ImportPreview>("/imports/full/preview", fileForm(file))
+        .then((res) => res.data),
+    onSuccess: (data, _file, started) => {
+      if (started === generation.current) setPreview(data);
+    },
+  });
+
+  const confirmImport = useMutation({
+    mutationKey: ["imports", mode, "confirm"],
+    onMutate: () => ({ generation: generation.current, scope: options.readScope?.() }),
+    mutationFn: ({ jobId }: ImportPreview) =>
+      api
+        .post<ImportConfirmResponse>(`/imports/${jobId}/confirm`)
+        .then((res) => res.data),
+    onSuccess: (data, _preview, started) => {
+      if (started?.generation !== generation.current) return;
+      setJob({ data, scope: started.scope });
+      setPreview(null);
+    },
+    onError: (error, confirmed, started) => {
+      if (started?.generation !== generation.current || !isAxiosError(error)) return;
+      const code = error.response?.status;
+      // Already confirmed: that job is running or done, so follow it.
+      if (code === 409) setJob({ data: confirmed, scope: started.scope });
+      if (code === 404 || code === 409) setPreview(null);
     },
   });
 
@@ -144,7 +184,10 @@ export function useImport<TMode extends ImportMode = "products">(
   const reset = () => {
     generation.current += 1;
     setJob(null);
+    setPreview(null);
     startImport.reset();
+    previewImport.reset();
+    confirmImport.reset();
     retryRow.reset();
 
     // reset() detaches the observers but retains files and row data in memory.
@@ -158,6 +201,10 @@ export function useImport<TMode extends ImportMode = "products">(
     jobId,
     startData,
     startImport,
+    previewImport,
+    preview,
+    confirmImport,
+    discardPreview: () => setPreview(null),
     jobMissing: isMissingJob(statusQuery.error),
     statusQuery: statusQuery as UseQueryResult<
       TMode extends "full" ? ImportFullJobStatus : ImportJobStatus

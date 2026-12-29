@@ -540,16 +540,79 @@ export interface ImportSheetStatus {
   skipped: number;
   errors: number;
   warnings: number;
+  notices: ImportNotice[];
   missingRequiredFields?: string[];
   planLimitRejected?: boolean;
   planLimitMessage?: string;
+  roleRejected?: boolean;
+  roleRejectedMessage?: string;
   rowErrors: ImportSheetRowError[];
+}
+
+export type ImportNoticeCode =
+  | "UNKNOWN_COLUMNS"
+  | "DUPLICATE_COLUMNS"
+  | "DISABLED_COLUMNS"
+  | "COST_INFERRED"
+  | "SKU_GENERATED"
+  | "CATEGORY_CREATED"
+  | "CATEGORY_REACTIVATED"
+  | "TAX_INHERITED";
+
+/** Something a sheet ignored or assumed, aggregated over its rows. */
+export interface ImportNotice {
+  code: ImportNoticeCode;
+  /** Spanish, sentence case, complete: rendered as is. */
+  message: string;
+  /** Rows affected, or number of columns or categories. */
+  count: number;
+  /** First 5 Excel row numbers; empty when it is about columns. */
+  rows: number[];
+  /** Column headers or category names, first 20. */
+  items: string[];
+}
+
+export interface ImportPreviewSheet {
+  sheetId: ImportSheetId;
+  totalRows: number;
+  /** 0 when the sheet is rejected. */
+  willCreate: number;
+  errorCount: number;
+  rejected: boolean;
+  rejectionMessage?: string;
+  missingRequiredFields: string[];
+  /** A null field is an ignored column. */
+  columns: { header: string; field: string | null }[];
+  notices: ImportNotice[];
+  /** First 100 rows that would fail. */
+  errors: { row: number; code: string; message: string; field?: string }[];
+  /** First 5 creatable rows, field -> value as it will be saved. */
+  sample: { row: number; values: Record<string, string> }[];
+}
+
+/** What importing a file would do; nothing is written until it is confirmed. */
+export interface ImportPreview {
+  jobId: string;
+  fileName: string;
+  totalRows: number;
+  willCreate: number;
+  errorCount: number;
+  ignoredSheets: string[];
+  /** Only recognised sheets. */
+  sheets: ImportPreviewSheet[];
+}
+
+/** What starting a multi-sheet import answers. */
+export interface ImportConfirmResponse {
+  jobId: string;
+  totalRows: number;
+  sheets: { sheetId: ImportSheetId; status: ImportSheetSubStatus; totalRows: number }[];
 }
 
 /** Full (multi-sheet) import job status: global counters + per-sheet breakdown. */
 export interface ImportFullJobStatus {
   jobId: string;
-  status: "PARSING" | "PROCESSING" | "COMPLETED" | "FAILED";
+  status: "PREVIEW" | "PARSING" | "PROCESSING" | "COMPLETED" | "FAILED";
   fileName?: string;
   totalRows: number;
   processedRows: number;
@@ -557,6 +620,7 @@ export interface ImportFullJobStatus {
   skippedCount: number;
   errorCount: number;
   warningCount: number;
+  ignoredSheets: string[];
   sheets: ImportSheetStatus[];
   errors: ImportSheetRowError[];
 }

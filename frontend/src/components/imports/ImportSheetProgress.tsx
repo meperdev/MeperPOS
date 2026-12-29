@@ -3,7 +3,8 @@
 import { Badge } from "@/components/ui/Badge";
 import { LoadingState } from "@/components/ui/LoadingState";
 import { FileSpreadsheet } from "lucide-react";
-import { sheetLabel } from "./labels";
+import { ImportNotices } from "./ImportNotices";
+import { missingColumnsMessage, sheetLabel } from "./labels";
 import type {
   ImportSheetStatus,
   ImportSheetSubStatus,
@@ -27,6 +28,15 @@ const statusVariant: Record<
   REJECTED: "danger",
   FAILED: "danger",
 };
+
+/** The status carries no rejection message: it is built from what it does say. */
+function rejectionReason(sheet: ImportSheetStatus): string | undefined {
+  if (sheet.roleRejected) return sheet.roleRejectedMessage;
+  if (sheet.planLimitRejected) return sheet.planLimitMessage;
+  return sheet.missingRequiredFields?.length
+    ? missingColumnsMessage(sheet.missingRequiredFields)
+    : undefined;
+}
 
 interface ImportSheetProgressProps {
   sheets: ImportSheetStatus[];
@@ -63,6 +73,8 @@ export function ImportSheetProgress({
             ? Math.round((sheet.processedRows / sheet.totalRows) * 100)
             : 0;
 
+        const reason = rejectionReason(sheet);
+
         return (
           <div
             key={sheet.sheetId}
@@ -76,6 +88,8 @@ export function ImportSheetProgress({
                 {statusLabels[sheet.status]}
               </Badge>
             </div>
+
+            {reason && <p className="text-sm text-danger-text">{reason}</p>}
 
             <div>
               <div className="flex justify-between text-[13px] text-muted-foreground tabular-nums mb-1">
@@ -115,6 +129,8 @@ export function ImportSheetProgress({
                 Avisos: {sheet.warnings}
               </Badge>
             </div>
+
+            <ImportNotices notices={sheet.notices} />
           </div>
         );
       })}

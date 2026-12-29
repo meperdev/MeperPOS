@@ -1,6 +1,6 @@
 "use client";
 
-import { ChangeEvent, DragEvent, useState } from "react";
+import { ChangeEvent, DragEvent, useEffect, useRef, useState } from "react";
 import { AlertCircle, FileSpreadsheet, X } from "lucide-react";
 import { cn } from "@/lib/utils";
 
@@ -9,6 +9,8 @@ interface ImportUploadProps {
   onFileSelected: (file: File) => void;
   onClear: () => void;
   error?: string | null;
+  /** The person came back to choose a file: the focus goes there. */
+  focusOnMount?: boolean;
 }
 
 export function ImportUpload({
@@ -16,8 +18,14 @@ export function ImportUpload({
   onFileSelected,
   onClear,
   error,
+  focusOnMount,
 }: ImportUploadProps) {
   const [dragActive, setDragActive] = useState(false);
+  const inputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (focusOnMount) inputRef.current?.focus();
+  }, [focusOnMount]);
 
   const handleInputFile = (event: ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0] ?? null;
@@ -49,16 +57,18 @@ export function ImportUpload({
         }}
         onDrop={handleDrop}
         className={cn(
-          "block rounded-xl border border-dashed px-4 py-7 text-center cursor-pointer transition-colors",
+          "relative block rounded-xl border border-dashed px-4 py-7 text-center cursor-pointer transition-colors",
+          "focus-within:ring-2 focus-within:ring-primary/40",
           dragActive
             ? "border-border bg-muted/40"
             : "border-border/70 bg-muted/20 hover:border-border hover:bg-muted/30",
         )}
       >
         <input
+          ref={inputRef}
           type="file"
           accept=".xlsx"
-          className="hidden"
+          className="sr-only"
           onChange={handleInputFile}
         />
         <FileSpreadsheet className="w-6 h-6 text-muted-foreground mx-auto mb-2" />

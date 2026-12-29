@@ -13,6 +13,7 @@ function makeSheet(overrides: Partial<ImportSheetStatus> = {}): ImportSheetStatu
     skipped: 0,
     errors: 1,
     warnings: 0,
+    notices: [],
     rowErrors: [],
     ...overrides,
   };
