@@ -32,11 +32,11 @@ S6. «Fórmulas con resultado 0 y errores `#N/A`: entran como nombre o SKU `[obj
   - A cell holding an Excel error (`#N/A`, `#REF!`, `#VALUE!`, `#DIV/0!`, `#NAME?`, `#NUM!`, `#NULL!`), direct or as a formula result, in a mapped column makes that row an error `INVALID_CELL` naming the field, for the four sheets. It is never imported and never replaced by a default (blank cost, generated SKU). Correcting that field on retry imports the row.
 
 ## Tasks
-- [x] T1 S1 S6 — cell reading and number parsing (Risk: item 1). 852b221c, 9e5a3d3b and the date-format follow-up.
+- [x] T1 S1 S6 — cell reading and number parsing (Risk: item 1). 852b221c, 9e5a3d3b and the e85ebfef, bc197d83.
 - [x] T2 S4 — bounded worksheet walk. a60b8f2e.
 - [x] T3 S5 — release the keys of a product row that was not created. 1d532bb9.
 - [x] T4 S2 S3 — template without importable samples, ADMIN-only import routes (Risk: items 2 and 3). 08fe4c83.
-- [ ] T5 — bug-rules entry, independent verification, native review.
+- [x] T5 — bug-rules entry, independent verification, native review.
 
 ## Log
 L1. 2026-12-28, user: «BUeno quiero saber que tan funcional y completo esta hoy el importador y que podemos mejorar en cuanto a casos de uso, fugas, datos que pueden ser un campo pero no esta o estuvo bien definido en le excel. Y que tanto soporte podemos dar a imagenes en la importacion masiva. TAmbien revisa tema de carga como va la cosa. No quiero un importador lento o mal oiptimizado.» Audit answered with five phases; phase 1 is «Seguridad y datos: los seis puntos graves».
@@ -45,3 +45,4 @@ L3. Out of this phase, reported as later work: percent-formatted tax cells (0.19
 L4. Worker (T1-T4), RED observed per task. Parent found that a formula error under a date format threw and refused the whole file; RED then fixed. `imports|permission-matrix`: 19 suites, 270 tests (baseline 17, 202); tsc and eslint 0 errors. Measured: a cell at row 1048576 reads in 136 ms and 139 MB (before: row 200000 took 6 s and 710 MB).
 L5. Accepted limits: `.5`, `1500-` and `COP.1500` are rejected; samples of products, customers and suppliers in templates downloaded before still import (only the published password is refused).
 L6. Independent verification of f2d76297..37b30ccc: S1-S6 met, no regression in valid files. Full backend suite 6017 passed, 214 skipped, 0 failed. Its findings fixed afterwards: a written scale read as the bare number, and the missing INVALID_CELL label. Accepted: a formula whose file carries no cached result (written by a script, never by Excel) reads as blank, so cost and tax take their defaults; ExcelJS cannot tell it from an empty text result. Phase 2 makes those defaults visible.
+L7. Native review of f2d76297..bc197d83 (risk, reliability) approved, review-b5881270cb75264f. Non-blocking follow-ups: refuse the password placeholder text of Instrucciones; other written scales (`25 miles`, `1,5 M`); a client that sends an unchanged number back as text on retry (today's screen sends only the edited field); plan gate against released codes, untested at the limit. Slice: f2d76297..HEAD, about 1300 changed lines with tests; delivery shape pending the user.
