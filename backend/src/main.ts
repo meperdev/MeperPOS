@@ -30,7 +30,8 @@ async function bootstrap() {
   app.enableCors({
     origin: corsOrigins,
     credentials: true,
-    exposedHeaders: ['Content-Disposition'],
+    // Retry-After: a bulk upload waits what the request limit asks for.
+    exposedHeaders: ['Content-Disposition', 'Retry-After'],
   });
 
   // Swagger is a development tool only; never expose the schema in production.

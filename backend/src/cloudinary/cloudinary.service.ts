@@ -5,6 +5,22 @@ import * as streamifier from 'streamifier';
 import * as fs from 'fs';
 import * as path from 'path';
 import { v4 as uuidv4 } from 'uuid';
+import {
+  DELETE_TIMEOUT_MS,
+  toPublicImageUrl,
+  UPLOAD_TIMEOUT_MS,
+} from './image-source';
+
+/** A photo Cloudinary did not store. Holds no address: it may carry secrets. */
+export class ImageUploadError extends Error {
+  readonly name = 'ImageUploadError';
+
+  constructor(readonly httpCode?: number) {
+    super(
+      `Cloudinary did not store the image${httpCode ? ` (HTTP ${httpCode})` : ''}`,
+    );
+  }
+}
 
 /**
  * Servicio híbrido: Intenta Cloudinary primero, fallback a almacenamiento local
@@ -32,6 +48,102 @@ export class CloudinaryService {
     if (!fs.existsSync(this.localUploadPath)) {
       fs.mkdirSync(this.localUploadPath, { recursive: true });
     }
+  }
+
+  isConfigured(): boolean {
+    return [
+      'CLOUDINARY_CLOUD_NAME',
+      'CLOUDINARY_API_KEY',
+      'CLOUDINARY_API_SECRET',
+    ].every((name) => !!this.configService.get<string>(name));
+  }
+
+  /**
+   * Stores bytes, or the photo at a public `https` address, as the asset of
+   * `publicId`, and answers its address. Unlike {@link uploadImage} it throws
+   * on any failure and never writes locally.
+   */
+  async storeImage(source: Buffer | string, publicId: string): Promise<string> {
+    const address =
+      typeof source === 'string' ? toPublicImageUrl(source) : undefined;
+    if (typeof source === 'string' && !address) {
+      throw new ImageUploadError();
+    }
+    const options = {
+      public_id: publicId,
+      invalidate: true,
+      resource_type: 'image' as const,
+      allowed_formats: ['jpg', 'png', 'webp', 'gif'],
+      transformation: [
+        { width: 1600, height: 1600, crop: 'limit', quality: 'auto' },
+      ],
+      timeout: UPLOAD_TIMEOUT_MS,
+    };
+
+    return new Promise((resolve, reject) => {
+      const done = (
+        error?: { http_code?: number },
+        result?: { secure_url?: string },
+      ) => {
+        if (!error && result?.secure_url) resolve(result.secure_url);
+        else reject(new ImageUploadError(error?.http_code));
+      };
+      try {
+        if (address) {
+          void cloudinary.uploader.upload(address, options, done);
+        } else {
+          cloudinary.uploader.upload_stream(options, done).end(source);
+        }
+      } catch {
+        reject(new ImageUploadError());
+      }
+    });
+  }
+
+  /**
+   * The public id of the asset at `imageUrl`, only when that is an address of
+   * this cloud for a file directly in `folder`. The text is compared as it is
+   * written, so nothing encoded or climbing out is ever taken.
+   */
+  assetUnder(imageUrl: string, folder: string): string | undefined {
+    const cloud = this.configService.get<string>('CLOUDINARY_CLOUD_NAME');
+    const base = `https://res.cloudinary.com/${cloud}/image/upload/`;
+    if (!cloud || !imageUrl.startsWith(base)) return;
+    const path = imageUrl.slice(base.length).replace(/^v\d+\//, '');
+    if (!path.startsWith(`${folder}/`)) return;
+    const file = /^([\w-]+)(\.[a-z0-9]+)?$/i.exec(
+      path.slice(folder.length + 1),
+    );
+    return file ? `${folder}/${file[1]}` : undefined;
+  }
+
+  /** Deletes one asset; unlike {@link deleteImage} it throws when it is not. */
+  async deleteAsset(publicId: string): Promise<void> {
+    await new Promise<void>((resolve, reject) => {
+      const done = (
+        error?: { http_code?: number },
+        result?: { result?: string },
+      ) => {
+        if (
+          !error &&
+          (result?.result === 'ok' || result?.result === 'not found')
+        ) {
+          resolve();
+        } else {
+          reject(
+            new Error(
+              `Cloudinary did not delete the image${error?.http_code ? ` (HTTP ${error.http_code})` : ''}`,
+            ),
+          );
+        }
+      };
+      // In a variable: the SDK honours `timeout`, its types do not list it.
+      const options = {
+        resource_type: 'image' as const,
+        timeout: DELETE_TIMEOUT_MS,
+      };
+      void cloudinary.uploader.destroy(publicId, options, done);
+    });
   }
 
   async uploadImage(

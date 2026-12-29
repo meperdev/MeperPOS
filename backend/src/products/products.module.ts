@@ -1,6 +1,8 @@
 import { Module } from '@nestjs/common';
 import { ProductsService } from './products.service';
 import { ProductsController } from './products.controller';
+import { ProductImagesController } from './product-images.controller';
+import { ProductImagesService } from './product-images.service';
 import { CloudinaryModule } from '../cloudinary/cloudinary.module';
 import { PlanLimitsModule } from '../plan-limits/plan-limits.module';
 import { LocationsModule } from '../locations/locations.module';
@@ -9,8 +11,13 @@ import { AdminOrganizationInterceptor } from '../common/interceptors/admin-organ
 
 @Module({
   imports: [CloudinaryModule, PlanLimitsModule, LocationsModule],
-  controllers: [ProductsController],
-  providers: [ProductsService, OrganizationRequiredGuard, AdminOrganizationInterceptor],
-  exports: [ProductsService],
+  controllers: [ProductImagesController, ProductsController],
+  providers: [
+    ProductsService,
+    ProductImagesService,
+    OrganizationRequiredGuard,
+    AdminOrganizationInterceptor,
+  ],
+  exports: [ProductsService, ProductImagesService],
 })
 export class ProductsModule {}
