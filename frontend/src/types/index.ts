@@ -661,6 +661,21 @@ export interface ImportPreview {
   sheets: ImportPreviewSheet[];
 }
 
+/** Which product a photo's file name is for, or why none. */
+export type ImageMatch =
+  | {
+      name: string;
+      product: { id: string; name: string; sku: string; hasImage: boolean };
+    }
+  | { name: string; reason: "NOT_FOUND" | "INACTIVE" | "AMBIGUOUS"; message: string };
+
+export interface ImageUploadResult {
+  productId: string;
+  status: "saved" | "skipped" | "failed";
+  imageUrl?: string;
+  message?: string;
+}
+
 /** What starting a multi-sheet import answers. */
 export interface ImportConfirmResponse {
   jobId: string;

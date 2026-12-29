@@ -37,7 +37,7 @@ const STOCK_OPTIONS: Option<ImportStockChoice>[] = [
   },
 ];
 
-function ChoiceGroup<T extends string>({
+export function ChoiceGroup<T extends string>({
   legend,
   value,
   options,

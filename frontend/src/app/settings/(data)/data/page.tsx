@@ -11,6 +11,7 @@ import {
   ImportSheetProgress,
 } from "@/components/imports/ImportSheetProgress";
 import { ImportSheetErrors } from "@/components/imports/ImportSheetErrors";
+import { ProductPhotosCard } from "@/components/product-photos/ProductPhotosCard";
 import { useFullImport } from "@/contexts/ImportContext";
 import { useToast } from "@/contexts/ToastContext";
 import { api, getApiErrorMessage } from "@/lib/api";
@@ -447,6 +448,8 @@ export default function ImportDataSettingsPage() {
           </div>
         </div>
       </SettingsCard>
+
+      <ProductPhotosCard />
 
       <SettingsCard
         title="Exportar datos"
