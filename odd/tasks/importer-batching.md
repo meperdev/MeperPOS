@@ -19,7 +19,7 @@ S8. Every row of a batch is listed exactly once across the pages of the products
 - [x] T1 S1-S5 — batch creation (Risk: item 1 stored data, item 3 shared create code). cb227a12.
 - [x] T2 S6 S7 — light status and memory. 15468f55.
 - [x] T4 S8 — id as the tiebreaker of the lists paged by creation time.
-- [ ] T3 — measured before/after on a real PostgreSQL, independent verification, native review.
+- [x] T3 — measured before/after on a real PostgreSQL, independent verification, native review.
 
 ## Log
 L1. 2026-12-28, user: «SI, pero por que te estas tabando? muchos procesos fallidos. MIra bien que y continua», answering «Lo que sigue es la fase 3, velocidad: grabar en lotes en vez de unas 11 consultas por producto. ¿Arranco con esa?».
@@ -33,3 +33,4 @@ L4. Measured with the real services on the isolated e2e PostgreSQL (same machine
   | preview | 1.8 s, 9 queries | 2.3 s, 9 queries |
   Both stored 5,000 products, 122,500 units, 4,900 movements adding 122,500 and 5,000 site balances adding 122,500. Each query also pays the network round trip in production, so the gap there is wider.
 L5. Independent verification of e861e399 (old and new code on PostgreSQL, same mixed file in two organizations, clashes, quota, concurrent imports): S2-S7 met, 37 create cases identical. It found that rows of a batch share `createdAt`, so paging products and customers repeated some and hid others (450 products, 340 distinct at 10 per page). Reproduced (192 of 200) and fixed with S8.
+L6. Final: backend 6136 passed, 214 skipped, frontend 3340 passed, 0 failed, both type checks clean; no frontend build in this phase. Native review of 82cf1614..2a1b56ff approved (review-6abf74277596d714). Non-blocking follow-ups: a PostgreSQL test for the suppliers batch; customers with plates still cost about one query each inside the batch transaction.
