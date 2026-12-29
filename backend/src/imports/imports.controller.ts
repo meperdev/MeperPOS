@@ -39,6 +39,7 @@ import {
   ImportJobStatusResponseDto,
   ImportPreviewDto,
   ImportStartedDto,
+  ConfirmImportDto,
 } from './dto/import.dto';
 
 /** The upload of the multi-sheet routes: same field, same limit. */
@@ -174,12 +175,14 @@ export class ImportsController {
   confirmImport(
     @Param('jobId') jobId: string,
     @CurrentUser() user: RequestUser,
-  ): ImportStartedDto {
+    @Body() dto?: ConfirmImportDto,
+  ): Promise<ImportStartedDto> {
     return this.multiSheetImportService.confirmImport(
       jobId,
       user.userId,
       user.organizationId,
       user.role,
+      ...(dto?.products ? [{ products: dto.products, actor: user }] : []),
     );
   }
 

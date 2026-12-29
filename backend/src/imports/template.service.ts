@@ -178,6 +178,7 @@ export class TemplateService {
       `Usuarios - La contraseña debe tener mínimo ${PASSWORD_MIN_LENGTH} caracteres y no ser una contraseña común.`,
       '',
       'Cada fila se crea mediante el servicio de creacion de la entidad.',
+      'Productos - Un producto que ya existe (mismo SKU o código de barras) se deja como está, salvo que elijas actualizarlo antes de confirmar. Una celda vacía no borra nada y para cambiar precios basta con el SKU y la columna que cambia.',
       'Puedes corregir errores y reintentar fila por fila desde la interfaz.',
     );
 

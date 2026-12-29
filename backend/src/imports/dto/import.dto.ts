@@ -84,6 +84,7 @@ export class ImportNoticeDto {
       'UNKNOWN_COLUMNS',
       'DUPLICATE_COLUMNS',
       'DISABLED_COLUMNS',
+      'NOT_UPDATED_FIELDS',
       'CATEGORY_CREATED',
       'CATEGORY_REACTIVATED',
       'TAX_INHERITED',
@@ -157,6 +158,171 @@ export class ImportPreviewSampleDto {
   values: Record<string, string>;
 }
 
+/** What an update does with the stock the file writes. */
+export const IMPORT_STOCK_CHOICES = ['keep', 'add', 'replace'] as const;
+
+export type ImportStockChoice = (typeof IMPORT_STOCK_CHOICES)[number];
+
+/** What to do with the rows whose product already exists. */
+export class ConfirmImportProductsDto {
+  @ApiProperty({ enum: ['skip', 'update'] })
+  @IsIn(['skip', 'update'])
+  existing: 'skip' | 'update';
+
+  @ApiPropertyOptional({ enum: IMPORT_STOCK_CHOICES, default: 'keep' })
+  @IsOptional()
+  @IsIn(IMPORT_STOCK_CHOICES)
+  stock?: ImportStockChoice;
+
+  @ApiPropertyOptional({
+    description:
+      'Required to add or replace stock when there are several sites.',
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(64)
+  locationId?: string;
+}
+
+export class ConfirmImportDto {
+  @ApiPropertyOptional({
+    type: ConfirmImportProductsDto,
+    description: 'Absent leaves existing products as they are.',
+  })
+  @IsOptional()
+  // `@ValidateNested` alone accepts lists, whose items are never read.
+  @IsObject()
+  @ValidateNested()
+  @Type(() => ConfirmImportProductsDto)
+  products?: ConfirmImportProductsDto;
+}
+
+export class ImportExistingSiteDto {
+  @ApiProperty()
+  id: string;
+
+  @ApiProperty()
+  name: string;
+
+  @ApiProperty()
+  isDefault: boolean;
+}
+
+export class ImportExistingFieldDto {
+  @ApiProperty({ example: 'salePrice' })
+  field: string;
+
+  @ApiProperty({ example: '1000' })
+  before: string;
+
+  @ApiProperty({ example: '1200' })
+  after: string;
+}
+
+export class ImportExistingStockDto {
+  @ApiProperty({ description: 'Quantity written in the file.' })
+  file: number;
+
+  @ApiProperty({
+    type: 'object',
+    additionalProperties: { type: 'number' },
+    description: 'Current balance by site id.',
+  })
+  current: Record<string, number>;
+}
+
+export class ImportExistingChangeDto {
+  @ApiProperty()
+  row: number;
+
+  @ApiProperty()
+  name: string;
+
+  @ApiProperty()
+  sku: string;
+
+  @ApiProperty({ type: [ImportExistingFieldDto] })
+  fields: ImportExistingFieldDto[];
+
+  @ApiPropertyOptional({ type: ImportExistingStockDto })
+  stock?: ImportExistingStockDto;
+
+  @ApiProperty({
+    type: 'object',
+    additionalProperties: {
+      type: 'array',
+      items: { type: 'string', enum: [...IMPORT_STOCK_CHOICES] },
+    },
+    description:
+      'By site id, the stock choices with which the row changes something.',
+  })
+  choices: Record<string, ImportStockChoice[]>;
+}
+
+export class ImportBlockedRowDto extends ImportPreviewErrorDto {
+  @ApiProperty({
+    enum: IMPORT_STOCK_CHOICES,
+    isArray: true,
+    description: 'Stock choices with which the row would fail.',
+  })
+  choices: ImportStockChoice[];
+}
+
+/** One number per stock choice, at the default site. */
+export class ImportStockCountsDto {
+  @ApiProperty()
+  keep: number;
+
+  @ApiProperty()
+  add: number;
+
+  @ApiProperty()
+  replace: number;
+}
+
+/** The rows of the productos sheet whose product already exists. */
+export class ImportExistingDto {
+  @ApiProperty()
+  matched: number;
+
+  @ApiProperty({ description: 'At least one written field differs.' })
+  withChanges: number;
+
+  @ApiProperty({ description: 'A written quantity on a tracked product.' })
+  withStock: number;
+
+  @ApiProperty({
+    type: [ImportBlockedRowDto],
+    description: 'First 100 rows that would fail if updating.',
+  })
+  blocked: ImportBlockedRowDto[];
+
+  @ApiProperty({ type: ImportStockCountsDto })
+  blockedCount: ImportStockCountsDto;
+
+  @ApiProperty({
+    type: ImportStockCountsDto,
+    description: 'Rows that would change something.',
+  })
+  willUpdate: ImportStockCountsDto;
+
+  @ApiProperty({
+    type: [String],
+    description:
+      'Categories only an update would create or reactivate; first 20.',
+  })
+  newCategories: string[];
+
+  @ApiProperty({ type: [ImportExistingSiteDto] })
+  sites: ImportExistingSiteDto[];
+
+  @ApiProperty({
+    type: [ImportExistingChangeDto],
+    description: 'First 20 rows that change, for each site and stock choice.',
+  })
+  changes: ImportExistingChangeDto[];
+}
+
 export class ImportPreviewSheetDto {
   @ApiProperty({ enum: IMPORT_SHEET_IDS })
   sheetId: ImportSheetId;
@@ -193,6 +359,13 @@ export class ImportPreviewSheetDto {
     description: 'First 5 rows that would be created.',
   })
   sample: ImportPreviewSampleDto[];
+
+  @ApiProperty({
+    type: ImportExistingDto,
+    nullable: true,
+    description: 'null when no row matches an existing product.',
+  })
+  existing: ImportExistingDto | null;
 }
 
 /** What importing a file would do, before anything is written. */
@@ -211,6 +384,9 @@ export class ImportPreviewDto {
 
   @ApiProperty({ example: 1 })
   errorCount: number;
+
+  @ApiProperty({ example: 0, description: 'Rows of products that exist.' })
+  existingCount: number;
 
   @ApiProperty({ type: [String] })
   ignoredSheets: string[];
@@ -320,6 +496,14 @@ export class ImportSheetStatusDto {
   @IsInt()
   errors: number;
 
+  @ApiProperty({ example: 0, description: 'Existing products changed.' })
+  @IsInt()
+  updated: number;
+
+  @ApiProperty({ example: 0, description: 'Existing products left equal.' })
+  @IsInt()
+  unchanged: number;
+
   @ApiProperty({ example: 0 })
   @IsInt()
   warnings: number;
@@ -388,6 +572,14 @@ export class ImportJobStatusResponseDto {
   @ApiProperty({ example: 0 })
   @IsNumber()
   skippedCount: number;
+
+  @ApiProperty({ example: 0 })
+  @IsNumber()
+  updated: number;
+
+  @ApiProperty({ example: 0 })
+  @IsNumber()
+  unchanged: number;
 
   @ApiProperty({ example: 0 })
   @IsNumber()

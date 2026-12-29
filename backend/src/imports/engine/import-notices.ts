@@ -7,6 +7,7 @@ export type ImportNoticeCode =
   | 'UNKNOWN_COLUMNS'
   | 'DUPLICATE_COLUMNS'
   | 'DISABLED_COLUMNS'
+  | 'NOT_UPDATED_FIELDS'
   | CategoryChange
   | 'TAX_INHERITED'
   | 'COST_INFERRED'
@@ -28,6 +29,7 @@ const NOTICE_ORDER: ImportNoticeCode[] = [
   'UNKNOWN_COLUMNS',
   'DUPLICATE_COLUMNS',
   'DISABLED_COLUMNS',
+  'NOT_UPDATED_FIELDS',
   'CATEGORY_CREATED',
   'CATEGORY_REACTIVATED',
   'TAX_INHERITED',
@@ -82,6 +84,14 @@ export class SheetNotices {
     return this.assumedRowIndexes.size;
   }
 
+  /** Columns of an existing product's row that an update never changes. */
+  addNotUpdated(rowIndex: number, columns: string[]): void {
+    if (columns.length === 0) return;
+    const { rows, items } = this.entry('NOT_UPDATED_FIELDS');
+    rows.add(rowIndex);
+    items.push(...columns.filter((column) => !items.includes(column)));
+  }
+
   addCategory(change: CategoryChange, name: string): void {
     const { items } = this.entry(change);
     if (!items.includes(name)) items.push(name);
@@ -123,6 +133,7 @@ export class SheetNotices {
       if (!entry) return [];
       const rows = [...entry.rows].sort((a, b) => a - b);
       const isRowNotice =
+        code === 'NOT_UPDATED_FIELDS' ||
         code === 'TAX_INHERITED' ||
         code === 'COST_INFERRED' ||
         code === 'SKU_GENERATED';
@@ -184,6 +195,8 @@ export class SheetNotices {
       case 'DISABLED_COLUMNS':
         // The vehicles module is the only one that takes columns out.
         return `El módulo de vehículos está desactivado: ${one ? 'se ignora la columna' : 'se ignoran las columnas'} ${quoted()}.`;
+      case 'NOT_UPDATED_FIELDS':
+        return `En ${products} que ya ${one ? 'existe' : 'existen'} no se cambia lo escrito en ${quoted()}: el SKU, el tipo y el manejo de inventario no se actualizan.`;
       case 'CATEGORY_CREATED':
         return one
           ? `Categoría nueva que se crea: ${listed(items)}.`

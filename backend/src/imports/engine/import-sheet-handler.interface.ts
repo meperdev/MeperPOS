@@ -2,6 +2,8 @@ import type { Category, OrgRole } from '@prisma/client';
 import type { SheetColumnDetectionResult } from '../helpers/column-detector';
 import type { PrismaService } from '../../prisma/prisma.service';
 import type { PlanLimitService } from '../../plan-limits/plan-limits.service';
+import type { ProductCatalog } from './product-catalog';
+import type { ExistingRow } from './product-update';
 
 /**
  * Identifies one of the four importable entity sheets processed by the
@@ -38,6 +40,8 @@ export interface RowError {
   message: string;
   field?: string;
   mappedData: Record<string, unknown>;
+  /** The row's product already exists: it never creates one. */
+  existing?: true;
 }
 
 /** A reported row error carrying its originating sheet and retry state. */
@@ -83,12 +87,38 @@ export interface SheetRowContext {
   existingKeys: Set<string>;
   /** Fields of a business module that is turned off: never read nor written. */
   disabledFields?: ReadonlySet<string>;
+  /** The organization's products, for the productos sheet. */
+  catalog?: ProductCatalog;
+  /**
+   * On a retry: the products the run found. Any other one was created since,
+   * possibly by this very import, and is never updated by it.
+   */
+  foundByRun?: ReadonlySet<string>;
   onCategoryChange?: (change: CategoryChange, name: string) => void;
+}
+
+/** A row that would be created. */
+export interface NewRow {
+  ok: true;
+  data: Record<string, unknown>;
+  /** The cells behind `data`: what a failed row keeps for its retry. */
+  source?: Record<string, unknown>;
+  match?: undefined;
+}
+
+/** A row whose product already exists. It holds nothing to create it from. */
+export interface MatchedRow {
+  ok: true;
+  match: ExistingRow;
+  data?: undefined;
+  /** What a failed row keeps for its retry. */
+  cells: Record<string, unknown>;
 }
 
 /** Result of {@link ImportSheetHandler.validateRow}. */
 export type ValidationResult =
-  | { ok: true; data: Record<string, unknown> }
+  | NewRow
+  | MatchedRow
   | { ok: false; error: RowError };
 
 /**

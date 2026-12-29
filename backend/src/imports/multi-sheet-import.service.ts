@@ -28,12 +28,34 @@ import {
 import { isBlankWorksheet, readWorksheet } from './helpers/worksheet-reader';
 import { normalizeLookupKey, normalizeText } from './helpers/row-validator';
 import { SheetNotices } from './engine/import-notices';
-import type { ImportPreviewDto, ImportPreviewSheetDto } from './dto/import.dto';
-import { SheetRegistry } from './engine/sheet-registry';
+import type {
+  ConfirmImportProductsDto,
+  ImportPreviewDto,
+  ImportPreviewSheetDto,
+} from './dto/import.dto';
+import type { RequestUser } from '../common/interfaces/request-user.interface';
 import {
-  ProductHandler,
-  parseProductRow,
-} from './engine/handlers/product.handler';
+  loadProductCatalog,
+  loadWritableSites,
+  type ImportSite,
+  type ProductCatalog,
+} from './engine/product-catalog';
+import {
+  describeRefusal,
+  isCertainRollback,
+  planUpdate,
+  summarizeExisting,
+  type ExistingRow,
+  type PlannedUpdate,
+  type Refused,
+} from './engine/product-update';
+import {
+  ProductChangeRejected,
+  type ProductBatchChange,
+  type ProductBatchStock,
+} from '../products/products.service';
+import { SheetRegistry } from './engine/sheet-registry';
+import { ProductHandler } from './engine/handlers/product.handler';
 import { CustomerHandler } from './engine/handlers/customer.handler';
 import { SupplierHandler } from './engine/handlers/supplier.handler';
 import { UserHandler } from './engine/handlers/user.handler';
@@ -42,6 +64,7 @@ import { recordProtectedDiagnostic } from '../common/errors/protected-diagnostic
 import type {
   ImportRowError,
   ImportSheetHandler,
+  MatchedRow,
   ParsedFileRow,
   RowError,
   RowOutcome,
@@ -91,16 +114,34 @@ interface ImportOwner {
 interface DryRun {
   creatable: Array<{ rowIndex: number; data: Record<string, unknown> }>;
   errors: Array<RowError & { rowIndex: number }>;
+  /** Rows whose product already exists. */
+  existing: Array<{ rowIndex: number; match: ExistingRow }>;
 }
 
 /** What the create services would refuse, told from one read of the database. */
 type FindRefusal = (data: Record<string, unknown>) => Error | undefined;
 
-/** A row and what the checks before writing said of it. */
-interface CheckedRow {
+/** What became of a row whose product exists. */
+type ExistingOutcome = 'skipped' | 'updated' | 'unchanged' | RowError;
+
+/** A row to create, or already refused, by the checks before writing. */
+interface CheckedNewRow {
   row: ParsedFileRow;
-  result: ValidationResult;
+  result: Exclude<ValidationResult, MatchedRow>;
 }
+
+/** A row of an existing product: its update, or already how it ended. */
+interface CheckedExistingRow {
+  row: ParsedFileRow;
+  result: MatchedRow;
+  update?: PlannedUpdate;
+  outcome?: ExistingOutcome;
+}
+
+type CheckedRow = CheckedNewRow | CheckedExistingRow;
+
+const isExisting = (checked: CheckedRow): checked is CheckedExistingRow =>
+  checked.result.ok && !!checked.result.match;
 
 interface ParsedWorkbookSheet {
   name: string;
@@ -116,6 +157,8 @@ interface SheetJobState {
   processedRows: number;
   imported: number;
   skipped: number;
+  updated: number;
+  unchanged: number;
   errors: number;
   notices: SheetNotices;
   missingRequiredFields?: string[];
@@ -138,7 +181,19 @@ interface MultiSheetJob {
   processedRows: number;
   importedCount: number;
   skippedCount: number;
+  updatedCount: number;
+  unchangedCount: number;
   errorCount: number;
+  /** What the person chose for products that exist; skip until confirmed. */
+  productChoice: Required<
+    Pick<ConfirmImportProductsDto, 'existing' | 'stock'>
+  > &
+    Pick<ConfirmImportProductsDto, 'locationId'>;
+  actor?: RequestUser;
+  /** Sites the person can choose from, known once a row matches. */
+  sites?: ImportSite[];
+  /** The products the run found, for its retries. */
+  foundByRun?: ReadonlySet<string>;
   ignoredSheets: string[];
   sheets: SheetJobState[];
   rowErrors: ImportRowError[];
@@ -175,6 +230,12 @@ const MAX_PREVIEW_ERRORS = 100;
 const PREVIEW_SAMPLE_ROWS = 5;
 /** What a clientes sheet leaves out when the vehicles module is off. */
 const VEHICLE_FIELDS: ReadonlySet<string> = new Set(['placaMoto']);
+/** A write whose answer was lost: applying it again could apply it twice. */
+const UNCONFIRMED: Refused = {
+  errorCode: 'UNCONFIRMED',
+  message:
+    'No se pudo confirmar si la fila se guardó. Revisa el producto antes de volver a importarla.',
+};
 const JOB_NOT_FOUND_MESSAGE = 'No se encontró la importación solicitada';
 const ROLE_REJECTED_MESSAGE = 'Solo un administrador puede importar la hoja Usuarios';
 
@@ -191,6 +252,8 @@ function nameUserColumn(header: string, column: number): string {
 @Injectable()
 export class MultiSheetImportService implements OnModuleDestroy {
   private readonly jobs = new Map<string, MultiSheetJob>();
+  /** The row errors whose retry is running. */
+  private readonly retrying = new WeakSet<ImportRowError>();
   private readonly cleanupInterval: NodeJS.Timeout;
 
   constructor(
@@ -269,27 +332,39 @@ export class MultiSheetImportService implements OnModuleDestroy {
       totalRows: job.totalRows,
       willCreate: sheets.reduce((sum, sheet) => sum + sheet.willCreate, 0),
       errorCount: sheets.reduce((sum, sheet) => sum + sheet.errorCount, 0),
+      existingCount: sheets.reduce(
+        (sum, sheet) => sum + (sheet.existing?.matched ?? 0),
+        0,
+      ),
       ignoredSheets: job.ignoredSheets,
       sheets,
     };
   }
 
   /** Starts a previewed import; everything is validated again as it runs. */
-  confirmImport(
+  async confirmImport(
     jobId: string,
     userId: string,
     organizationId: string | undefined,
     callerRole: OrgRole | 'SUPER_ADMIN' | undefined,
+    choice?: { products: ConfirmImportProductsDto; actor: RequestUser },
   ) {
     const job = this.getJobOrThrow(jobId, userId);
     if (job.organizationId !== organizationId || this.isExpired(job)) {
       throw new NotFoundException(JOB_NOT_FOUND_MESSAGE);
     }
-    if (job.status !== 'PREVIEW') {
-      throw new ConflictException('La importación ya fue confirmada');
+    this.assertUnconfirmed(job);
+    // Refused before the job is taken: the preview stays usable.
+    if (choice) {
+      const resolved = await this.resolveProductChoice(job, choice.products);
+      // Another confirm may have taken the job while the sites were read.
+      this.assertUnconfirmed(job);
+      job.productChoice = resolved.productChoice;
+      job.sites = resolved.sites ?? job.sites;
+      job.actor = choice.actor;
     }
 
-    // Before any await: a second confirm finds the job already taken.
+    // No await up to here: a second confirm finds the job already taken.
     job.status = 'PARSING';
     job.startedAt = new Date();
     job.callerRole = callerRole;
@@ -305,6 +380,47 @@ export class MultiSheetImportService implements OnModuleDestroy {
         status: sheet.status,
         totalRows: sheet.totalRows,
       })),
+    };
+  }
+
+  private assertUnconfirmed(job: MultiSheetJob) {
+    if (job.status !== 'PREVIEW') {
+      throw new ConflictException('La importación ya fue confirmada');
+    }
+  }
+
+  /**
+   * Only the literal choices change anything: whatever else arrives leaves
+   * the products, or their stock, as they are. The site is read now, not
+   * taken from the preview.
+   */
+  private async resolveProductChoice(
+    job: MultiSheetJob,
+    { existing, stock, locationId }: ConfirmImportProductsDto,
+  ): Promise<{
+    productChoice: MultiSheetJob['productChoice'];
+    sites?: ImportSite[];
+  }> {
+    if (existing !== 'update') {
+      return { productChoice: { existing: 'skip', stock: 'keep' } };
+    }
+    if (stock !== 'add' && stock !== 'replace') {
+      return { productChoice: { existing, stock: 'keep' } };
+    }
+
+    const sites = await loadWritableSites(this.prisma, job.organizationId);
+    const only = sites.length === 1 ? sites[0].id : undefined;
+    const site = sites.find(({ id }) => id === (locationId ?? only));
+    if (!site) {
+      throw new BadRequestException(
+        locationId
+          ? 'La sede seleccionada no es válida para aplicar el stock'
+          : 'Elige la sede donde se aplica el stock del archivo',
+      );
+    }
+    return {
+      productChoice: { existing, stock, locationId: site.id },
+      sites,
     };
   }
 
@@ -418,7 +534,28 @@ export class MultiSheetImportService implements OnModuleDestroy {
         'No se encontró un error pendiente para la fila indicada',
       );
     }
+    if (unresolved.errorCode === UNCONFIRMED.errorCode) {
+      throw new ConflictException(UNCONFIRMED.message);
+    }
+    // Before any await: the same request again must not apply the row twice.
+    if (this.retrying.has(unresolved)) {
+      throw new ConflictException('La fila ya se está reintentando');
+    }
+    this.retrying.add(unresolved);
+    try {
+      await this.retryRow(job, sheet, unresolved, dto);
+    } finally {
+      this.retrying.delete(unresolved);
+    }
+    return this.buildStatusResponse(job);
+  }
 
+  private async retryRow(
+    job: MultiSheetJob,
+    sheet: SheetJobState,
+    unresolved: ImportRowError,
+    dto: SheetAwareRetryDto,
+  ): Promise<void> {
     const handler = job.handlers.get(dto.sheetId);
     if (!handler) {
       throw new NotFoundException(
@@ -434,15 +571,15 @@ export class MultiSheetImportService implements OnModuleDestroy {
       ...unresolved.mappedData,
       ...corrected,
     };
-    // What the importer assumed stays assumed unless the retry writes it.
-    if (merged.costInferred && !('costPrice' in corrected)) {
-      delete merged.costPrice;
-    }
-    if (merged.skuGenerated && !('sku' in corrected)) {
-      delete merged.sku;
-    }
+    // A corrected field may have no column in the file (a price list).
+    const headers = {
+      ...Object.fromEntries(
+        Object.keys(corrected).map((field) => [field, DISPLAY_HEADERS[field]]),
+      ),
+      ...sheet.mapping,
+    };
     const rawData: ParsedFileRow['rawData'] = {};
-    for (const [field, header] of Object.entries(sheet.mapping)) {
+    for (const [field, header] of Object.entries(headers)) {
       const value = merged[field];
       if (value !== undefined && value !== null) {
         rawData[header] = typeof value === 'number' ? value : String(value);
@@ -454,18 +591,48 @@ export class MultiSheetImportService implements OnModuleDestroy {
       dto.sheetId,
       job.organizationId,
     );
-    const ctx = this.sheetContext(
-      job,
-      sheet,
-      existingKeys,
-      await this.loadDisabledFields(dto.sheetId, job.organizationId),
-    );
+    const ctx: SheetRowContext = {
+      ...this.sheetContext(
+        job,
+        sheet,
+        existingKeys,
+        await this.loadDisabledFields(dto.sheetId, job.organizationId),
+      ),
+      ...(dto.sheetId === 'productos'
+        ? {
+            catalog: await loadProductCatalog(this.prisma, job.organizationId),
+            foundByRun: job.foundByRun,
+          }
+        : {}),
+    };
 
     const result = handler.validateRow(row, ctx);
     if (!result.ok) {
       this.applyRetryFailure(unresolved, result.error);
       this.addEvent(job, 'ERROR', result.error.message, dto.rowIndex);
-      return this.buildStatusResponse(job);
+      return;
+    }
+    if (result.match) {
+      await this.retryExisting(job, sheet, unresolved, { row, result }, ctx);
+      return;
+    }
+    // Its product lost the row's codes since: only codes written now by the
+    // person can make this row create a product.
+    if (
+      unresolved.existing &&
+      !normalizeText(corrected.sku) &&
+      !normalizeText(corrected.barcode)
+    ) {
+      handler.releaseRow?.(result.data);
+      this.applyRetryFailure(unresolved, {
+        errorCode: 'MATCH_CONFLICT',
+        field: 'sku',
+        message:
+          'El producto de esta fila ya no tiene ese código y no se crea otro. Escribe su SKU actual.',
+        mappedData: merged,
+      });
+      this.addEvent(job, 'ERROR', unresolved.message, dto.rowIndex);
+      return;
     }
 
     // S-01: a retried row cannot exceed its sheet's quota either. The
@@ -484,10 +651,10 @@ export class MultiSheetImportService implements OnModuleDestroy {
         this.applyRetryFailure(unresolved, {
           errorCode: 'PLAN_LIMIT_EXCEEDED',
           message: 'Supera el límite del plan',
-          mappedData: result.data,
+          mappedData: result.source ?? result.data,
         });
         this.addEvent(job, 'ERROR', 'Supera el límite del plan', dto.rowIndex);
-        return this.buildStatusResponse(job);
+        return;
       }
     }
 
@@ -496,18 +663,18 @@ export class MultiSheetImportService implements OnModuleDestroy {
       sheet.notices.addRow(dto.rowIndex, result.data, outcome?.category);
       job.importedCount += 1;
       sheet.imported += 1;
-      job.errorCount = Math.max(0, job.errorCount - 1);
-      sheet.errors = Math.max(0, sheet.errors - 1);
-      unresolved.retried = true;
-      unresolved.retriedSuccess = true;
-      unresolved.message = 'Fila corregida e importada correctamente';
+      this.resolveError(
+        job,
+        sheet,
+        unresolved,
+        'Fila corregida e importada correctamente',
+      );
       this.addEvent(
         job,
         'SUCCESS',
         'Fila reintentada e importada',
         dto.rowIndex,
       );
-      return this.buildStatusResponse(job);
     } catch (error) {
       recordProtectedDiagnostic(
         {
@@ -518,11 +685,57 @@ export class MultiSheetImportService implements OnModuleDestroy {
         error,
       );
       handler.releaseRow?.(result.data);
-      const mapped = this.mapCreationError(error, dto.rowIndex, result.data);
+      const mapped = this.mapCreationError(
+        error,
+        dto.rowIndex,
+        result.source ?? result.data,
+      );
       this.applyRetryFailure(unresolved, mapped);
       this.addEvent(job, 'ERROR', mapped.message, dto.rowIndex);
-      return this.buildStatusResponse(job);
     }
+  }
+
+  private resolveError(
+    job: MultiSheetJob,
+    sheet: SheetJobState,
+    unresolved: ImportRowError,
+    message: string,
+  ) {
+    job.errorCount = Math.max(0, job.errorCount - 1);
+    sheet.errors = Math.max(0, sheet.errors - 1);
+    unresolved.retried = true;
+    unresolved.retriedSuccess = true;
+    unresolved.message = message;
+  }
+
+  /** A corrected row whose product exists goes by the job's choice. */
+  private async retryExisting(
+    job: MultiSheetJob,
+    sheet: SheetJobState,
+    unresolved: ImportRowError,
+    checked: CheckedExistingRow,
+    ctx: SheetRowContext,
+  ) {
+    const planned = this.planExisting(job, checked);
+    await this.applyUpdates(job, [planned], ctx);
+    const { outcome } = planned;
+    if (typeof outcome === 'object') {
+      this.applyRetryFailure(unresolved, outcome);
+      if (outcome.errorCode === UNCONFIRMED.errorCode) {
+        unresolved.editableFields = [];
+      }
+      this.addEvent(job, 'ERROR', outcome.message, checked.row.rowIndex);
+      return;
+    }
+    this.resolveError(
+      job,
+      sheet,
+      unresolved,
+      outcome === 'skipped'
+        ? 'El producto ya existe: se dejó como está'
+        : 'Fila corregida y aplicada correctamente',
+    );
+    this.countExisting(job, sheet, planned);
   }
 
   private createJob(
@@ -544,6 +757,8 @@ export class MultiSheetImportService implements OnModuleDestroy {
         processedRows: 0,
         imported: 0,
         skipped: 0,
+        updated: 0,
+        unchanged: 0,
         errors: 0,
         notices: new SheetNotices(sheetId, parsed.headers),
         mapping: {},
@@ -562,7 +777,10 @@ export class MultiSheetImportService implements OnModuleDestroy {
       processedRows: 0,
       importedCount: 0,
       skippedCount: 0,
+      updatedCount: 0,
+      unchangedCount: 0,
       errorCount: 0,
+      productChoice: { existing: 'skip', stock: 'keep' },
       ignoredSheets: parsedSheets
         .filter(
           (sheet) =>
@@ -650,12 +868,13 @@ export class MultiSheetImportService implements OnModuleDestroy {
     // Nothing has been added to the notices yet: only the columns change.
     sheet.notices = new SheetNotices(sheetId, parsed.headers, disabledFields);
     const detection = handler.detectColumns(parsed.headers);
-    // Sheet-level gate, before any data work: a rejected sheet writes nothing
+    // Sheet-level gate, before any write: a rejected sheet writes nothing
     // and its siblings keep processing.
-    const rejection = this.findSheetRejection(
-      job.callerRole,
+    const { rejection, catalog } = await this.openSheet(
+      job,
       sheetId,
       detection,
+      parsed.rows,
     );
     if (rejection) {
       sheet.status = 'REJECTED';
@@ -680,6 +899,7 @@ export class MultiSheetImportService implements OnModuleDestroy {
       return;
     }
     sheet.mapping = detection.mapping;
+    if (catalog) job.foundByRun = catalog.ids;
 
     const existingKeys = await this.loadExistingKeys(
       sheetId,
@@ -694,16 +914,15 @@ export class MultiSheetImportService implements OnModuleDestroy {
       sheetId,
       job.organizationId,
       async () =>
-        (
-          await this.dryRunSheet(
-            job,
-            sheetId,
-            parsed.rows,
-            existingKeys,
-            await loadRefusals(),
-            disabledFields,
-          )
-        ).creatable.length,
+        this.dryRunSheet(
+          job,
+          sheetId,
+          parsed.rows,
+          existingKeys,
+          await loadRefusals(),
+          disabledFields,
+          catalog,
+        ),
     );
     if (overLimit) {
       sheet.status = 'REJECTED';
@@ -719,7 +938,10 @@ export class MultiSheetImportService implements OnModuleDestroy {
     }
 
     sheet.status = 'PROCESSING';
-    const ctx = this.sheetContext(job, sheet, existingKeys, disabledFields);
+    const ctx = {
+      ...this.sheetContext(job, sheet, existingKeys, disabledFields),
+      catalog,
+    };
 
     const findRefusal = await loadRefusals();
     await this.writeRows(job, sheet, handler, parsed.rows, ctx, findRefusal);
@@ -731,6 +953,46 @@ export class MultiSheetImportService implements OnModuleDestroy {
     if (limitType) {
       this.planLimits.invalidateCache(limitType, job.organizationId);
     }
+  }
+
+  /**
+   * Whether a sheet can be imported, and the products its rows are matched
+   * against. A price list lacks columns and is accepted when a row matches.
+   */
+  private async openSheet(
+    owner: ImportOwner,
+    sheetId: SheetId,
+    detection: SheetColumnDetectionResult,
+    rows: ParsedFileRow[],
+  ): Promise<{
+    rejection?: { reason: 'role' | 'columns'; message: string };
+    catalog?: ProductCatalog;
+  }> {
+    const rejection = this.findSheetRejection(
+      owner.callerRole,
+      sheetId,
+      detection,
+    );
+    const { sku, barcode } = detection.mapping;
+    if (sheetId !== 'productos' || (rejection && !sku && !barcode)) {
+      return { rejection };
+    }
+
+    const catalog = await loadProductCatalog(this.prisma, owner.organizationId);
+    let matched = false;
+    for (const row of rows) {
+      const cells = mapRawRow(sheetId, row.rawData);
+      const writtenSku = normalizeText(cells.sku);
+      if (writtenSku) catalog.reserveSku(writtenSku);
+      if (rejection && !matched) {
+        const found = catalog.match(
+          writtenSku,
+          normalizeText(cells.barcode).replace(/^'/, ''),
+        );
+        matched = !!found && 'product' in found;
+      }
+    }
+    return { rejection: matched ? undefined : rejection, catalog };
   }
 
   /** Why a sheet cannot be imported at all, from its headers and the caller. */
@@ -773,7 +1035,7 @@ export class MultiSheetImportService implements OnModuleDestroy {
   private async findPlanOverflow(
     sheetId: SheetId,
     organizationId: string,
-    countCreatable: () => Promise<number>,
+    dryRun: () => Promise<DryRun>,
   ) {
     const limitType = SHEET_LIMIT_TYPES[sheetId];
     if (!limitType) {
@@ -789,7 +1051,10 @@ export class MultiSheetImportService implements OnModuleDestroy {
       return undefined;
     }
 
-    const creating = await countCreatable();
+    const run = await dryRun();
+    const creating = run.creatable.length;
+    // Updating products takes no quota.
+    if (creating === 0 && run.existing.length > 0) return undefined;
     return current + creating > limit
       ? { current, limit, creating }
       : undefined;
@@ -808,15 +1073,21 @@ export class MultiSheetImportService implements OnModuleDestroy {
     existingKeys: Set<string>,
     findRefusal: FindRefusal,
     disabledFields?: ReadonlySet<string>,
+    catalog?: ProductCatalog,
   ): Promise<DryRun> {
     const handler = this.buildRegistry().get(sheetId)!;
-    const ctx = this.rowContext(owner, new Set(existingKeys), disabledFields);
-    const run: DryRun = { creatable: [], errors: [] };
+    const ctx = {
+      ...this.rowContext(owner, new Set(existingKeys), disabledFields),
+      catalog,
+    };
+    const run: DryRun = { creatable: [], errors: [], existing: [] };
 
     for (const row of rows) {
       const { rowIndex } = row;
       const result = this.checkRow(handler, row, ctx, findRefusal);
-      if (result.ok) {
+      if (result.ok && result.match) {
+        run.existing.push({ rowIndex, match: result.match });
+      } else if (result.ok) {
         run.creatable.push({ rowIndex, data: result.data });
       } else {
         run.errors.push({ rowIndex, ...result.error });
@@ -837,7 +1108,7 @@ export class MultiSheetImportService implements OnModuleDestroy {
     findRefusal: FindRefusal,
   ): ValidationResult {
     const result = handler.validateRow(row, ctx);
-    if (!result.ok) return result;
+    if (!result.ok || result.match) return result;
 
     const refusal = findRefusal(result.data);
     if (!refusal) return result;
@@ -845,48 +1116,24 @@ export class MultiSheetImportService implements OnModuleDestroy {
     handler.releaseRow?.(result.data);
     return {
       ok: false,
-      error: this.mapCreationError(refusal, row.rowIndex, result.data),
+      error: this.mapCreationError(
+        refusal,
+        row.rowIndex,
+        result.source ?? result.data,
+      ),
     };
   }
 
   /**
    * What the create services would refuse for reasons the file cannot show,
-   * read once per sheet: barcodes already in the organization (the handler
-   * only seeds SKUs), emails registered in any organization, and ADMIN users
-   * asked for by someone who is not the primary owner.
+   * read once per sheet: emails registered in any organization, and ADMIN
+   * users asked for by someone who is not the primary owner.
    */
   private async loadCreationRefusals(
     owner: ImportOwner,
     sheetId: SheetId,
     rows: ParsedFileRow[],
   ): Promise<FindRefusal> {
-    if (sheetId === 'productos') {
-      const barcodes = new Set<string>();
-      for (const row of rows) {
-        const parsed = parseProductRow(
-          mapRawRow(sheetId, row.rawData),
-          row.rowIndex,
-        );
-        if (parsed.kind === 'ok' && parsed.data.barcode) {
-          barcodes.add(parsed.data.barcode);
-        }
-      }
-      if (barcodes.size === 0) return () => undefined;
-
-      const products = await this.prisma.product.findMany({
-        where: {
-          organizationId: owner.organizationId,
-          barcode: { in: [...barcodes] },
-        },
-        select: { barcode: true },
-      });
-      const taken = new Set(products.map((product) => product.barcode));
-      return (data) =>
-        taken.has(data.barcode as string)
-          ? new ConflictException('Barcode already exists')
-          : undefined;
-    }
-
     if (sheetId === 'usuarios') {
       const mapped = rows.map((row) => mapRawRow(sheetId, row.rawData));
       // Not scoped by organization: a user's email is unique platform-wide.
@@ -949,6 +1196,7 @@ export class MultiSheetImportService implements OnModuleDestroy {
     };
     const rejected = (rejectionMessage: string) => ({
       ...sheet,
+      existing: null,
       willCreate: 0,
       errorCount: 0,
       rejected: true,
@@ -958,14 +1206,16 @@ export class MultiSheetImportService implements OnModuleDestroy {
       sample: [],
     });
 
-    const rejection = this.findSheetRejection(
-      job.callerRole,
+    const { rejection, catalog } = await this.openSheet(
+      job,
       sheetId,
       detection,
+      parsed.rows,
     );
     if (rejection) {
       return rejected(rejection.message);
     }
+    sheet.missingRequiredFields = [];
 
     const existingKeys = await this.loadExistingKeys(
       sheetId,
@@ -978,11 +1228,12 @@ export class MultiSheetImportService implements OnModuleDestroy {
       existingKeys,
       await this.loadCreationRefusals(job, sheetId, parsed.rows),
       disabledFields,
+      catalog,
     );
     const overLimit = await this.findPlanOverflow(
       sheetId,
       job.organizationId,
-      () => Promise.resolve(run.creatable.length),
+      () => Promise.resolve(run),
     );
     if (overLimit) {
       return rejected(
@@ -990,9 +1241,13 @@ export class MultiSheetImportService implements OnModuleDestroy {
       );
     }
 
+    const categoriesOfCreates = new Set<string>();
     const ctx: SheetRowContext = {
       ...this.rowContext(job, existingKeys),
-      onCategoryChange: (change, name) => notices.addCategory(change, name),
+      onCategoryChange: (change, name) => {
+        categoriesOfCreates.add(name);
+        notices.addCategory(change, name);
+      },
     };
     const planned = await handler.planCreation?.(
       run.creatable.map(({ data }) => data),
@@ -1002,8 +1257,19 @@ export class MultiSheetImportService implements OnModuleDestroy {
       notices.addRow(rowIndex, data, planned?.[index]?.category),
     );
 
+    const existing = run.existing.length
+      ? await this.previewExisting(
+          job,
+          handler,
+          run.existing,
+          notices,
+          categoriesOfCreates,
+        )
+      : null;
+
     return {
       ...sheet,
+      existing,
       willCreate: run.creatable.length,
       errorCount: run.errors.length,
       rejected: false,
@@ -1028,6 +1294,42 @@ export class MultiSheetImportService implements OnModuleDestroy {
           }),
         })),
     };
+  }
+
+  /** Before and after of the rows whose product exists. */
+  private async previewExisting(
+    job: MultiSheetJob,
+    handler: ImportSheetHandler,
+    rows: DryRun['existing'],
+    notices: SheetNotices,
+    categoriesOfCreates: ReadonlySet<string>,
+  ) {
+    job.sites = await loadWritableSites(this.prisma, job.organizationId);
+    // The category each row would move its product to, if any.
+    const moves = rows.map(({ rowIndex, match }) => {
+      const plan = planUpdate(match, 'keep');
+      if ('error' in plan) return undefined;
+      notices.addNotUpdated(rowIndex, plan.notUpdated);
+      return plan.categoryName;
+    });
+    // Named as a create would name them; nothing is reported as created.
+    const newCategories: string[] = [];
+    const planned = await handler.planCreation!(
+      moves.flatMap((category) => (category ? [{ category }] : [])),
+      {
+        ...this.rowContext(job, new Set()),
+        onCategoryChange: (_, name) => {
+          if (!categoriesOfCreates.has(name)) newCategories.push(name);
+        },
+      },
+    );
+    let next = 0;
+    return summarizeExisting(
+      rows,
+      job.sites,
+      moves.map((name) => (name ? planned[next++].category!.name : '')),
+      newCategories,
+    );
   }
 
   /** The fields of a row as they will be saved, never its password. */
@@ -1092,8 +1394,8 @@ export class MultiSheetImportService implements OnModuleDestroy {
   }
 
   /**
-   * Creates the rows of a sheet, in batches where its handler can. Either way
-   * each row ends up counted and reported as if created one by one, in order.
+   * Writes the rows of a sheet, in batches where its handler can. Either way
+   * each row ends up counted and reported as if written one by one, in order.
    */
   private async writeRows(
     job: MultiSheetJob,
@@ -1105,22 +1407,189 @@ export class MultiSheetImportService implements OnModuleDestroy {
   ) {
     let batch: CheckedRow[] = [];
     let creatable = 0;
+    let updates = 0;
 
     for (const [index, row] of rows.entries()) {
       const result = this.checkRow(handler, row, ctx, findRefusal);
-      if (!handler.createBatch) {
+      if (result.ok && result.match) {
+        const checked = this.planExisting(job, { row, result });
+        batch.push(checked);
+        if (checked.update) updates += 1;
+      } else if (!handler.createBatch) {
         await this.createOne(job, sheet, handler, { row, result }, ctx);
         continue;
+      } else {
+        batch.push({ row, result });
+        if (result.ok) creatable += 1;
       }
-
-      batch.push({ row, result });
-      if (result.ok) creatable += 1;
-      if (creatable === BATCH_SIZE || index === rows.length - 1) {
+      if (
+        creatable === BATCH_SIZE ||
+        updates === BATCH_SIZE ||
+        index === rows.length - 1
+      ) {
         await this.writeBatch(job, sheet, handler, batch, ctx, findRefusal);
         batch = [];
         creatable = 0;
+        updates = 0;
       }
     }
+  }
+
+  /** What the job's choice does with a row whose product exists. */
+  private planExisting(
+    job: MultiSheetJob,
+    checked: CheckedExistingRow,
+  ): CheckedExistingRow {
+    const { existing, stock, locationId } = job.productChoice;
+    if (existing !== 'update') return { ...checked, outcome: 'skipped' };
+
+    const site = job.sites?.find(({ id }) => id === locationId);
+    const plan = planUpdate(checked.result.match, stock, site);
+    return 'error' in plan
+      ? {
+          ...checked,
+          outcome: {
+            ...plan.error,
+            existing: true,
+            mappedData: checked.result.cells,
+          },
+        }
+      : { ...checked, update: plan };
+  }
+
+  /**
+   * Updates the planned rows in one transaction and sets how each ended. After
+   * a certain rollback they go one by one; when the outcome is unknown they
+   * are never applied again.
+   */
+  private async applyUpdates(
+    job: MultiSheetJob,
+    rows: CheckedExistingRow[],
+    ctx: SheetRowContext,
+  ) {
+    const handler = job.handlers.get('productos') as ProductHandler;
+    const ready: Array<{
+      checked: CheckedExistingRow;
+      change: ProductBatchChange;
+    }> = [];
+    for (const checked of rows) {
+      if (!checked.update) continue;
+      try {
+        const change = await handler.toChange(checked.update, ctx);
+        ready.push({ checked, change });
+      } catch (error) {
+        // The category failed: nothing of the product was written.
+        checked.outcome = this.describeUpdateError(job, checked, error, true);
+      }
+    }
+    if (ready.length === 0) return;
+
+    const { stock, locationId } = job.productChoice;
+    // Without a site, the rows with a quantity were refused when planned.
+    const target: ProductBatchStock =
+      stock !== 'keep' && locationId
+        ? { mode: stock, locationId }
+        : { mode: 'keep' };
+    const apply = async (items: typeof ready) => {
+      const written = await this.productsService.updateBatch(
+        items.map(({ change }) => change),
+        target,
+        job.actor!,
+      );
+      items.forEach(({ checked }, index) => {
+        checked.outcome = written[index] ? 'updated' : 'unchanged';
+      });
+    };
+
+    try {
+      await apply(ready);
+      return;
+    } catch (error) {
+      if (!isCertainRollback(error)) {
+        for (const { checked } of ready) {
+          checked.outcome = this.describeUpdateError(job, checked, error);
+        }
+        return;
+      }
+    }
+    for (const item of ready) {
+      try {
+        await apply([item]);
+      } catch (error) {
+        item.checked.outcome = this.describeUpdateError(
+          job,
+          item.checked,
+          error,
+        );
+      }
+    }
+  }
+
+  private describeUpdateError(
+    job: MultiSheetJob,
+    { row, result }: CheckedExistingRow,
+    error: unknown,
+    certain = isCertainRollback(error),
+  ): RowError {
+    recordProtectedDiagnostic(
+      {
+        boundary: 'multi-sheet-import-update',
+        jobId: job.id,
+        row: row.rowIndex,
+      },
+      error,
+    );
+    const kept = { existing: true as const, mappedData: result.cells };
+    if (error instanceof ProductChangeRejected) {
+      return { ...describeRefusal(error), ...kept };
+    }
+    if (!certain) return { ...UNCONFIRMED, ...kept };
+    return {
+      ...this.mapCreationError(error, row.rowIndex, result.cells),
+      existing: true,
+    };
+  }
+
+  private countExisting(
+    job: MultiSheetJob,
+    sheet: SheetJobState,
+    { row, update, outcome }: CheckedExistingRow,
+  ) {
+    if (outcome === 'skipped') {
+      sheet.skipped += 1;
+      job.skippedCount += 1;
+      return;
+    }
+    sheet.notices.addNotUpdated(row.rowIndex, update!.notUpdated);
+    if (outcome === 'updated') {
+      sheet.updated += 1;
+      job.updatedCount += 1;
+    } else {
+      sheet.unchanged += 1;
+      job.unchangedCount += 1;
+    }
+    this.addEvent(
+      job,
+      'SUCCESS',
+      `Fila ${row.rowIndex} actualizada`,
+      row.rowIndex,
+    );
+  }
+
+  private reportExisting(
+    job: MultiSheetJob,
+    sheet: SheetJobState,
+    handler: ImportSheetHandler,
+    checked: CheckedExistingRow,
+    ctx: SheetRowContext,
+  ) {
+    this.countProcessed(job, sheet);
+    const { row, outcome } = checked;
+    if (typeof outcome !== 'object') {
+      this.countExisting(job, sheet, checked);
+      return;
+    }
+    this.addRowError(job, sheet, handler, row, outcome, ctx);
   }
 
   private async writeBatch(
@@ -1131,8 +1600,9 @@ export class MultiSheetImportService implements OnModuleDestroy {
     ctx: SheetRowContext,
     findRefusal: FindRefusal,
   ) {
+    await this.applyUpdates(job, batch.filter(isExisting), ctx);
     const creatable = batch.flatMap(({ result }) =>
-      result.ok ? [result.data] : [],
+      result.ok && !result.match ? [result.data] : [],
     );
     let outcomes: RowOutcome[] = [];
     try {
@@ -1153,17 +1623,24 @@ export class MultiSheetImportService implements OnModuleDestroy {
       // after releasing them all, so a later row can take them.
       creatable.forEach((data) => handler.releaseRow?.(data));
       for (const checked of batch) {
+        if (isExisting(checked)) {
+          this.reportExisting(job, sheet, handler, checked, ctx);
+          continue;
+        }
         const { row } = checked;
-        const result = handler.releaseRow
-          ? this.checkRow(handler, row, ctx, findRefusal)
-          : checked.result;
+        const result = this.recheckRow(handler, checked, ctx, findRefusal);
         await this.createOne(job, sheet, handler, { row, result }, ctx);
       }
       return;
     }
 
     let next = 0;
-    for (const { row, result } of batch) {
+    for (const checked of batch) {
+      if (isExisting(checked)) {
+        this.reportExisting(job, sheet, handler, checked, ctx);
+        continue;
+      }
+      const { row, result } = checked;
       this.countProcessed(job, sheet);
       if (result.ok) {
         this.addImportedRow(job, sheet, row, result.data, outcomes[next++]);
@@ -1173,11 +1650,28 @@ export class MultiSheetImportService implements OnModuleDestroy {
     }
   }
 
+  /**
+   * A row checked again once the codes of its batch are free. A row of an
+   * existing product keeps its first refusal, the one the preview showed.
+   */
+  private recheckRow(
+    handler: ImportSheetHandler,
+    { row, result }: CheckedNewRow,
+    ctx: SheetRowContext,
+    findRefusal: FindRefusal,
+  ): CheckedNewRow['result'] {
+    if (!handler.releaseRow || (!result.ok && result.error.existing)) {
+      return result;
+    }
+    const again = this.checkRow(handler, row, ctx, findRefusal);
+    return again.ok && again.match ? result : again;
+  }
+
   private async createOne(
     job: MultiSheetJob,
     sheet: SheetJobState,
     handler: ImportSheetHandler,
-    { row, result }: CheckedRow,
+    { row, result }: CheckedNewRow,
     ctx: SheetRowContext,
   ) {
     this.countProcessed(job, sheet);
@@ -1199,7 +1693,11 @@ export class MultiSheetImportService implements OnModuleDestroy {
         error,
       );
       handler.releaseRow?.(result.data);
-      const mapped = this.mapCreationError(error, row.rowIndex, result.data);
+      const mapped = this.mapCreationError(
+        error,
+        row.rowIndex,
+        result.source ?? result.data,
+      );
       this.addRowError(job, sheet, handler, row, mapped, ctx);
     }
   }
@@ -1239,9 +1737,14 @@ export class MultiSheetImportService implements OnModuleDestroy {
       message: error.message,
       field: error.field,
       mappedData: error.mappedData,
-      editableFields: handler.editableFields.filter(
-        (field) => !disabledFields?.has(field),
-      ),
+      existing: error.existing,
+      // Nothing to correct when the row may already be saved.
+      editableFields:
+        error.errorCode === UNCONFIRMED.errorCode
+          ? []
+          : handler.editableFields.filter(
+              (field) => !disabledFields?.has(field),
+            ),
       retried: false,
     };
     sheet.rowErrors.push(importRowError);
@@ -1256,6 +1759,8 @@ export class MultiSheetImportService implements OnModuleDestroy {
     unresolved.message = error.message;
     unresolved.field = error.field;
     unresolved.mappedData = error.mappedData;
+    // Once matched, the row stays a row of an existing product.
+    unresolved.existing ||= error.existing;
   }
 
   private mapCreationError(
@@ -1372,6 +1877,8 @@ export class MultiSheetImportService implements OnModuleDestroy {
       processedRows: job.processedRows,
       importedCount: job.importedCount,
       skippedCount: job.skippedCount,
+      updated: job.updatedCount,
+      unchanged: job.unchangedCount,
       errorCount: job.errorCount,
       warningCount: job.sheets.reduce(
         (sum, sheet) => sum + sheet.notices.assumedRows,
@@ -1385,6 +1892,8 @@ export class MultiSheetImportService implements OnModuleDestroy {
         processedRows: sheet.processedRows,
         imported: sheet.imported,
         skipped: sheet.skipped,
+        updated: sheet.updated,
+        unchanged: sheet.unchanged,
         errors: sheet.errors,
         warnings: sheet.notices.assumedRows,
         notices: sheet.notices.toNotices(),
@@ -1475,17 +1984,8 @@ export class MultiSheetImportService implements OnModuleDestroy {
   ): Promise<Set<string>> {
     let keys: string[] = [];
 
+    // Products are matched against their catalog instead: see `openSheet`.
     switch (sheetId) {
-      case 'productos': {
-        const products = await this.prisma.product.findMany({
-          where: { organizationId },
-          select: { sku: true },
-        });
-        keys = products
-          .map((product) => normalizeLookupKey(product.sku))
-          .filter(Boolean);
-        break;
-      }
       case 'clientes': {
         const customers = await this.prisma.customer.findMany({
           where: { organizationId },
