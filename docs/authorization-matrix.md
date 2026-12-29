@@ -231,6 +231,7 @@ with a 409 instead of an error.
 | /api/imports/:jobId/confirm | POST | ADMIN | org-scoped | backend/src/imports/imports.service.int.spec.ts |
 | /api/imports/:jobId/status | GET | ADMIN | org-scoped | backend/src/imports/imports.service.int.spec.ts |
 | /api/imports/:jobId/retry-row | POST | ADMIN | org-scoped | backend/src/imports/imports.service.int.spec.ts |
+| /api/imports/:jobId/retry-images | POST | ADMIN | org-scoped; only the job's user and organization; 409 while the photos run | backend/src/imports/import-images.int.spec.ts |
 
 ## loans
 
@@ -308,6 +309,8 @@ and only receives stock, loans and tasks.
 | /api/products/:id/stock-adjustments | POST | ADMIN | org-scoped; site authorized in the transaction (404 when unassigned or foreign); audited PRODUCT_STOCK_ADJUST | backend/src/products/products.stock-by-site.postgres.spec.ts |
 | /api/products/upload | POST | ADMIN | org-scoped | backend/src/products/products.controller.spec.ts |
 | /api/products/:id/upload | POST | ADMIN | org-scoped | backend/src/products/products.service.int.spec.ts |
+| /api/products/images/match | POST | ADMIN | org-scoped; 503 without Cloudinary | backend/src/products/product-images.int.spec.ts |
+| /api/products/images | POST | ADMIN | org-scoped; only active products of the organization; at most 10 files of 5 MB; audited PRODUCT_UPDATE; 503 without Cloudinary | backend/src/products/product-images.int.spec.ts |
 
 Note: `GET /api/products/search` and `GET /api/products/quick-search` are served by the registered
 `products.controller.ts`; the retired unregistered `products-search.controller.ts` was deleted

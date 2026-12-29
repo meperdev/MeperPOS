@@ -84,7 +84,19 @@ describe('ProductsService.createBatch — Integration', () => {
     for (const dto of items('ONE')) {
       await service.create(dto, fixture.userAId, fixture.orgAId);
     }
-    await service.createBatch(items('LOT'), fixture.userAId, fixture.orgAId);
+    const ids = await service.createBatch(
+      items('LOT'),
+      fixture.userAId,
+      fixture.orgAId,
+    );
+    // The ids come back in the order the products were asked for.
+    const skus = await prisma.product.findMany({
+      where: { id: { in: ids } },
+      select: { id: true, sku: true },
+    });
+    expect(ids.map((id) => skus.find((row) => row.id === id)?.sku)).toEqual(
+      items('LOT').map((item) => item.sku),
+    );
 
     const batched = await stored('LOT');
     expect(batched).toEqual(await stored('ONE'));

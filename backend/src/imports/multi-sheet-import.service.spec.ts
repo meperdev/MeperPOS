@@ -126,6 +126,7 @@ describe('MultiSheetImportService', () => {
       suppliersService as never,
       usersService as never,
       { isEnabled: jest.fn().mockResolvedValue(true) } as never,
+      {} as never,
     );
   });
 

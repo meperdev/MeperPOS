@@ -695,13 +695,14 @@ export class ProductsService {
   /**
    * {@link create} for many products in one transaction, with a fixed number
    * of queries: all of them are stored or none. A taken SKU or barcode is
-   * refused by its unique constraint, not read beforehand.
+   * refused by its unique constraint, not read beforehand. Answers their ids,
+   * in the same order.
    */
   async createBatch(
     dtos: CreateProductDto[],
     userId: string,
     organizationId: string | undefined,
-  ): Promise<void> {
+  ): Promise<string[]> {
     if (!organizationId) {
       throw new BadRequestException(
         'Organization ID is required for this operation',
@@ -718,7 +719,7 @@ export class ProductsService {
       throw new NotFoundException('Category not found');
     }
 
-    await this.prisma.$transaction(async (tx) => {
+    const idBySku = await this.prisma.$transaction(async (tx) => {
       await this.planLimitService.assertCanCreateWithinTx(
         tx,
         'products',
@@ -727,7 +728,13 @@ export class ProductsService {
       );
       const created = await tx.product.createManyAndReturn({
         data: rows,
-        select: { id: true, type: true, tracksStock: true, stock: true },
+        select: {
+          id: true,
+          sku: true,
+          type: true,
+          tracksStock: true,
+          stock: true,
+        },
       });
 
       const opened = created.filter((product) =>
@@ -742,9 +749,11 @@ export class ProductsService {
           ),
         });
       }
+      return new Map(created.map((product) => [product.sku, product.id]));
     }, PLAN_LIMIT_TRANSACTION_OPTIONS);
 
     this.planLimitService.invalidateCache('products', organizationId);
+    return rows.map((row) => idBySku.get(row.sku)!);
   }
 
   /**

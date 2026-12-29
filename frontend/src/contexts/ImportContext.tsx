@@ -14,8 +14,11 @@ import { readOrganizationScope, subscribeOrganizationScope } from "@/lib/organiz
 
 const ImportContext = createContext<ReturnType<typeof useImport<"full">> | null>(null);
 
-// One status observer for the session, independent of the current page.
-export function ImportProvider({ children }: { children: ReactNode }) {
+/**
+ * Who is signed in and for which organization. `read` answers at the moment it
+ * is called: a SUPER_ADMIN's switch is stored before React renders it.
+ */
+export function useSessionScope() {
   const { user } = useAuth();
   const selected = useSyncExternalStore(
     subscribeOrganizationScope,
@@ -26,12 +29,18 @@ export function ImportProvider({ children }: { children: ReactNode }) {
   const scopeFor = (selection: string | null) =>
     user ? [user.id, user.organizationId, isSuperAdmin ? selection : null].join(":") : null;
   const scope = scopeFor(selected);
+  return {
+    scope,
+    read: () => (isSuperAdmin ? scopeFor(readOrganizationScope()) : scope),
+  };
+}
+
+// One status observer for the session, independent of the current page.
+export function ImportProvider({ children }: { children: ReactNode }) {
+  const { scope, read } = useSessionScope();
   const previous = useRef(scope);
-  const job = useImport({
-    mode: "full",
-    // Disable the old observer on the first signed-out render, before reset runs.
-    readScope: () => (isSuperAdmin ? scopeFor(readOrganizationScope()) : scope),
-  });
+  // Disable the old observer on the first signed-out render, before reset runs.
+  const job = useImport({ mode: "full", readScope: read });
 
   useLayoutEffect(() => {
     if (previous.current !== scope) {

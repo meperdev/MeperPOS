@@ -36,6 +36,7 @@ export const FIELD_LABELS: Record<string, string> = {
   type: "Tipo",
   tracksStock: "Maneja inventario",
   taxCode: "Código de impuesto",
+  image: "Imagen",
 };
 
 export const CODE_LABELS: Record<string, string> = {

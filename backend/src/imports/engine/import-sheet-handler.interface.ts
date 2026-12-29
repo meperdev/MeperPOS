@@ -76,6 +76,8 @@ export type CategoryChange = 'CATEGORY_CREATED' | 'CATEGORY_REACTIVATED';
 /** What a created row ended up with, beyond what the file says. */
 export interface RowOutcome {
   category?: Category;
+  /** The photo the row asks for, copied once the rows are written. */
+  photo?: { productId: string; url: string };
 }
 
 /** Runtime context handed to a handler while processing a sheet row. */

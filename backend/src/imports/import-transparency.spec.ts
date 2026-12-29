@@ -119,6 +119,7 @@ describe('Import transparency', () => {
       suppliersService as never,
       usersService as never,
       modules as never,
+      {} as never,
     );
   });
 
@@ -776,6 +777,7 @@ describe('Import transparency', () => {
           suppliersService as never,
           usersService as never,
           modules as never,
+          {} as never,
         );
         const file = await buildFile(everySheet);
         const start = () =>

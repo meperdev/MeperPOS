@@ -1,4 +1,5 @@
 import type { Category } from '@prisma/client';
+import { toPublicImageUrl } from '../../cloudinary/image-source';
 import { resolveEffectiveTaxRate } from '../../common/utils/tax.util';
 import { describeColumns } from '../helpers/column-detector';
 import type { CategoryChange, SheetId } from './import-sheet-handler.interface';
@@ -8,6 +9,7 @@ export type ImportNoticeCode =
   | 'DUPLICATE_COLUMNS'
   | 'DISABLED_COLUMNS'
   | 'NOT_UPDATED_FIELDS'
+  | 'INVALID_IMAGE_URL'
   | CategoryChange
   | 'TAX_INHERITED'
   | 'COST_INFERRED'
@@ -30,6 +32,7 @@ const NOTICE_ORDER: ImportNoticeCode[] = [
   'DUPLICATE_COLUMNS',
   'DISABLED_COLUMNS',
   'NOT_UPDATED_FIELDS',
+  'INVALID_IMAGE_URL',
   'CATEGORY_CREATED',
   'CATEGORY_REACTIVATED',
   'TAX_INHERITED',
@@ -92,6 +95,13 @@ export class SheetNotices {
     items.push(...columns.filter((column) => !items.includes(column)));
   }
 
+  /** A photo address that will not be used; the row is imported without it. */
+  addImage(rowIndex: number, address: string | undefined): void {
+    if (address && !toPublicImageUrl(address)) {
+      this.entry('INVALID_IMAGE_URL').rows.add(rowIndex);
+    }
+  }
+
   addCategory(change: CategoryChange, name: string): void {
     const { items } = this.entry(change);
     if (!items.includes(name)) items.push(name);
@@ -105,6 +115,7 @@ export class SheetNotices {
   ): void {
     if (data.skuGenerated) this.assume('SKU_GENERATED', rowIndex);
     if (data.costInferred) this.assume('COST_INFERRED', rowIndex);
+    this.addImage(rowIndex, data.image as string | undefined);
     if (!category) return;
 
     for (const change of [
@@ -134,6 +145,7 @@ export class SheetNotices {
       const rows = [...entry.rows].sort((a, b) => a - b);
       const isRowNotice =
         code === 'NOT_UPDATED_FIELDS' ||
+        code === 'INVALID_IMAGE_URL' ||
         code === 'TAX_INHERITED' ||
         code === 'COST_INFERRED' ||
         code === 'SKU_GENERATED';
@@ -197,6 +209,8 @@ export class SheetNotices {
         return `El módulo de vehículos está desactivado: ${one ? 'se ignora la columna' : 'se ignoran las columnas'} ${quoted()}.`;
       case 'NOT_UPDATED_FIELDS':
         return `En ${products} que ya ${one ? 'existe' : 'existen'} no se cambia lo escrito en ${quoted()}: el SKU, el tipo y el manejo de inventario no se actualizan.`;
+      case 'INVALID_IMAGE_URL':
+        return `${products} con una dirección de foto no válida: esa foto no se carga. Debe ser una dirección https:// pública.`;
       case 'CATEGORY_CREATED':
         return one
           ? `Categoría nueva que se crea: ${listed(items)}.`

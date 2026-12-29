@@ -5,15 +5,24 @@ import { Button } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
 import { IGNORED_CODES } from "./ImportNotices";
 import { ImportExistingProducts } from "./ImportExistingProducts";
-import { findExisting, plannedUpdate } from "./existing";
+import { findExisting, plannedPhotos, plannedUpdate } from "./existing";
 import { ImportPreviewSheetCard } from "./ImportPreviewSheetCard";
 import { ignoredSheetsMessage, sheetLabel } from "./labels";
 import type { ImportPreview, ImportProductChoice } from "@/types";
 
 const count = (value: number) => value.toLocaleString("es-CO");
 
-/** What the button does: create, update, or both. */
-function actionLabel(create: number, update: { count: number; upTo: boolean }) {
+const photoCount = (value: number) => `${count(value)} ${value === 1 ? "foto" : "fotos"}`;
+const loaded = (photos: number) =>
+  `${photos === 1 ? "se carga" : "se cargan"} ${photoCount(photos)}`;
+
+/** What the button does: create, update, both, or only load photos. */
+function actionLabel(
+  create: number,
+  update: { count: number; upTo: boolean },
+  photos: number,
+) {
+  if (create === 0 && update.count === 0 && photos > 0) return `Cargar ${photoCount(photos)}`;
   const updated = `${update.upTo ? "hasta " : ""}${count(update.count)}`;
   if (update.count === 0) return `Crear ${count(create)} ${create === 1 ? "fila" : "filas"}`;
   if (create > 0) return `Crear ${count(create)} y actualizar ${updated}`;
@@ -24,13 +33,19 @@ function existingSummary(
   matched: number,
   updating: boolean,
   update: { count: number; upTo: boolean },
+  photos: number,
 ) {
   const one = matched === 1;
   const exist = one ? "1 producto ya existe" : `${count(matched)} productos ya existen`;
   if (!updating) return `${exist} y ${one ? "queda como está" : "quedan como están"}.`;
-  if (update.count === 0) return `${exist} y no se actualiza ninguno.`;
+  if (update.count === 0) {
+    return photos > 0
+      ? `${exist}: sus datos no cambian; ${loaded(photos)}.`
+      : `${exist} y no se actualiza ninguno.`;
+  }
   const verb = update.count === 1 ? "actualiza" : "actualizan";
-  return `${exist}: se ${verb} ${update.upTo ? "hasta " : ""}${count(update.count)}.`;
+  const also = photos > 0 ? ` Además ${loaded(photos)}.` : "";
+  return `${exist}: se ${verb} ${update.upTo ? "hasta " : ""}${count(update.count)}.${also}`;
 }
 
 function Total({ testId, label, value }: { testId: string; label: string; value: number }) {
@@ -74,12 +89,18 @@ export function ImportPreviewReview({
   const existing = findExisting(preview);
   const updating = choice.existing === "update";
   const update = plannedUpdate(existing, choice);
-  const nothing = preview.willCreate === 0 && update.count === 0;
+  const photos = plannedPhotos(existing, choice);
+  const nothing = preview.willCreate === 0 && update.count === 0 && photos === 0;
+  const replaceable = updating && !!existing?.withImage.alreadyHave;
   const nothingReason = !nothing
     ? null
     : existing
       ? updating
-        ? "No hay nada que cambiar: no hay filas para crear y ningún producto cambiaría."
+        ? `No hay nada que cambiar: no hay filas para crear y ningún producto cambiaría.${
+            replaceable
+              ? " Para cambiar sus fotos, elige «Reemplazar las que ya tienen»."
+              : ""
+          }`
         : "No hay nada que crear. Para cambiar los productos que ya existen, elige «Actualizarlos»."
       : rejected.length === preview.sheets.length
         ? "No hay nada que importar: todas las hojas fueron rechazadas."
@@ -137,7 +158,7 @@ export function ImportPreviewReview({
 
         {existing && (
           <p aria-live="polite" className="text-sm tabular-nums text-foreground">
-            {existingSummary(existing.matched, updating, update)}
+            {existingSummary(existing.matched, updating, update, photos)}
           </p>
         )}
 
@@ -154,7 +175,7 @@ export function ImportPreviewReview({
             disabled={nothing}
             aria-describedby={nothingReason ? reasonId : undefined}
           >
-            {actionLabel(preview.willCreate, update)}
+            {actionLabel(preview.willCreate, update, photos)}
           </Button>
           <Button variant="secondary" onClick={onChooseAnother} disabled={confirming}>
             Elegir otro archivo
@@ -162,27 +183,44 @@ export function ImportPreviewReview({
         </div>
       </Card>
 
-      {preview.sheets.map((sheet) => (
-        <ImportPreviewSheetCard
-          key={sheet.sheetId}
-          sheet={
-            updating
-              ? sheet
-              : {
-                  ...sheet,
-                  notices: sheet.notices.filter(({ code }) => code !== "NOT_UPDATED_FIELDS"),
-                }
-          }
-        >
-          {sheet.existing && (
-            <ImportExistingProducts
-              existing={sheet.existing}
-              choice={choice}
-              onChange={onChoiceChange}
-            />
-          )}
-        </ImportPreviewSheetCard>
-      ))}
+      {preview.sheets.map((sheet) => {
+        const bringsPhotos =
+          !sheet.rejected && sheet.columns.some(({ field }) => field === "image");
+
+        return (
+          <ImportPreviewSheetCard
+            key={sheet.sheetId}
+            sheet={
+              updating
+                ? sheet
+                : {
+                    ...sheet,
+                    notices: sheet.notices.filter(({ code }) => code !== "NOT_UPDATED_FIELDS"),
+                  }
+            }
+          >
+            {(bringsPhotos || sheet.existing) && (
+              <>
+                {bringsPhotos && (
+                  <p className="text-[13px] text-muted-foreground">
+                    {sheet.newImages > 0 &&
+                      `Los productos nuevos traen ${photoCount(sheet.newImages)}. `}
+                    Las fotos de la columna «Imagen» se cargan después de guardar las filas,
+                    sin frenarlas.
+                  </p>
+                )}
+                {sheet.existing && (
+                  <ImportExistingProducts
+                    existing={sheet.existing}
+                    choice={choice}
+                    onChange={onChoiceChange}
+                  />
+                )}
+              </>
+            )}
+          </ImportPreviewSheetCard>
+        );
+      })}
     </div>
   );
 }

@@ -561,7 +561,8 @@ export type ImportNoticeCode =
   | "CATEGORY_CREATED"
   | "CATEGORY_REACTIVATED"
   | "TAX_INHERITED"
-  | "NOT_UPDATED_FIELDS";
+  | "NOT_UPDATED_FIELDS"
+  | "INVALID_IMAGE_URL";
 
 /** Something a sheet ignored or assumed, aggregated over its rows. */
 export interface ImportNotice {
@@ -581,6 +582,8 @@ export interface ImportPreviewSheet {
   totalRows: number;
   /** 0 when the sheet is rejected. */
   willCreate: number;
+  /** Rows to create with a valid photo address. */
+  newImages: number;
   errorCount: number;
   rejected: boolean;
   rejectionMessage?: string;
@@ -599,12 +602,17 @@ export interface ImportPreviewSheet {
 /** What an update does with the stock the file writes. */
 export type ImportStockChoice = "keep" | "add" | "replace";
 
+/** Which existing products get the photo of the file. */
+export type ImportImageChoice = "missing" | "replace";
+
 /** What the person chose for the products that already exist. */
 export interface ImportProductChoice {
   existing: "skip" | "update";
   stock: ImportStockChoice;
   /** Only set when there are several sites. */
   locationId?: string;
+  /** Unset is "missing". */
+  images?: ImportImageChoice;
 }
 
 export interface ImportSite {
@@ -619,6 +627,8 @@ export interface ImportExisting {
   withChanges: number;
   /** A written quantity on a tracked product. */
   withStock: number;
+  /** Rows with a valid photo address, and how many of their products have one. */
+  withImage: { total: number; alreadyHave: number };
   /** First 100 rows that would fail if updating, and with which choices. */
   blocked: {
     row: number;
@@ -661,11 +671,37 @@ export interface ImportPreview {
   sheets: ImportPreviewSheet[];
 }
 
+/** Which product a photo's file name is for, or why none. */
+export type ImageMatch =
+  | {
+      name: string;
+      product: { id: string; name: string; sku: string; hasImage: boolean };
+    }
+  | { name: string; reason: "NOT_FOUND" | "INACTIVE" | "AMBIGUOUS"; message: string };
+
+export interface ImageUploadResult {
+  productId: string;
+  status: "saved" | "skipped" | "failed";
+  imageUrl?: string;
+  message?: string;
+}
+
 /** What starting a multi-sheet import answers. */
 export interface ImportConfirmResponse {
   jobId: string;
   totalRows: number;
   sheets: { sheetId: ImportSheetId; status: ImportSheetSubStatus; totalRows: number }[];
+}
+
+/** The photos of the address column, loaded after the rows. */
+export interface ImportImages {
+  status: "RUNNING" | "COMPLETED";
+  total: number;
+  saved: number;
+  skipped: number;
+  failed: number;
+  /** First 100. */
+  errors: { row: number; message: string }[];
 }
 
 /** Full (multi-sheet) import job status: global counters + per-sheet breakdown. */
@@ -684,6 +720,8 @@ export interface ImportFullJobStatus {
   ignoredSheets: string[];
   sheets: ImportSheetStatus[];
   errors: ImportSheetRowError[];
+  /** Null when the file brings no photo to load. */
+  images?: ImportImages | null;
 }
 
 export interface ImportJobStatus {

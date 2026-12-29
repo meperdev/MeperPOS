@@ -170,6 +170,7 @@ export const DISPLAY_HEADERS: Record<string, string> = {
   minStock: 'Stock Minimo',
   taxRate: 'Impuesto',
   description: 'Descripcion',
+  image: 'Imagen',
   documentType: 'Tipo de Documento',
   documentNumber: 'Documento',
   email: 'Email',
@@ -195,7 +196,8 @@ export const DISPLAY_HEADERS: Record<string, string> = {
  * product-only aliases so both code paths share one source of truth.
  */
 export const SHEET_COLUMN_ALIASES: Record<SheetId, Record<string, string[]>> = {
-  // Type, stock tracking and tax code are read by the multi-sheet importer only.
+  // Type, stock tracking, tax code and photo are read by the multi-sheet
+  // importer only.
   productos: {
     ...COLUMN_ALIASES,
     type: ['tipo_producto', 'tipo_de_producto', 'product_type'],
@@ -206,6 +208,17 @@ export const SHEET_COLUMN_ALIASES: Record<SheetId, Record<string, string[]>> = {
       'tracks_stock',
     ],
     taxCode: ['codigo_impuesto', 'codigo_de_impuesto', 'tax_code'],
+    image: [
+      'imagen',
+      'foto',
+      'url_imagen',
+      'url_de_imagen',
+      'imagen_url',
+      'image',
+      'image_url',
+      'link_imagen',
+      'enlace_imagen',
+    ],
   },
   clientes: {
     name: ['nombre', 'name', 'cliente', 'customer', 'nombre_cliente'],

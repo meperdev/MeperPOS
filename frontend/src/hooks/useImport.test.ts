@@ -226,6 +226,48 @@ describe("useImport", () => {
       }
     });
 
+    it("keeps polling while the photos run and refreshes products when they end", async () => {
+      const app = setup();
+      const list = app.list();
+      await waitFor(() => expect(list.result.current).toEqual(["Pan"]));
+      // Photo-only rows: nothing written by the rows themselves.
+      const photosOnly = (images: ImportFullJobStatus["images"]) =>
+        makeFullStatus({
+          sheets: [makeSheet({ imported: 0, unchanged: 1, errors: 0 })],
+          images,
+        });
+      const running = {
+        status: "RUNNING" as const, total: 1, saved: 0, skipped: 0, failed: 0, errors: [],
+      };
+      app.setStatus(photosOnly(running));
+      const job = renderHook(() => useFullImport(), { wrapper: app.session });
+      vi.useFakeTimers();
+      try {
+        const tick = (ms = 0) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+        const polls = () =>
+          apiMock.get.mock.calls.filter(([url]) => url === "/imports/job-1/status").length;
+        await act(async () => {
+          await job.result.current.startImport.mutateAsync(new File([], "data.xlsx"));
+        });
+        await tick();
+        expect(polls()).toBe(1);
+        await tick(2000);
+        expect(polls()).toBe(2);
+        expect(app.products).toHaveBeenCalledTimes(1);
+
+        app.addProduct();
+        app.setStatus(photosOnly({ ...running, status: "COMPLETED", saved: 1 }));
+        await tick(2000);
+        await tick(10);
+        expect(polls()).toBe(3);
+        expect(app.products).toHaveBeenCalledTimes(2);
+        await tick(10_000);
+        expect(polls()).toBe(3);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
     it("stops polling when a processing job disappears from the server", async () => {
       const app = setup();
       const job = renderHook(() => useFullImport(), { wrapper: app.session });

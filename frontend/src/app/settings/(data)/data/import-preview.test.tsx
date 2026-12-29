@@ -40,6 +40,7 @@ function previewSheet(overrides: Partial<ImportPreviewSheet> = {}): ImportPrevie
     sheetId: "productos",
     totalRows: 3,
     willCreate: 3,
+    newImages: 0,
     errorCount: 0,
     rejected: false,
     missingRequiredFields: [],
@@ -582,6 +583,7 @@ function makeExisting(overrides: Partial<ImportExisting> = {}): ImportExisting {
     blockedCount: { keep: 1, add: 1, replace: 2 },
     willUpdate: { keep: 300, add: 315, replace: 310 },
     newCategories: ["Lubricantes"],
+    withImage: { total: 0, alreadyHave: 0 },
     sites: [main],
     changes: [
       {
@@ -932,5 +934,227 @@ describe("products that already exist", () => {
       expect(screen.getAllByText(label)).toHaveLength(2);
     }
     expect(screen.queryByText(/(Actualizados|Sin cambios|Como estaban): 0/)).toBeNull();
+  });
+});
+
+describe("photos of the address column", () => {
+  const columns = [{ header: "Imagen", field: "image" }];
+  const unchanged = { keep: 0, add: 0, replace: 0 };
+  const photosGroup = () =>
+    screen.queryByRole("group", { name: "Fotos de los productos que ya existen" });
+  const photos = (total: number, alreadyHave: number, extra: Partial<ImportExisting> = {}) =>
+    withExisting({ withImage: { total, alreadyHave }, ...extra }, { columns });
+  /** A file that changes nothing but photos. */
+  const photoOnly = (total: number, alreadyHave: number) =>
+    withExisting(
+      {
+        matched: 3,
+        withChanges: 0,
+        withStock: 0,
+        willUpdate: unchanged,
+        blocked: [],
+        blockedCount: unchanged,
+        changes: [],
+        newCategories: [],
+        withImage: { total, alreadyHave },
+      },
+      { columns, willCreate: 0, totalRows: 3, notices: [] },
+    );
+  const confirmed = async () => {
+    await waitFor(() => expect(apiPost).toHaveBeenCalledTimes(1));
+    return apiPost.mock.calls[0];
+  };
+
+  it("says what the column brings, and that existing products get photos only when updated", async () => {
+    await reviewExisting(photos(12, 4));
+
+    const products = sheetRegion("Productos");
+    expect(
+      within(products).getByText(
+        "Las fotos de la columna «Imagen» se cargan después de guardar las filas, sin frenarlas.",
+      ),
+    ).toBeInTheDocument();
+    expect(
+      within(products).getByText(
+        "12 productos que ya existen traen foto en el archivo; 4 ya tienen una.",
+      ),
+    ).toBeInTheDocument();
+    expect(within(products).getByText("Sus fotos solo se cargan si los actualizas.")).toBeInTheDocument();
+    expect(photosGroup()).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Ver columnas del archivo" }));
+    // As written in the file and as what it is saved as.
+    expect(screen.getAllByRole("cell", { name: "Imagen" })).toHaveLength(2);
+  });
+
+  it("counts the photos of the new products", async () => {
+    await reviewExisting(withExisting({}, { columns, newImages: 61 }));
+
+    expect(
+      within(sheetRegion("Productos")).getByText(
+        /^Los productos nuevos traen 61 fotos\. Las fotos de la columna «Imagen» se cargan/,
+      ),
+    ).toBeInTheDocument();
+  });
+
+  it("asks what to do with existing photos and sends only a replacement", async () => {
+    await reviewExisting(photos(12, 4));
+    choose("Actualizarlos");
+
+    expect(photosGroup()).toBeInTheDocument();
+    expect(radio("Solo las que faltan")).toBeChecked();
+    expect(screen.getByText(/se actualizan 300\. Además se cargan 8 fotos\./)).toBeInTheDocument();
+    choose("Reemplazar las que ya tienen");
+    expect(screen.getByText(/Además se cargan 12 fotos\./)).toBeInTheDocument();
+    fireEvent.click(importButton());
+
+    expect(await confirmed()).toEqual([
+      "/imports/job-1/confirm",
+      { products: { existing: "update", stock: "keep", images: "replace" } },
+    ]);
+  });
+
+  it("can confirm a file that only adds photos, and says so", async () => {
+    await reviewExisting(photoOnly(3, 1));
+    expect(screen.getByRole("button", { name: "Crear 0 filas" })).toBeDisabled();
+
+    choose("Actualizarlos");
+
+    expect(
+      screen.getByText("3 productos ya existen: sus datos no cambian; se cargan 2 fotos."),
+    ).toBeInTheDocument();
+    choose("Reemplazar las que ya tienen");
+    expect(screen.getByRole("button", { name: "Cargar 3 fotos" })).toBeEnabled();
+    choose("Solo las que faltan");
+    fireEvent.click(screen.getByRole("button", { name: "Cargar 2 fotos" }));
+    expect(await confirmed()).toEqual([
+      "/imports/job-1/confirm",
+      { products: { existing: "update", stock: "keep" } },
+    ]);
+  });
+
+  it("says how to load them when every product already has one", async () => {
+    await reviewExisting(photoOnly(2, 2));
+    choose("Actualizarlos");
+
+    expect(
+      screen.getByRole("button", { name: "Crear 0 filas" }),
+    ).toHaveAccessibleDescription(
+      "No hay nada que cambiar: no hay filas para crear y ningún producto cambiaría. Para cambiar sus fotos, elige «Reemplazar las que ya tienen».",
+    );
+  });
+
+  it("does not ask when none of them has a photo", async () => {
+    await reviewExisting(photoOnly(3, 0));
+    choose("Actualizarlos");
+
+    expect(photosGroup()).toBeNull();
+    expect(screen.getByRole("button", { name: "Cargar 3 fotos" })).toBeEnabled();
+  });
+
+  it("lists bad addresses among what is ignored", async () => {
+    await reviewExisting(
+      makePreview([
+        previewSheet({
+          columns,
+          notices: [
+            {
+              code: "INVALID_IMAGE_URL",
+              message: "1 producto con una dirección de foto no válida: esa foto no se carga.",
+              count: 1,
+              rows: [4],
+              items: [],
+            },
+          ],
+        }),
+      ]),
+    );
+
+    expect(screen.getByRole("group", { name: "Se ignora" })).toHaveTextContent(
+      "dirección de foto no válida",
+    );
+  });
+
+  const images = (overrides: Partial<NonNullable<ImportFullJobStatus["images"]>> = {}) => ({
+    status: "RUNNING" as const,
+    total: 40,
+    saved: 2,
+    skipped: 0,
+    failed: 0,
+    errors: [],
+    ...overrides,
+  });
+  const finished = images({
+    status: "COMPLETED" as never,
+    saved: 37,
+    skipped: 2,
+    failed: 1,
+    errors: [{ row: 7, message: "No se pudo copiar la foto desde la dirección." }] as never,
+  });
+  const rowError = {
+    rowIndex: 9,
+    sheetId: "productos" as const,
+    errorCode: "INVALID_PRICE",
+    message: "Precio de venta inválido",
+    mappedData: { name: "Pan" },
+    editableFields: ["name"],
+    retried: false,
+    retriedSuccess: false,
+  };
+
+  async function importWith(status: ImportFullJobStatus) {
+    apiGet.mockResolvedValue({ data: status } as never);
+    renderPage();
+    await review();
+    fireEvent.click(importButton());
+    await screen.findByRole("progressbar", { name: "Fotos cargadas" });
+  }
+
+  it("shows the photos apart from the rows, then what failed and why", async () => {
+    await importWith(makeStatus({ images: images(), errorCount: 1, errors: [rowError] }));
+
+    expect(screen.getByText("La importación terminó. Faltan 38 fotos.")).toBeInTheDocument();
+    const bar = screen.getByRole("progressbar", { name: "Fotos cargadas" });
+    expect(bar).toHaveAttribute("aria-valuenow", "2");
+    expect(bar).toHaveAttribute("aria-valuemax", "40");
+    expect(screen.getByText("Precio de venta inválido")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Reintentar fotos" })).toBeNull();
+    // Announced once, without the running count.
+    expect(screen.getByTestId("photos-announcement")).toHaveTextContent(
+      /^La importación terminó\. Las fotos se están cargando\.$/,
+    );
+    expect(screen.getByTestId("photos-announcement")).toHaveAttribute("role", "status");
+
+    apiGet.mockResolvedValue({ data: makeStatus({ images: finished }) } as never);
+    expect(
+      await screen.findByText("Fila 7", undefined, { timeout: 3000 }),
+    ).toBeInTheDocument();
+    expect(screen.getByText("No se pudo copiar la foto desde la dirección.")).toBeInTheDocument();
+    expect(screen.getByTestId("photos-announcement")).toHaveTextContent(
+      "Carga de fotos terminada: 37 guardadas, 2 ya tenían foto, 1 con error.",
+    );
+    expect(screen.getByRole("heading", { name: "Fotos" })).toHaveFocus();
+  });
+
+  it("retries the failed photos and follows them again", async () => {
+    await importWith(makeStatus({ images: finished }));
+    const again = makeStatus({ images: images({ total: 40, saved: 37, skipped: 2 }) });
+    apiPost.mockResolvedValueOnce({ data: again } as never);
+    apiGet.mockResolvedValue({ data: again } as never);
+
+    fireEvent.click(screen.getByRole("button", { name: "Reintentar fotos" }));
+
+    expect(await screen.findByText("La importación terminó. Falta 1 foto.")).toBeInTheDocument();
+    expect(apiPost).toHaveBeenLastCalledWith("/imports/job-1/retry-images");
+    expect(screen.getByRole("heading", { name: "Fotos" })).toHaveFocus();
+    expect(screen.queryByRole("button", { name: "Reintentar fotos" })).toBeNull();
+  });
+
+  it("says why the photos could not be retried", async () => {
+    await importWith(makeStatus({ images: finished }));
+    apiPost.mockRejectedValueOnce(httpError(409, "Las fotos ya se están cargando"));
+
+    fireEvent.click(screen.getByRole("button", { name: "Reintentar fotos" }));
+
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith("Las fotos ya se están cargando"));
   });
 });

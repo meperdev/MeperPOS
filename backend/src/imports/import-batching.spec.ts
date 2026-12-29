@@ -143,6 +143,7 @@ describe('Import batches: database calls', () => {
       new SuppliersService(prisma),
       {} as never,
       { isEnabled: jest.fn().mockResolvedValue(true) } as never,
+      {} as never,
     );
   }
 
@@ -250,6 +251,7 @@ describe('Import batches: the same result as row by row', () => {
       {} as never,
       users as never,
       { isEnabled: jest.fn().mockResolvedValue(true) } as never,
+      {} as never,
     );
   });
 
@@ -503,6 +505,7 @@ describe('Import status and memory', () => {
       {} as never,
       {} as never,
       { isEnabled: jest.fn().mockResolvedValue(true) } as never,
+      {} as never,
     );
   });
 

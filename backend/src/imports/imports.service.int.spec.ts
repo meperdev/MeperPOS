@@ -60,6 +60,7 @@ describe('ImportsService — Integration (Two-Org Isolation)', () => {
       {} as never,
       {} as never,
       {} as never,
+      {} as never,
     );
 
     const started = await service.startProductsImport(

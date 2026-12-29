@@ -20,6 +20,11 @@ vi.mock("@/contexts/ImportContext", () => ({
   useFullImport: () => useImportMock(),
 }));
 
+// The photos card has its own suite; this page only mounts it.
+vi.mock("@/components/product-photos/ProductPhotosCard", () => ({
+  ProductPhotosCard: () => <p>Fotos de productos</p>,
+}));
+
 vi.mock("@/lib/api", async () => {
   const actual = await vi.importActual<typeof import("@/lib/api")>("@/lib/api");
   return {
@@ -120,6 +125,7 @@ function makeImportResult(status: ImportFullJobStatus | undefined) {
     statusQuery: { data: status, isLoading: false },
     startData: status ? { jobId: status.jobId, totalRows: status.totalRows, detectedColumns: [], columnMapping: {} } : null,
     retryRow: { mutateAsync: vi.fn().mockResolvedValue(status), isPending: false },
+    retryImages: { mutate: vi.fn(), isPending: false },
     downloadTemplate: { mutateAsync: vi.fn().mockResolvedValue(undefined), isPending: false },
     reset: vi.fn(),
   };
@@ -145,6 +151,7 @@ describe("ImportDataSettingsPage", () => {
     ).toBeInTheDocument();
     expect(screen.queryByRole("heading", { level: 2 })).toBeNull();
     expect(screen.getByText("Importación multi-hoja")).toBeInTheDocument();
+    expect(screen.getByText("Fotos de productos")).toBeInTheDocument();
     expect(screen.getByText(/Arrastra un archivo o haz clic para subir/i)).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /Plantilla/i })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Revisar archivo" })).toBeInTheDocument();
