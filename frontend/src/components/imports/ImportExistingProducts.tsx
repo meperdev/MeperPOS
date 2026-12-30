@@ -57,7 +57,9 @@ const CHANGE_PHRASES: Record<string, string> = {
 };
 
 /** What updating changes, counted by column, the most frequent first. */
-function changesSentence(changesByField: Record<string, number>): string {
+/** Empty while a backend from before this screen answers. */
+function changesSentence(changesByField: Record<string, number> | undefined): string {
+  if (!changesByField) return "";
   const parts = Object.entries(changesByField)
     .sort(([, a], [, b]) => b - a)
     .map(
@@ -237,7 +239,7 @@ export function ImportExistingProducts({ existing, choice, onChange }: ImportExi
         </h6>
         {updating && (
           <p className="text-sm tabular-nums text-foreground">
-            {`${changesSentence(existing.changesByField[choice.stock])} ${STOCK_SENTENCES[choice.stock]}`}
+            {`${changesSentence(existing.changesByField?.[choice.stock])} ${STOCK_SENTENCES[choice.stock]}`}
           </p>
         )}
       </div>
