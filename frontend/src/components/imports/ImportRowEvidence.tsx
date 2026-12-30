@@ -9,8 +9,8 @@ function codeVariant(code: string) {
 /** The column as the person knows it, and what its cell says. */
 function cellLine(field: string, value: string | undefined): string {
   const column = fieldLabel(field);
-  if (field === "password") return `${column}: no se muestra`;
-  if (value === undefined) return column;
+  // Only what may be a password comes without its value.
+  if (value === undefined) return `${column}: no se muestra por seguridad`;
   return value === "" ? `${column}: la celda está vacía` : `${column} dice «${value}»`;
 }
 
@@ -47,7 +47,11 @@ export function ImportRowEvidence({
             <span className="tabular-nums">Fila {row}</span>
             {subject && <> · {subject}</>}
           </p>
-          <Badge variant={codeVariant(code)}>{getImportErrorCodeLabel(code)}</Badge>
+          {resolved ? (
+            <Badge variant="success">Corregida</Badge>
+          ) : (
+            <Badge variant={codeVariant(code)}>{getImportErrorCodeLabel(code)}</Badge>
+          )}
         </div>
         {action}
       </div>

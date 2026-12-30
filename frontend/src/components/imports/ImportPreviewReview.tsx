@@ -280,9 +280,11 @@ export function ImportPreviewReview({
         );
       })}
 
-      <Card className="p-4">
-        <ConfirmAction {...action} atEnd />
-      </Card>
+      {!nothing && (
+        <Card className="p-4">
+          <ConfirmAction {...action} atEnd />
+        </Card>
+      )}
     </div>
   );
 }
