@@ -59,6 +59,25 @@ describe("ImportSheetProgress", () => {
     expect(screen.getByText("50%")).toBeInTheDocument();
   });
 
+  it("says only why a rejected sheet did nothing", () => {
+    render(
+      <ImportSheetProgress
+        sheets={[
+          makeSheet({
+            status: "REJECTED",
+            imported: 0,
+            errors: 0,
+            warnings: 0,
+            missingRequiredFields: ["documentType"],
+          }),
+        ]}
+      />,
+    );
+
+    expect(screen.getByText(/Falta la columna obligatoria/)).toBeInTheDocument();
+    expect(screen.queryByText(/^(Creados|Errores|Avisos): /)).toBeNull();
+  });
+
   it("shows a loading placeholder when there are no sheets yet", () => {
     render(<ImportSheetProgress sheets={[]} isLoading />);
     expect(screen.getByText(/Cargando estado/i)).toBeInTheDocument();

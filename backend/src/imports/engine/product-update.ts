@@ -215,7 +215,7 @@ export function summarizeExisting(
   const summary: ImportExistingDto = {
     matched: rows.length,
     withChanges: 0,
-    changesByField: {},
+    changesByField: { keep: {}, add: {}, replace: {} },
     withStock: 0,
     withImage: { total: 0, alreadyHave: 0 },
     blocked: [],
@@ -257,6 +257,10 @@ export function summarizeExisting(
         }
         continue;
       }
+      const byField = summary.changesByField[choice];
+      for (const field of result.changedFields) {
+        byField[field] = (byField[field] ?? 0) + 1;
+      }
       // The fields it changes are the same with every choice.
       if (choice === 'keep') plan = result;
       if (result.changedFields.length > 0 || result.stockDelta !== 0) {
@@ -273,9 +277,6 @@ export function summarizeExisting(
       if (product.imageUrl) summary.withImage.alreadyHave += 1;
     }
     if (plan.changedFields.length > 0) summary.withChanges += 1;
-    for (const field of plan.changedFields) {
-      summary.changesByField[field] = (summary.changesByField[field] ?? 0) + 1;
-    }
     // Told here, per site: a replace can fail at one site and not another.
     const choices: ImportExistingChangeDto['choices'] = {};
     let wanted = false;

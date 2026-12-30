@@ -637,7 +637,11 @@ function makeExisting(overrides: Partial<ImportExisting> = {}): ImportExisting {
   return {
     matched: 320,
     withChanges: 300,
-    changesByField: { category: 1, salePrice: 270 },
+    changesByField: {
+      keep: { category: 1, salePrice: 270 },
+      add: { category: 1, salePrice: 269 },
+      replace: { category: 1, salePrice: 270 },
+    },
     withStock: 320,
     blocked: [inactive, reserved],
     blockedCount: { keep: 1, add: 1, replace: 2 },
@@ -811,14 +815,28 @@ describe("products that already exist", () => {
       );
     }
 
+    // One row cannot take its quantity: the sentence agrees with the button.
     choose("Sumarlas");
-    expect(screen.getByText(sentence)).toHaveTextContent(
+    expect(screen.getByText(/^Cambia el precio de venta de 269/)).toHaveTextContent(
       /Las cantidades del archivo se suman al stock\.$/,
     );
     choose("Reemplazar");
     expect(screen.getByText(sentence)).toHaveTextContent(
       /El stock queda en las cantidades del archivo\.$/,
     );
+  });
+
+  it("puts the decision before the rows that fail", async () => {
+    await reviewExisting(
+      withExisting({}, {
+        errorCount: 1,
+        errors: [{ row: 31, code: "EMPTY_NAME", field: "name", value: "", message: "Falta." }],
+      }),
+    );
+
+    const text = sheetRegion("Productos").textContent!;
+    expect(text).toContain("Nombre: la celda está vacía");
+    expect(text.indexOf("¿Qué hacemos con ellos?")).toBeLessThan(text.indexOf("Fila 31"));
   });
 
   it("shows a table with a column for each thing the choice changes", async () => {

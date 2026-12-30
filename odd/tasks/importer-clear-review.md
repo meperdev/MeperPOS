@@ -21,8 +21,8 @@ S7. A price list that matches nothing says so instead of «Falta la columna obli
 S8. No rule of what is imported changes; only what is told and shown. Contract additions are optional fields.
 
 ## Tasks
-- [ ] T1 S1-S4 S7 — backend: evidence of each error (Risk: item 2, values of the file in responses).
-- [ ] T2 S1-S6 — screen.
+- [x] T1 S1-S4 S7 — backend: evidence of each error (Risk: item 2, values of the file in responses).
+- [x] T2 S1-S6 — screen.
 - [ ] T3 — screenshots of the real screens, review, PR.
 
 ## Log

@@ -85,6 +85,11 @@ export function rowEvidence(
   return {
     ...(subject ? { subject } : {}),
     ...(field && field in shown ? { value: cut(shown[field]) } : {}),
+    // A column the file does not bring reads as empty; what a users sheet
+    // withholds is left unsaid.
+    ...(field && sheetId !== 'usuarios' && !(field in cells)
+      ? { value: '' }
+      : {}),
   };
 }
 

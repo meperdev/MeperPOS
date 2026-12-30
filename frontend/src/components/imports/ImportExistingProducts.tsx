@@ -237,7 +237,7 @@ export function ImportExistingProducts({ existing, choice, onChange }: ImportExi
         </h6>
         {updating && (
           <p className="text-sm tabular-nums text-foreground">
-            {`${changesSentence(existing.changesByField)} ${STOCK_SENTENCES[choice.stock]}`}
+            {`${changesSentence(existing.changesByField[choice.stock])} ${STOCK_SENTENCES[choice.stock]}`}
           </p>
         )}
       </div>

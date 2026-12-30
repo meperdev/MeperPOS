@@ -641,7 +641,7 @@ export interface ImportExisting {
   /** At least one written field differs, stock aside. */
   withChanges: number;
   /** Rows of `withChanges` by the field that differs. */
-  changesByField: Record<string, number>;
+  changesByField: Record<ImportStockChoice, Record<string, number>>;
   /** A written quantity on a tracked product. */
   withStock: number;
   /** Rows with a valid photo address, and how many of their products have one. */

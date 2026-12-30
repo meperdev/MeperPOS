@@ -217,10 +217,12 @@ export function ImportPreviewSheetCard({
               <p className="text-sm text-danger-text">{sheet.rejectionMessage}</p>
             )}
             <ImportNotices notices={sheet.notices} />
+            {/* In a file that updates products, the decision goes first. */}
+            {sheet.existing && children}
             {sheet.errors.length > 0 && (
               <RowErrors errors={sheet.errors} total={sheet.errorCount} />
             )}
-            {children}
+            {!sheet.existing && children}
           </div>
         )}
 

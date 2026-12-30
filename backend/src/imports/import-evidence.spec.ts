@@ -307,14 +307,18 @@ describe('Import evidence', () => {
       });
     });
 
-    it('has no value for a column the file does not have', async () => {
+    it('reads as empty a column the file does not have', async () => {
       prisma.product.findMany.mockResolvedValue([product('A-1')]);
       const [error] = await errorsOf(
         sheet('Productos', ['SKU', 'Precio Venta'], ['A-1', 1200], ['Z', 5]),
       );
 
-      expect(error).toMatchObject({ row: 3, field: 'name', subject: 'Z' });
-      expect(error).not.toHaveProperty('value');
+      expect(error).toMatchObject({
+        row: 3,
+        field: 'name',
+        subject: 'Z',
+        value: '',
+      });
     });
 
     it('clientes', async () => {
@@ -726,6 +730,33 @@ describe('Import evidence', () => {
   });
 
   describe('changes counted by column', () => {
+    it('leaves out, per stock choice, the rows that choice refuses', async () => {
+      prisma.product.findMany.mockResolvedValue([
+        product('A-1'),
+        { ...product('SRV'), type: 'SERVICE', tracksStock: false },
+      ]);
+      const result = await preview(
+        sheet(
+          'Productos',
+          ['SKU', 'Precio Venta', 'Stock'],
+          ['A-1', 1500, 5],
+          ['SRV', 1500, 3],
+          ['NUEVO', 1500, 1],
+        ),
+      );
+
+      const { existing, errors } = result.sheets[0];
+      expect(existing!.changesByField).toEqual({
+        keep: { salePrice: 2 },
+        add: { salePrice: 1 },
+        replace: { salePrice: 1 },
+      });
+      // The file has no name column: the cell reads as empty.
+      expect(errors).toEqual([
+        expect.objectContaining({ row: 4, field: 'name', value: '' }),
+      ]);
+    });
+
     it('counts every matched row, not only the listed ones', async () => {
       const skus = Array.from({ length: 30 }, (_, index) => `A-${index}`);
       prisma.product.findMany.mockResolvedValue(
@@ -750,7 +781,10 @@ describe('Import evidence', () => {
 
       const existing = result.sheets[0].existing!;
       expect(existing.changes.length).toBeLessThan(30);
-      expect(existing.changesByField).toEqual({ salePrice: 27, category: 1 });
+      expect(existing.changesByField.keep).toEqual({
+        salePrice: 27,
+        category: 1,
+      });
       expect(existing.withChanges).toBe(28);
     });
   });

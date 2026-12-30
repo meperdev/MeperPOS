@@ -331,7 +331,7 @@ export class ImportExistingDto {
     additionalProperties: { type: 'number' },
     description: 'Rows of `withChanges` by the field that differs.',
   })
-  changesByField: Record<string, number>;
+  changesByField: Record<ImportStockChoice, Record<string, number>>;
 
   @ApiProperty({ description: 'A written quantity on a tracked product.' })
   withStock: number;
