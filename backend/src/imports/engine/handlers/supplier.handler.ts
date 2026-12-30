@@ -67,7 +67,10 @@ export class SupplierHandler implements ImportSheetHandler {
       return { ok: false, error: invalid };
     }
 
-    ctx.existingKeys.add(normalizeLookupKey(result.data.documentNumber));
+    ctx.existingKeys.set(normalizeLookupKey(result.data.documentNumber), {
+      row: row.rowIndex,
+      name: result.data.name,
+    });
     return { ok: true, data: { ...result.data } };
   }
 

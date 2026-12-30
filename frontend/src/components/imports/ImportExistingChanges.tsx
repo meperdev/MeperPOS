@@ -1,11 +1,17 @@
-import { useId } from "react";
-import { fieldLabel, formatImportValue } from "./labels";
-import { defaultSite } from "./existing";
+import { useState } from "react";
+import { Button } from "@/components/ui/Button";
+import { Table, TableCell, TableHeader, TableRow } from "@/components/ui/Table";
+import { cn } from "@/lib/utils";
+import { COUNT_FIELDS, MONEY_FIELDS, fieldLabel, formatImportValue } from "./labels";
+import { defaultSite, stockAfter } from "./existing";
 import type { ImportExisting, ImportProductChoice } from "@/types";
 
-type Change = ImportExisting["changes"][number];
-
 const MAX_ROWS = 20;
+const FIRST_ROWS = 8;
+// On a phone each product is a block of labelled lines: beside the name there
+// is room for one before and after, so a scrolling table would hide the rest.
+const PHONE_CELL =
+  "max-sm:flex max-sm:flex-wrap max-sm:justify-between max-sm:gap-x-3 max-sm:px-3 max-sm:py-1";
 
 const count = (value: number) => value.toLocaleString("es-CO");
 
@@ -15,28 +21,37 @@ function shown(field: string, value: string): string {
   return formatImportValue(field, value);
 }
 
-/** What the choice does to the stock of the chosen site, if anything. */
-function stockLine(
-  stock: Change["stock"],
-  choice: ImportProductChoice,
-  siteId: string,
-): string | null {
-  if (!stock || choice.stock === "keep") return null;
-  const current = stock.current[siteId] ?? 0;
-  if (choice.stock === "add") {
-    return stock.file === 0
-      ? null
-      : `${count(current)} + ${count(stock.file)} = ${count(current + stock.file)}`;
-  }
-  return stock.file === current ? null : `${count(current)} → ${count(stock.file)}`;
-}
+const isNumeric = (field: string) =>
+  field === "stock" || MONEY_FIELDS.has(field) || COUNT_FIELDS.has(field);
 
-function Line({ label, value }: { label: string; value: string }) {
+/** Today's value and the one the file leaves, told apart without colour. */
+function ChangeCell({ field, change }: { field: string; change?: [string, string] }) {
   return (
-    <div className="flex flex-wrap gap-x-2">
-      <dt className="text-muted-foreground">{label}</dt>
-      <dd className="min-w-0 break-words tabular-nums text-foreground">{value}</dd>
-    </div>
+    <TableCell
+      numeric={isNumeric(field)}
+      className={cn(PHONE_CELL, !change && "max-sm:hidden")}
+    >
+      <span className="text-muted-foreground sm:hidden">{fieldLabel(field)}</span>
+      {change ? (
+        <span className={cn(isNumeric(field) && "whitespace-nowrap")}>
+          <span data-before className="text-muted-foreground">
+            {change[0]}
+          </span>{" "}
+          <span aria-hidden="true" className="text-muted-foreground">
+            →
+          </span>
+          <span className="sr-only">pasa a</span>{" "}
+          <strong className="font-semibold text-foreground">{change[1]}</strong>
+        </span>
+      ) : (
+        <>
+          <span aria-hidden="true" className="text-muted-foreground">
+            —
+          </span>
+          <span className="sr-only">Sin cambio</span>
+        </>
+      )}
+    </TableCell>
   );
 }
 
@@ -47,45 +62,91 @@ interface ImportExistingChangesProps {
   update: { count: number; upTo: boolean };
 }
 
-/** Before and after of the first rows the choice would change. */
+/** The first products the choice would change, as they are and will be. */
 export function ImportExistingChanges({ existing, choice, update }: ImportExistingChangesProps) {
-  const titleId = useId();
+  const [expanded, setExpanded] = useState(false);
   const siteId = choice.locationId ?? defaultSite(existing.sites)?.id;
   // The server says which rows change: none of them would fail with the choice.
   const rows = existing.changes
     .filter((change) => change.choices[siteId]?.includes(choice.stock))
     .slice(0, MAX_ROWS)
-    .map((change) => ({ ...change, stockLine: stockLine(change.stock, choice, siteId) }));
+    .map(({ row, name, sku, fields, stock }) => {
+      const cells = new Map<string, [string, string]>(
+        fields.map(({ field, before, after }) => [
+          field,
+          [shown(field, before), shown(field, after)],
+        ]),
+      );
+      if (stock && choice.stock !== "keep") {
+        const current = stock.current[siteId] ?? 0;
+        const next = stockAfter(choice.stock, current, stock.file);
+        if (next !== current) cells.set("stock", [count(current), count(next)]);
+      }
+      return { row, name, sku, cells };
+    });
   const rest = update.count - rows.length;
 
   if (rows.length === 0) return null;
 
+  // Stock is the last column, whichever row first brings it.
+  const fields = [...new Set(rows.flatMap(({ cells }) => [...cells.keys()]))].sort(
+    (a, b) => Number(a === "stock") - Number(b === "stock"),
+  );
+
   return (
-    <div role="group" aria-labelledby={titleId} className="space-y-1.5">
-      <p id={titleId} className="text-[13px] font-semibold text-foreground">
-        Antes y después
-      </p>
-      <ul className="divide-y divide-border/60 rounded-lg border border-border/60">
-        {rows.map((change) => (
-          <li key={change.row} className="space-y-1 px-3 py-2 text-[13px]">
-            <p className="break-words">
-              <span className="tabular-nums text-muted-foreground">Fila {change.row} · </span>
-              <span className="text-sm font-medium text-foreground">{change.name}</span>{" "}
-              <span className="id-text text-muted-foreground">{change.sku}</span>
-            </p>
-            <dl>
-              {change.fields.map(({ field, before, after }) => (
-                <Line
+    <div className="space-y-1.5">
+      <div className="overflow-x-auto rounded-lg border border-border/60 bg-card">
+        <Table className="max-sm:block">
+          <caption className="border-b border-border/60 px-4 py-2 text-left text-sm font-semibold text-foreground max-sm:block max-sm:px-3">
+            Así van a quedar
+          </caption>
+          <TableHeader className="max-sm:sr-only">
+            <TableRow>
+              <TableCell as="th">Producto</TableCell>
+              {fields.map((field) => (
+                <TableCell
                   key={field}
-                  label={fieldLabel(field)}
-                  value={`${shown(field, before)} → ${shown(field, after)}`}
-                />
+                  as="th"
+                  numeric={isNumeric(field)}
+                  className="whitespace-nowrap"
+                >
+                  {fieldLabel(field)}
+                </TableCell>
               ))}
-              {change.stockLine && <Line label="Stock" value={change.stockLine} />}
-            </dl>
-          </li>
-        ))}
-      </ul>
+            </TableRow>
+          </TableHeader>
+          <tbody className="max-sm:block">
+            {(expanded ? rows : rows.slice(0, FIRST_ROWS)).map(({ row, name, sku, cells }) => (
+              <TableRow key={row} className="max-sm:block max-sm:py-2">
+                <TableCell
+                  as="th"
+                  scope="row"
+                  className="min-w-40 text-left text-sm font-medium text-foreground max-sm:block max-sm:px-3 max-sm:py-1"
+                >
+                  <span className="block break-words">{name}</span>{" "}
+                  <span className="id-text block text-[13px] font-normal text-muted-foreground">
+                    {sku}
+                  </span>
+                </TableCell>
+                {fields.map((field) => (
+                  <ChangeCell key={field} field={field} change={cells.get(field)} />
+                ))}
+              </TableRow>
+            ))}
+          </tbody>
+        </Table>
+      </div>
+      {rows.length > FIRST_ROWS && (
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          aria-expanded={expanded}
+          onClick={() => setExpanded((current) => !current)}
+        >
+          {expanded ? "Ver menos" : `Ver los ${rows.length}`}
+        </Button>
+      )}
       {rest > 0 && (
         <p className="text-[13px] tabular-nums text-muted-foreground">
           y {update.upTo ? "hasta " : ""}

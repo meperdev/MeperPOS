@@ -4,6 +4,7 @@ import type { PrismaService } from '../../prisma/prisma.service';
 import type { PlanLimitService } from '../../plan-limits/plan-limits.service';
 import type { ProductCatalog } from './product-catalog';
 import type { ExistingRow } from './product-update';
+import type { KeyOwner } from '../helpers/evidence';
 
 /**
  * Identifies one of the four importable entity sheets processed by the
@@ -53,6 +54,10 @@ export interface ImportRowError extends RowError {
   retriedSuccess?: boolean;
   /** What the person has written in the retries so far; never sent back. */
   corrected?: Record<string, unknown>;
+  /** The row as the file has it, corrections included: its evidence. */
+  cells: Record<string, unknown>;
+  /** The stored product of the row, for a file that does not name it. */
+  known?: { name: string; sku: string };
 }
 
 /** Per-sheet counters and sub-status tracked on an import job. */
@@ -88,7 +93,8 @@ export interface SheetRowContext {
   actorRole?: OrgRole | 'SUPER_ADMIN';
   prisma: PrismaService;
   planLimits: PlanLimitService;
-  existingKeys: Set<string>;
+  /** Documents or emails already taken, stored or by an earlier row. */
+  existingKeys: Map<string, KeyOwner>;
   /** Fields of a business module that is turned off: never read nor written. */
   disabledFields?: ReadonlySet<string>;
   /** The organization's products, for the productos sheet. */

@@ -199,7 +199,18 @@ async function review() {
   return file;
 }
 
-const importButton = () => screen.getByRole("button", { name: /^(Crear|Actualizar) / });
+/** The action of the top card; the one at the end says so in its name. */
+const importButton = () =>
+  screen.getByRole("button", { name: /^(Importar|(Crear|Actualizar|Cargar) [^(]*)$/ });
+const END = { name: /\(al final de la revisión\)$/ };
+const endButton = () => screen.getByRole("button", END);
+const queryEndButton = () => screen.queryByRole("button", END);
+/** A line of the action, said at the top and again at the end. */
+const actionLine = (text: string | RegExp) => {
+  const lines = screen.getAllByText(text);
+  expect(lines).toHaveLength(2);
+  return lines[0];
+};
 const sheetRegion = (name: string) => screen.getByRole("region", { name });
 const fileChoice = () => document.querySelector('input[type="file"]') as HTMLInputElement;
 
@@ -371,6 +382,31 @@ describe("import preview", () => {
     ).toBeInTheDocument();
   });
 
+  it("shows which record failed, what the cell said and what to write", async () => {
+    apiUpload.mockResolvedValueOnce({
+      data: makePreview([
+        previewSheet({
+          errorCount: 1,
+          errors: [{
+            row: 63,
+            code: "INVALID_PRICE",
+            field: "salePrice",
+            subject: "Producto con precio dudoso (X-1)",
+            value: "25 mil",
+            message: "No es un número claro. Escríbelo completo, por ejemplo 25000.",
+          }],
+        }),
+      ]),
+    } as never);
+    renderPage();
+    await review();
+
+    const row = within(sheetRegion("Productos")).getByText("Fila 63").closest("li")!;
+    expect(row).toHaveTextContent("Fila 63 · Producto con precio dudoso (X-1)");
+    expect(within(row).getByText("Precio venta dice «25 mil»")).toBeInTheDocument();
+    expect(row).toHaveTextContent("Escríbelo completo, por ejemplo 25000.");
+  });
+
   it("says how many errors the server did not send", async () => {
     const errors = Array.from({ length: 100 }, (_, index) => ({
       row: index + 2,
@@ -398,9 +434,12 @@ describe("import preview", () => {
     renderPage();
     await review();
 
-    expect(importButton()).toHaveTextContent("Crear 0 filas");
+    expect(importButton()).toHaveTextContent("Importar");
     expect(importButton()).toBeDisabled();
     expect(importButton()).toHaveAccessibleDescription(reason);
+    // Said once: a dead button is not repeated at the end.
+    expect(queryEndButton()).toBeNull();
+    expect(screen.queryByTestId("preview-will-create")).toBeNull();
     fireEvent.click(importButton());
     expect(apiPost).not.toHaveBeenCalled();
   });
@@ -503,6 +542,28 @@ describe("import preview", () => {
     expect(apiUpload).toHaveBeenCalledTimes(1);
   });
 
+  it("says why a price list matched nothing on the finished import", async () => {
+    const message =
+      "Ningún producto de tu inventario tiene estos códigos. Para actualizar, revisa los códigos; para crearlos, agrega la columna «Nombre».";
+    apiGet.mockResolvedValue({
+      data: makeStatus({
+        sheets: [
+          statusSheet({
+            status: "REJECTED",
+            missingRequiredFields: ["name"],
+            rejectionMessage: message,
+          }),
+        ],
+      }),
+    } as never);
+    renderPage();
+    await review();
+    fireEvent.click(importButton());
+
+    expect(await screen.findByText(message)).toBeInTheDocument();
+    expect(screen.queryByText(/Falta la columna obligatoria/)).toBeNull();
+  });
+
   it("shows the notices and rejection reasons on the finished import", async () => {
     apiGet.mockResolvedValue({
       data: makeStatus({
@@ -578,6 +639,11 @@ function makeExisting(overrides: Partial<ImportExisting> = {}): ImportExisting {
   return {
     matched: 320,
     withChanges: 300,
+    changesByField: {
+      keep: { category: 1, salePrice: 270 },
+      add: { category: 1, salePrice: 269 },
+      replace: { category: 1, salePrice: 270 },
+    },
     withStock: 320,
     blocked: [inactive, reserved],
     blockedCount: { keep: 1, add: 1, replace: 2 },
@@ -654,18 +720,26 @@ async function reviewExisting(preview = withExisting()) {
 
 const radio = (name: string) => screen.getByRole("radio", { name });
 const choose = (name: string) => fireEvent.click(radio(name));
-const changeRows = () =>
-  within(screen.getByRole("group", { name: "Antes y después" })).getAllByRole("listitem");
+const changes = () => screen.queryByRole("table", { name: "Así van a quedar" });
+const columns = () =>
+  within(changes()!).getAllByRole("columnheader").map((header) => header.textContent);
+const changeRows = () => within(changes()!).getAllByRole("row").slice(1);
 const changeRow = (name: string) => changeRows().find((item) => item.textContent!.includes(name))!;
-const failing = () => screen.queryByRole("group", { name: /^Filas que fallarían/ });
+/** What a cell says today and what it will say. */
+function cell(name: string, column: string) {
+  const found = changeRow(name).children[columns().indexOf(column)];
+  return [
+    found.querySelector("[data-before]")?.textContent,
+    found.querySelector("strong")?.textContent,
+  ];
+}
+const failing = () => screen.queryByRole("group", { name: /^Filas que no se actualizarán/ });
 
 describe("products that already exist", () => {
   it("leaves them as they are by default and sends no body", async () => {
     await reviewExisting();
 
-    expect(
-      screen.getByRole("group", { name: "Qué hacer con los productos que ya existen" }),
-    ).toBeInTheDocument();
+    expect(screen.getByRole("group", { name: "¿Qué hacemos con ellos?" })).toBeInTheDocument();
     expect(radio("Dejarlos como están")).toBeChecked();
     expect(radio("Actualizarlos")).not.toBeChecked();
     // Native radios of one name: the arrow keys move between them.
@@ -673,15 +747,19 @@ describe("products that already exist", () => {
       "name",
       radio("Actualizarlos").getAttribute("name")!,
     );
-    expect(screen.getByRole("heading", { name: "320 productos ya existen" })).toBeInTheDocument();
-    const summary = screen.getByText("320 productos ya existen y quedan como están.");
+    expect(
+      screen.getByRole("heading", { name: "Tu archivo trae 320 productos que ya tienes." }),
+    ).toBeInTheDocument();
+    const summary = actionLine("320 productos ya existen y quedan como están.");
     expect(summary.closest("[aria-live]")).toHaveAttribute("aria-live", "polite");
     expect(screen.getByTestId("preview-existing")).toHaveTextContent("320");
-    expect(screen.getByTestId("preview-will-not-create")).toHaveTextContent("0");
+    // A counter at zero says nothing.
+    expect(screen.queryByTestId("preview-will-not-create")).toBeNull();
+    expect(screen.queryByText(/^Cambia el /)).toBeNull();
     expect(importButton()).toHaveTextContent("Crear 61 filas");
 
     expect(screen.queryByRole("radio", { name: "No tocar el stock" })).toBeNull();
-    expect(screen.queryByRole("group", { name: "Antes y después" })).toBeNull();
+    expect(changes()).toBeNull();
     expect(failing()).toBeNull();
     expect(screen.queryByText(/Lubricantes/)).toBeNull();
     expect(screen.queryByText(/no se cambia lo escrito/)).toBeNull();
@@ -693,8 +771,8 @@ describe("products that already exist", () => {
 
   it.each([
     ["No tocar el stock", "keep", "Crear 61 y actualizar 300", [7]],
-    ["Sumar lo del archivo", "add", "Crear 61 y actualizar 315", [7]],
-    ["Reemplazar por lo del archivo", "replace", "Crear 61 y actualizar 310", [7, 9]],
+    ["Sumarlas", "add", "Crear 61 y actualizar 315", [7]],
+    ["Reemplazar", "replace", "Crear 61 y actualizar 310", [7, 9]],
   ])("updates with «%s»", async (label, stock, button, rows) => {
     await reviewExisting();
     choose("Actualizarlos");
@@ -719,35 +797,99 @@ describe("products that already exist", () => {
     });
   });
 
-  it("shows before and after, with the stock line of the choice", async () => {
+  it("says in a sentence what changes, then asks what to do with the quantities", async () => {
     await reviewExisting();
     choose("Actualizarlos");
 
-    let row = changeRow("Aceite 4T");
-    expect(row.textContent).toContain("Fila 3");
-    expect(row.textContent).toContain(`${formatCurrency(1000)} → ${formatCurrency(1500)}`);
-    expect(row.textContent).toContain("0 % → 19 %");
-    expect(row.textContent).toContain("Vacío → 770");
-    expect(row.textContent).not.toContain("Stock");
-    // Without the stock, a row with only a quantity changes nothing.
-    expect(changeRows().filter((item) => item.textContent!.startsWith("Fila"))).toHaveLength(1);
-    expect(screen.getByText("y 299 productos más con cambios.")).toBeInTheDocument();
+    const sentence = /^Cambia el precio de venta de 270 y la categoría de 1\./;
+    expect(screen.getByText(sentence)).toHaveTextContent(/El stock no se toca\.$/);
+    expect(
+      screen.getByRole("group", { name: "¿Y con las cantidades del archivo?" }),
+    ).toBeInTheDocument();
+    // The same real row in the three options.
+    for (const [option, result] of [
+      ["No tocar el stock", 12],
+      ["Sumarlas", 17],
+      ["Reemplazar", 5],
+    ]) {
+      expect(radio(option as string)).toHaveAccessibleDescription(
+        new RegExp(`Aceite 4T: hay 12, el archivo trae 5 → quedan ${result}$`),
+      );
+    }
 
-    choose("Sumar lo del archivo");
-    expect(changeRow("Aceite 4T").textContent).toContain("12 + 5 = 17");
-    expect(changeRow("Bujía").textContent).toContain("5 + 5 = 10");
-    expect(changeRow("Reservado").textContent).toContain("8 + 1 = 9");
-    expect(screen.getByText("y 312 productos más con cambios.")).toBeInTheDocument();
-
-    choose("Reemplazar por lo del archivo");
-    row = changeRow("Aceite 4T");
-    expect(row.textContent).toContain("12 → 5");
-    // 5 → 5 changes nothing, and row 9 would fail.
-    expect(screen.queryByText("Bujía")).toBeNull();
-    expect(screen.queryByText("Reservado")).toBeNull();
+    // One row cannot take its quantity: the sentence agrees with the button.
+    choose("Sumarlas");
+    expect(screen.getByText(/^Cambia el precio de venta de 269/)).toHaveTextContent(
+      /Las cantidades del archivo se suman al stock\.$/,
+    );
+    choose("Reemplazar");
+    expect(screen.getByText(sentence)).toHaveTextContent(
+      /El stock queda en las cantidades del archivo\.$/,
+    );
   });
 
-  it("lists the rows the server says change with the choice at the site, up to 20", async () => {
+  it("puts the decision before the rows that fail", async () => {
+    await reviewExisting(
+      withExisting({}, {
+        errorCount: 1,
+        errors: [{ row: 31, code: "EMPTY_NAME", field: "name", value: "", message: "Falta." }],
+      }),
+    );
+
+    const text = sheetRegion("Productos").textContent!;
+    expect(text).toContain("Nombre: la celda está vacía");
+    expect(text.indexOf("¿Qué hacemos con ellos?")).toBeLessThan(text.indexOf("Fila 31"));
+  });
+
+  it("shows a table with a column for each thing the choice changes", async () => {
+    await reviewExisting();
+    choose("Actualizarlos");
+
+    expect(columns()).toEqual(["Producto", "Precio venta", "Impuesto (%)", "Código de barras"]);
+    // Without the stock, a row with only a quantity changes nothing.
+    expect(changeRows()).toHaveLength(1);
+    expect(within(changes()!).getByRole("rowheader", { name: "Aceite 4T A-1" })).toBeInTheDocument();
+    expect(cell("Aceite 4T", "Precio venta")).toEqual([formatCurrency(1000), formatCurrency(1500)]);
+    expect(cell("Aceite 4T", "Impuesto (%)")).toEqual(["0 %", "19 %"]);
+    expect(cell("Aceite 4T", "Código de barras")).toEqual(["Vacío", "770"]);
+    expect(screen.getByText("y 299 productos más con cambios.")).toBeInTheDocument();
+    expect(screen.getByText("19 productos no tienen cambios.")).toBeInTheDocument();
+
+    choose("Sumarlas");
+    expect(columns()).toEqual([
+      "Producto", "Precio venta", "Impuesto (%)", "Código de barras", "Stock",
+    ]);
+    expect(cell("Aceite 4T", "Stock")).toEqual(["12", "17"]);
+    expect(cell("Bujía", "Stock")).toEqual(["5", "10"]);
+    expect(cell("Reservado", "Stock")).toEqual(["8", "9"]);
+    expect(changeRow("Bujía").children[1]).toHaveTextContent("Sin cambio");
+    expect(screen.getByText("y 312 productos más con cambios.")).toBeInTheDocument();
+    expect(screen.getByText("4 productos no tienen cambios.")).toBeInTheDocument();
+
+    choose("Reemplazar");
+    expect(cell("Aceite 4T", "Stock")).toEqual(["12", "5"]);
+    // 5 → 5 changes nothing, and row 9 would fail.
+    expect(changeRows()).toHaveLength(1);
+  });
+
+  it("reads top to bottom as a decision", async () => {
+    await reviewExisting();
+    choose("Actualizarlos");
+
+    const text = sheetRegion("Productos").textContent!;
+    const order = [
+      "Tu archivo trae",
+      "¿Qué hacemos con ellos?",
+      "¿Y con las cantidades del archivo?",
+      "Así van a quedar",
+      "Filas que no se actualizarán",
+      "no tienen cambios",
+    ].map((part) => text.indexOf(part));
+    expect(order.every((position) => position >= 0)).toBe(true);
+    expect(order).toEqual([...order].sort((a, b) => a - b));
+  });
+
+  it("lists the rows the server says change with the choice at the site, 8 then 20", async () => {
     // Row 500 fails when replacing at the main site: past the 100 blocked rows listed.
     const listed = (row: number, s1: ImportStockChoice[]) => ({
       row,
@@ -767,10 +909,19 @@ describe("products that already exist", () => {
       }),
     );
     choose("Actualizarlos");
+    expect(changeRows()).toHaveLength(8);
+    const more = screen.getByRole("button", { name: "Ver los 20" });
+    expect(more).toHaveAttribute("aria-expanded", "false");
+    fireEvent.click(more);
     expect(changeRows()).toHaveLength(20);
+    expect(screen.getByRole("button", { name: "Ver menos" })).toHaveAttribute(
+      "aria-expanded",
+      "true",
+    );
     expect(screen.getByText("Producto 500")).toBeInTheDocument();
+    expect(screen.getByText("y 280 productos más con cambios.")).toBeInTheDocument();
 
-    choose("Reemplazar por lo del archivo");
+    choose("Reemplazar");
     expect(screen.queryByText("Producto 500")).toBeNull();
     expect(changeRows()).toHaveLength(20);
     expect(screen.getByText("Producto 619")).toBeInTheDocument();
@@ -780,14 +931,42 @@ describe("products that already exist", () => {
     expect(screen.getByText("Producto 500")).toBeInTheDocument();
   });
 
+  it("offers the same action at the end of what was read", async () => {
+    await reviewExisting();
+    choose("Actualizarlos");
+
+    expect(endButton()).toHaveAccessibleName("Crear 61 y actualizar 300 (al final de la revisión)");
+    expect(endButton()).toHaveTextContent("Crear 61 y actualizar 300");
+    actionLine("Se crearán 61 filas.");
+    expect(
+      sheetRegion("Productos").compareDocumentPosition(endButton()) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    fireEvent.click(endButton());
+    await waitFor(() => expect(apiPost).toHaveBeenCalledTimes(1));
+    expect(apiPost).toHaveBeenCalledWith("/imports/job-1/confirm", {
+      products: { existing: "update", stock: "keep" },
+    });
+  });
+
+  it("shows no counter at zero for a price list", async () => {
+    await reviewExisting(withExisting({}, { willCreate: 0, totalRows: 320, notices: [] }));
+
+    expect(screen.queryByTestId("preview-will-create")).toBeNull();
+    expect(screen.queryByTestId("preview-will-not-create")).toBeNull();
+    expect(within(sheetRegion("Productos")).getByText("320 ya existen")).toBeInTheDocument();
+    expect(screen.queryByText(/\b0 (filas|se crearán)/)).toBeNull();
+    expect(screen.getByText("Revisión lista.")).toBeInTheDocument();
+  });
+
   it("warns that adding again adds again", async () => {
     await reviewExisting();
     choose("Actualizarlos");
     const warning = /importas este mismo archivo otra vez, las cantidades se suman otra vez/;
     expect(screen.queryByText(warning)).toBeNull();
-    choose("Sumar lo del archivo");
+    choose("Sumarlas");
     expect(screen.getByText(warning)).toBeInTheDocument();
-    choose("Reemplazar por lo del archivo");
+    choose("Reemplazar");
     expect(screen.queryByText(warning)).toBeNull();
   });
 
@@ -804,7 +983,7 @@ describe("products that already exist", () => {
     choose("Actualizarlos");
     expect(site()).toBeNull();
 
-    choose("Sumar lo del archivo");
+    choose("Sumarlas");
     expect(site()).toHaveTextContent("Sede principal");
     expect(importButton()).toHaveTextContent("Crear 61 y actualizar 315");
 
@@ -813,7 +992,7 @@ describe("products that already exist", () => {
     // The counts are of the default site: elsewhere, only a ceiling is known.
     expect(importButton()).toHaveTextContent("Crear 61 y actualizar hasta 319");
     expect(screen.getByText(/se calcularon con la sede principal/)).toBeInTheDocument();
-    expect(changeRow("Aceite 4T").textContent).toContain("2 + 5 = 7");
+    expect(cell("Aceite 4T", "Stock")).toEqual(["2", "7"]);
 
     fireEvent.click(importButton());
     await waitFor(() => expect(apiPost).toHaveBeenCalledTimes(1));
@@ -825,7 +1004,7 @@ describe("products that already exist", () => {
   it("sends the default site when several exist and none was picked", async () => {
     await reviewExisting(withExisting({ sites: [warehouse, main] }));
     choose("Actualizarlos");
-    choose("Reemplazar por lo del archivo");
+    choose("Reemplazar");
     fireEvent.click(importButton());
     await waitFor(() => expect(apiPost).toHaveBeenCalledTimes(1));
     expect(apiPost).toHaveBeenCalledWith("/imports/job-1/confirm", {
@@ -846,7 +1025,7 @@ describe("products that already exist", () => {
   it.each([
     [1, 1, "Actualizar 1 producto"],
     [1, 0, "Crear 1 fila"],
-    [0, 0, "Crear 0 filas"],
+    [0, 0, "Importar"],
   ])("counts in singular (%i update, then %i)", async (willUpdate, update, label) => {
     const count = { keep: update, add: update, replace: update };
     await reviewExisting(
@@ -855,8 +1034,10 @@ describe("products that already exist", () => {
         { willCreate: willUpdate && !update ? 1 : 0, totalRows: 2 },
       ),
     );
-    expect(screen.getByRole("heading", { name: "1 producto ya existe" })).toBeInTheDocument();
-    expect(screen.getByText("1 producto ya existe y queda como está.")).toBeInTheDocument();
+    expect(
+      screen.getByRole("heading", { name: "Tu archivo trae 1 producto que ya tienes." }),
+    ).toBeInTheDocument();
+    expect(screen.getAllByText("1 producto ya existe y queda como está.")[0]).toBeInTheDocument();
     choose("Actualizarlos");
     expect(importButton()).toHaveTextContent(label);
     if (!update && !willUpdate) {
@@ -871,7 +1052,7 @@ describe("products that already exist", () => {
       withExisting({ blocked, blockedCount: { keep: 130, add: 130, replace: 130 } }),
     );
     choose("Actualizarlos");
-    expect(failing()).toHaveAccessibleName("Filas que fallarían al actualizar (130)");
+    expect(failing()).toHaveAccessibleName("Filas que no se actualizarán (130)");
     expect(
       within(failing()!).getByText("Se muestran 100 de 130 errores; faltan 30 en esta lista."),
     ).toBeInTheDocument();
@@ -883,7 +1064,7 @@ describe("products that already exist", () => {
     );
     await reviewExisting();
     choose("Actualizarlos");
-    choose("Sumar lo del archivo");
+    choose("Sumarlas");
     fireEvent.click(importButton());
 
     await waitFor(() =>
@@ -892,17 +1073,17 @@ describe("products that already exist", () => {
       ),
     );
     expect(screen.getByRole("heading", { name: "Revisión del archivo" })).toBeInTheDocument();
-    expect(radio("Sumar lo del archivo")).toBeChecked();
+    expect(radio("Sumarlas")).toBeChecked();
     expect(importButton()).toBeEnabled();
   });
 
   it("keeps the choice across navigation and drops it with another file", async () => {
     await reviewExisting();
     choose("Actualizarlos");
-    choose("Sumar lo del archivo");
+    choose("Sumarlas");
     navigate();
     navigate();
-    expect(radio("Sumar lo del archivo")).toBeChecked();
+    expect(radio("Sumarlas")).toBeChecked();
 
     fireEvent.click(screen.getByRole("button", { name: "Elegir otro archivo" }));
     apiUpload.mockResolvedValueOnce({ data: withExisting({}, {}, "job-2") } as never);
@@ -1002,9 +1183,9 @@ describe("photos of the address column", () => {
 
     expect(photosGroup()).toBeInTheDocument();
     expect(radio("Solo las que faltan")).toBeChecked();
-    expect(screen.getByText(/se actualizan 300\. Además se cargan 8 fotos\./)).toBeInTheDocument();
+    actionLine(/se actualizan 300\. Además se cargan 8 fotos\./);
     choose("Reemplazar las que ya tienen");
-    expect(screen.getByText(/Además se cargan 12 fotos\./)).toBeInTheDocument();
+    actionLine(/Además se cargan 12 fotos\./);
     fireEvent.click(importButton());
 
     expect(await confirmed()).toEqual([
@@ -1015,13 +1196,11 @@ describe("photos of the address column", () => {
 
   it("can confirm a file that only adds photos, and says so", async () => {
     await reviewExisting(photoOnly(3, 1));
-    expect(screen.getByRole("button", { name: "Crear 0 filas" })).toBeDisabled();
+    expect(importButton()).toBeDisabled();
 
     choose("Actualizarlos");
 
-    expect(
-      screen.getByText("3 productos ya existen: sus datos no cambian; se cargan 2 fotos."),
-    ).toBeInTheDocument();
+    actionLine("3 productos ya existen: sus datos no cambian; se cargan 2 fotos.");
     choose("Reemplazar las que ya tienen");
     expect(screen.getByRole("button", { name: "Cargar 3 fotos" })).toBeEnabled();
     choose("Solo las que faltan");
@@ -1036,9 +1215,7 @@ describe("photos of the address column", () => {
     await reviewExisting(photoOnly(2, 2));
     choose("Actualizarlos");
 
-    expect(
-      screen.getByRole("button", { name: "Crear 0 filas" }),
-    ).toHaveAccessibleDescription(
+    expect(importButton()).toHaveAccessibleDescription(
       "No hay nada que cambiar: no hay filas para crear y ningún producto cambiaría. Para cambiar sus fotos, elige «Reemplazar las que ya tienen».",
     );
   });

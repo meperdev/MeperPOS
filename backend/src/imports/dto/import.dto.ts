@@ -145,6 +145,19 @@ export class ImportPreviewErrorDto {
 
   @ApiPropertyOptional({ example: 'salePrice' })
   field?: string;
+
+  @ApiPropertyOptional({
+    example: 'Aceite 20W50 (ACE-001)',
+    description: 'Which record the row is.',
+  })
+  subject?: string;
+
+  @ApiPropertyOptional({
+    example: '25 mil',
+    description:
+      'Text of the failing cell, up to 120 characters; never a password.',
+  })
+  value?: string;
 }
 
 export class ImportPreviewSampleDto {
@@ -313,6 +326,13 @@ export class ImportExistingDto {
   @ApiProperty({ description: 'At least one written field differs.' })
   withChanges: number;
 
+  @ApiProperty({
+    type: 'object',
+    additionalProperties: { type: 'number' },
+    description: 'Rows of `withChanges` by the field that differs.',
+  })
+  changesByField: Record<ImportStockChoice, Record<string, number>>;
+
   @ApiProperty({ description: 'A written quantity on a tracked product.' })
   withStock: number;
 
@@ -478,6 +498,31 @@ export class ImportRowErrorDto {
   @MaxLength(64)
   field?: string;
 
+  @ApiPropertyOptional({ example: 'Aceite 20W50 (ACE-001)' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(250)
+  subject?: string;
+
+  @ApiPropertyOptional({
+    example: '25 mil',
+    description: 'Text of the failing cell; never a password.',
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(120)
+  value?: string;
+
+  @ApiPropertyOptional({
+    type: 'object',
+    additionalProperties: { type: 'string' },
+    description:
+      'Written editable cells of the row, by field; never a password.',
+  })
+  @IsOptional()
+  @IsObject()
+  rowData?: Record<string, string>;
+
   @ApiProperty({ type: [String] })
   @IsArray()
   @IsString({ each: true })
@@ -548,6 +593,14 @@ export class ImportSheetStatusDto {
   @IsString({ each: true })
   @MaxLength(64, { each: true })
   missingRequiredFields?: string[];
+
+  @ApiPropertyOptional({
+    description: 'Set when the missing columns alone do not say why.',
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(500)
+  rejectionMessage?: string;
 
   @ApiPropertyOptional({ example: false })
   @IsOptional()

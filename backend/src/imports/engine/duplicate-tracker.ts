@@ -9,6 +9,8 @@
  * imports). {@link seed} registers keys that already exist in the database;
  * {@link register} marks a key as seen in the current file.
  */
+import type { KeyOwner } from '../helpers/evidence';
+
 export type DuplicateReason = 'existing' | 'file';
 
 export interface DuplicateLookup {
@@ -22,7 +24,7 @@ export interface DuplicateLookup {
 
 export class DuplicateTracker {
   private readonly existingKeys: Set<string>;
-  private readonly seenKeys = new Set<string>();
+  private readonly seenKeys = new Map<string, KeyOwner | undefined>();
 
   constructor(existingKeys: Iterable<string> = []) {
     this.existingKeys = new Set(existingKeys);
@@ -76,11 +78,16 @@ export class DuplicateTracker {
     this.seenKeys.delete(key);
   }
 
+  /** Who took a key seen in the current file, when it was said. */
+  ownerOf(key: string): KeyOwner | undefined {
+    return this.seenKeys.get(key);
+  }
+
   /**
    * Marks a key as seen in the current file. Returns `true` when the key was
    * newly registered and `false` when it was already seen (or empty).
    */
-  register(key: string): boolean {
+  register(key: string, owner?: KeyOwner): boolean {
     if (!key) {
       return false;
     }
@@ -89,7 +96,7 @@ export class DuplicateTracker {
       return false;
     }
 
-    this.seenKeys.add(key);
+    this.seenKeys.set(key, owner);
     return true;
   }
 }

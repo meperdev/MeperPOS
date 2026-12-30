@@ -69,7 +69,7 @@ describe('validateUserRow', () => {
     if (!result.ok) {
       expect(result.error.errorCode).toBe('INVALID_PASSWORD');
       expect(result.error.message).toBe(
-        `La contraseña debe tener al menos ${PASSWORD_MIN_LENGTH} caracteres`,
+        `Es muy corta. Escribe una de al menos ${PASSWORD_MIN_LENGTH} caracteres.`,
       );
       expect(result.error.field).toBe('password');
     }
@@ -81,9 +81,7 @@ describe('validateUserRow', () => {
     expect(result.ok).toBe(false);
     if (!result.ok) {
       expect(result.error.errorCode).toBe('INVALID_PASSWORD');
-      expect(result.error.message).toBe(
-        'Esa contraseña es demasiado común. Elige otra.',
-      );
+      expect(result.error.message).toBe('Es demasiado común. Escribe otra.');
     }
   });
 
@@ -101,7 +99,7 @@ describe('validateUserRow', () => {
     expect(result.ok).toBe(false);
     if (!result.ok) {
       expect(result.error.message).toBe(
-        'La contraseña no puede superar 128 caracteres',
+        'Es muy larga. Escribe una de máximo 128 caracteres.',
       );
     }
   });

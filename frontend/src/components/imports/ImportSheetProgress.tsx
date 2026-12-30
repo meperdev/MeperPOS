@@ -33,6 +33,7 @@ const statusVariant: Record<
 function rejectionReason(sheet: ImportSheetStatus): string | undefined {
   if (sheet.roleRejected) return sheet.roleRejectedMessage;
   if (sheet.planLimitRejected) return sheet.planLimitMessage;
+  if (sheet.rejectionMessage) return sheet.rejectionMessage;
   return sheet.missingRequiredFields?.length
     ? missingColumnsMessage(sheet.missingRequiredFields)
     : undefined;
@@ -125,6 +126,9 @@ export function ImportSheetProgress({
 
             {reason && <p className="text-sm text-danger-text">{reason}</p>}
 
+            {/* A rejected sheet did nothing: its reason says it all. */}
+            {sheet.status !== "REJECTED" && (
+              <>
             <div>
               <div className="flex justify-between text-[13px] text-muted-foreground tabular-nums mb-1">
                 <span>
@@ -162,6 +166,8 @@ export function ImportSheetProgress({
                 Avisos: {sheet.warnings}
               </Badge>
             </div>
+              </>
+            )}
 
             <ImportNotices notices={sheet.notices} />
 

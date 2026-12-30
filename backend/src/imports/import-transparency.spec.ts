@@ -408,7 +408,7 @@ describe('Import transparency', () => {
       [
         products(['Nombre', 'Precio Venta', 'Stock'], [long(201), 10, 1]),
         'name',
-        '«Nombre» supera el máximo de 200 caracteres',
+        'Tiene demasiados caracteres. Escribe máximo 200.',
       ],
       [
         {
@@ -417,7 +417,7 @@ describe('Import transparency', () => {
           rows: [['Ana', 'CC', '1', 'ana@']],
         },
         'email',
-        '«Email» no es un correo válido',
+        'No es un correo válido. Escríbelo como nombre@dominio.com.',
       ],
       [
         {
@@ -426,7 +426,7 @@ describe('Import transparency', () => {
           rows: [['Acme', '900', 'ventas']],
         },
         'email',
-        '«Email» no es un correo válido',
+        'No es un correo válido. Escríbelo como nombre@dominio.com.',
       ],
       [
         {
@@ -435,7 +435,7 @@ describe('Import transparency', () => {
           rows: [['a@correo.com', 'una-clave-larga-9', long(101)]],
         },
         'name',
-        '«Nombre» supera el máximo de 100 caracteres',
+        'Tiene demasiados caracteres. Escribe máximo 100.',
       ],
     ])('reports a violation of %j', async (sheet, field, message) => {
       const status = await run(sheet);
@@ -549,7 +549,8 @@ describe('Import transparency', () => {
       expect.objectContaining({
         code: 'FORBIDDEN_ROLE',
         field: 'role',
-        message: 'Solo el propietario puede crear administradores',
+        message:
+          'Solo el propietario puede crear administradores. Escribe Cajero o Inventario.',
       }),
     ]);
   });
@@ -892,11 +893,13 @@ describe('Import transparency', () => {
         skippedCount: 1,
       });
       expect(before.sheets[0].errors).toEqual(
-        after.errors.map(({ row, code, message, field }) => ({
+        after.errors.map(({ row, code, message, field, subject, value }) => ({
           row,
           code,
           message,
           ...(field ? { field } : {}),
+          ...(subject ? { subject } : {}),
+          ...(value === undefined ? {} : { value }),
         })),
       );
       expect(before.sheets[0].sample.map(({ row }) => row)).toEqual([2, 6, 9]);
@@ -1195,7 +1198,7 @@ describe('Import transparency', () => {
         willCreate: 0,
         missingRequiredFields: ['name', 'salePrice', 'stock'],
         rejectionMessage:
-          'Faltan las columnas obligatorias: «Nombre», «Precio Venta», «Stock».',
+          'Ningún producto de tu inventario tiene estos códigos. Para actualizar, revisa los códigos; para crearlos, agrega las columnas «Nombre», «Precio Venta», «Stock».',
         sample: [],
         errors: [],
       });

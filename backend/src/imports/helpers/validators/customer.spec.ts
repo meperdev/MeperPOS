@@ -27,7 +27,7 @@ describe('validateCustomerRow', () => {
   };
 
   it('accepts a valid customer row and defaults the segment', () => {
-    const result = validateCustomerRow(baseRow, new Set());
+    const result = validateCustomerRow(baseRow, new Map());
 
     expect(result.ok).toBe(true);
     if (result.ok) {
@@ -43,7 +43,7 @@ describe('validateCustomerRow', () => {
   it('accepts an explicit valid segment and normalizes its case', () => {
     const result = validateCustomerRow(
       { ...baseRow, segment: 'frequent' },
-      new Set(),
+      new Map(),
     );
 
     expect(result.ok).toBe(true);
@@ -55,7 +55,7 @@ describe('validateCustomerRow', () => {
   it('normalizes the document type case', () => {
     const result = validateCustomerRow(
       { ...baseRow, documentType: 'cc' },
-      new Set(),
+      new Map(),
     );
 
     expect(result.ok).toBe(true);
@@ -67,7 +67,7 @@ describe('validateCustomerRow', () => {
   it('carries optional email and phone through', () => {
     const result = validateCustomerRow(
       { ...baseRow, email: 'john@example.com', phone: '3001234567' },
-      new Set(),
+      new Map(),
     );
 
     expect(result.ok).toBe(true);
@@ -80,7 +80,7 @@ describe('validateCustomerRow', () => {
   it('rejects a row without a name', () => {
     const result = validateCustomerRow(
       { documentType: 'CC', documentNumber: '1234567890' },
-      new Set(),
+      new Map(),
     );
 
     expect(result.ok).toBe(false);
@@ -93,7 +93,7 @@ describe('validateCustomerRow', () => {
   it('rejects a row without a document number', () => {
     const result = validateCustomerRow(
       { name: 'John Doe', documentType: 'CC' },
-      new Set(),
+      new Map(),
     );
 
     expect(result.ok).toBe(false);
@@ -106,7 +106,7 @@ describe('validateCustomerRow', () => {
   it('rejects a row without a document type', () => {
     const result = validateCustomerRow(
       { name: 'John Doe', documentNumber: '1234567890' },
-      new Set(),
+      new Map(),
     );
 
     expect(result.ok).toBe(false);
@@ -119,7 +119,7 @@ describe('validateCustomerRow', () => {
   it('rejects an invalid segment value', () => {
     const result = validateCustomerRow(
       { ...baseRow, segment: 'PREMIUM' },
-      new Set(),
+      new Map(),
     );
 
     expect(result.ok).toBe(false);
@@ -130,7 +130,7 @@ describe('validateCustomerRow', () => {
   });
 
   it('rejects a document number that already exists in the organization', () => {
-    const existing = new Set(['1234567890']);
+    const existing = new Map([['1234567890', { name: 'Guardado' }]]);
 
     const result = validateCustomerRow(baseRow, existing);
 
@@ -142,7 +142,10 @@ describe('validateCustomerRow', () => {
   });
 
   it('accepts a fresh document number even when a different one exists', () => {
-    const result = validateCustomerRow(baseRow, new Set(['0000000000']));
+    const result = validateCustomerRow(
+      baseRow,
+      new Map([['0000000000', { name: 'Guardado' }]]),
+    );
 
     expect(result.ok).toBe(true);
   });

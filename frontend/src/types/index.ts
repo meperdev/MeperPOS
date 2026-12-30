@@ -523,6 +523,12 @@ export interface ImportSheetRowError {
   errorCode?: string;
   message: string;
   field?: string;
+  /** Which record the row is. */
+  subject?: string;
+  /** What the failing cell said; never a password. */
+  value?: string;
+  /** Written editable cells of the row, by field; never a password. */
+  rowData?: Record<string, string>;
   mappedData?: Record<string, unknown>;
   editableFields: string[];
   retried: boolean;
@@ -546,6 +552,8 @@ export interface ImportSheetStatus {
   unchanged: number;
   notices: ImportNotice[];
   missingRequiredFields?: string[];
+  /** Set when the missing columns alone do not say why. */
+  rejectionMessage?: string;
   planLimitRejected?: boolean;
   planLimitMessage?: string;
   roleRejected?: boolean;
@@ -592,7 +600,14 @@ export interface ImportPreviewSheet {
   columns: { header: string; field: string | null }[];
   notices: ImportNotice[];
   /** First 100 rows that would fail. */
-  errors: { row: number; code: string; message: string; field?: string }[];
+  errors: {
+    row: number;
+    code: string;
+    message: string;
+    field?: string;
+    subject?: string;
+    value?: string;
+  }[];
   /** First 5 creatable rows, field -> value as it will be saved. */
   sample: { row: number; values: Record<string, string> }[];
   /** Rows whose product already exists; null when there is none. */
@@ -625,6 +640,8 @@ export interface ImportExisting {
   matched: number;
   /** At least one written field differs, stock aside. */
   withChanges: number;
+  /** Rows of `withChanges` by the field that differs. */
+  changesByField?: Record<ImportStockChoice, Record<string, number>>;
   /** A written quantity on a tracked product. */
   withStock: number;
   /** Rows with a valid photo address, and how many of their products have one. */
@@ -635,6 +652,8 @@ export interface ImportExisting {
     code: string;
     message: string;
     field?: string;
+    subject?: string;
+    value?: string;
     choices: ImportStockChoice[];
   }[];
   blockedCount: Record<ImportStockChoice, number>;

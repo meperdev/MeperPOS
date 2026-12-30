@@ -4,6 +4,7 @@ import {
   normalizeLookupKey,
   normalizeText,
 } from '../row-validator';
+import { clashMessage, type KeyOwner } from '../evidence';
 import { lookupLabel, valueLabels } from '../labels';
 
 /** Recognized customer segments (mirrors the `CustomerSegment` Prisma enum). */
@@ -52,7 +53,7 @@ export type CustomerValidationResult =
  */
 export function validateCustomerRow(
   mapped: Record<string, unknown>,
-  existingDocuments: Set<string>,
+  existingDocuments: ReadonlyMap<string, KeyOwner>,
 ): CustomerValidationResult {
   const excelError = findExcelError(mapped);
   if (excelError) {
@@ -86,7 +87,7 @@ export function validateCustomerRow(
       ok: false,
       error: {
         errorCode: 'EMPTY_NAME',
-        message: 'Nombre de cliente requerido',
+        message: 'Falta el nombre. Escribe cómo se llama el cliente.',
         field: 'name',
         mappedData,
       },
@@ -98,7 +99,8 @@ export function validateCustomerRow(
       ok: false,
       error: {
         errorCode: 'EMPTY_DOCUMENT',
-        message: 'Número de documento requerido',
+        message:
+          'Falta el número de documento. Escríbelo, por ejemplo 1032456789.',
         field: 'documentNumber',
         mappedData,
       },
@@ -110,7 +112,8 @@ export function validateCustomerRow(
       ok: false,
       error: {
         errorCode: 'EMPTY_DOCUMENT_TYPE',
-        message: 'Tipo de documento requerido',
+        message:
+          'Falta el tipo de documento. Escríbelo, por ejemplo CC, NIT, CE o TI.',
         field: 'documentType',
         mappedData,
       },
@@ -118,12 +121,18 @@ export function validateCustomerRow(
   }
 
   const documentKey = normalizeLookupKey(documentNumber);
-  if (existingDocuments.has(documentKey)) {
+  const owner = existingDocuments.get(documentKey);
+  if (owner) {
     return {
       ok: false,
       error: {
         errorCode: 'DUPLICATE_DOCUMENT',
-        message: 'Ya existe un cliente con ese número de documento',
+        message: clashMessage(
+          'El documento',
+          documentNumber,
+          owner,
+          'del cliente',
+        ),
         field: 'documentNumber',
         mappedData,
       },
@@ -139,7 +148,8 @@ export function validateCustomerRow(
       ok: false,
       error: {
         errorCode: 'INVALID_SEGMENT',
-        message: 'Segmento de cliente inválido',
+        message:
+          'No es un segmento. Escribe VIP, Frecuente, Ocasional o Inactivo, o deja la celda vacía.',
         field: 'segment',
         mappedData: { ...mappedData },
       },

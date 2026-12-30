@@ -162,7 +162,7 @@ describe('parseProductRow', () => {
         errorCode: 'INVALID_BARCODE',
         field: 'barcode',
         message:
-          'El código de barras está en notación científica y perdió dígitos. Escribe el código completo en una celda con formato de texto.',
+          'Está en notación científica y perdió dígitos. Escribe el código completo en una celda con formato de texto.',
         mappedData: { barcode },
       });
     },
@@ -263,7 +263,7 @@ describe('ProductHandler', () => {
         },
       },
       planLimits: {},
-      existingKeys: new Set<string>(),
+      existingKeys: new Map(),
       ...overrides,
     } as unknown as SheetRowContext;
   }

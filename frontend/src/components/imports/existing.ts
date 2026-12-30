@@ -3,6 +3,7 @@ import type {
   ImportPreview,
   ImportProductChoice,
   ImportSite,
+  ImportStockChoice,
 } from "@/types";
 
 export const KEEP_EXISTING: ImportProductChoice = { existing: "skip", stock: "keep" };
@@ -12,6 +13,10 @@ export const findExisting = (preview: ImportPreview) =>
 
 export const defaultSite = (sites: ImportSite[]) =>
   sites.find((site) => site.isDefault) ?? sites[0];
+
+/** The stock a row leaves where there are `current` units. */
+export const stockAfter = (stock: ImportStockChoice, current: number, file: number) =>
+  stock === "add" ? current + file : stock === "replace" ? file : current;
 
 /** A new preview starts changing nothing, at the default site. */
 export function initialChoice(preview: ImportPreview): ImportProductChoice {

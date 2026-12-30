@@ -28,6 +28,7 @@ import {
   toTitleCase,
 } from '../../helpers/row-validator';
 import { findDtoError } from '../../helpers/dto-check';
+import { clashMessage, type KeyOwner } from '../../helpers/evidence';
 import { lookupLabel, valueLabels } from '../../helpers/labels';
 import {
   ProductsService,
@@ -126,17 +127,32 @@ function readBarcode(cell: unknown): string | Refused {
     ? refused(
         'INVALID_BARCODE',
         'barcode',
-        'El código de barras está en notación científica y perdió dígitos. Escribe el código completo en una celda con formato de texto.',
+        'Está en notación científica y perdió dígitos. Escribe el código completo en una celda con formato de texto.',
       )
     : barcode;
 }
 
+/** The message of a cell that holds nothing to read. */
+const missing = (cell: unknown, message: string, otherwise: string) =>
+  normalizeText(cell) ? otherwise : message;
+
 function readSalePrice(cell: unknown): number | Refused {
   const price = parseDecimal(cell);
-  return price === null || price <= 0
-    ? refused('INVALID_PRICE', 'salePrice', 'Precio de venta inválido')
-    : price;
+  if (price !== null && price > 0) return price;
+  return refused(
+    'INVALID_PRICE',
+    'salePrice',
+    price === null
+      ? missing(
+          cell,
+          'Falta el precio. Escribe un número mayor que 0, por ejemplo 25000.',
+          'No es un número claro. Escríbelo completo, por ejemplo 25000.',
+        )
+      : 'Debe ser mayor que 0. Escribe el precio, por ejemplo 25000.',
+  );
 }
+
+const NEGATIVE = 'No puede ser negativo. Escribe 0 o más.';
 
 function readType(written: string): ProductType | Refused {
   return (
@@ -144,7 +160,7 @@ function readType(written: string): ProductType | Refused {
     refused(
       'INVALID_FIELD',
       'type',
-      'Tipo de producto inválido. Usa Producto o Servicio',
+      'No es un tipo de producto. Escribe Producto o Servicio.',
     )
   );
 }
@@ -152,47 +168,58 @@ function readType(written: string): ProductType | Refused {
 function readTracking(written: string): 'yes' | 'no' | Refused {
   return (
     lookupLabel(YES_NO_LABELS, written) ??
-    refused(
-      'INVALID_FIELD',
-      'tracksStock',
-      '«Maneja Inventario» debe ser Sí o No',
-    )
+    refused('INVALID_FIELD', 'tracksStock', 'No se entiende. Escribe Sí o No.')
   );
 }
 
 function readStock(cell: unknown): number | Refused {
   const stock = parseInteger(cell);
-  return stock === null || stock < 0
-    ? refused(
-        'INVALID_STOCK',
-        'stock',
-        'Stock inválido. Debe ser un número entero mayor o igual a 0',
-      )
-    : stock;
+  if (stock !== null && stock >= 0) return stock;
+  return refused(
+    'INVALID_STOCK',
+    'stock',
+    stock === null
+      ? missing(
+          cell,
+          'Falta la cantidad. Escribe un número entero, por ejemplo 10, o 0 si no hay.',
+          'No es un número entero. Escribe las unidades sin decimales, por ejemplo 10.',
+        )
+      : NEGATIVE,
+  );
 }
 
 function readCostPrice(cell: unknown): number | Refused {
   const cost = parseDecimal(cell);
-  return cost === null || cost < 0
-    ? refused('INVALID_COST_PRICE', 'costPrice', 'Precio de costo inválido')
-    : cost;
+  if (cost !== null && cost >= 0) return cost;
+  return refused(
+    'INVALID_COST_PRICE',
+    'costPrice',
+    cost === null
+      ? 'No es un número claro. Escríbelo completo, por ejemplo 18000.'
+      : NEGATIVE,
+  );
 }
 
 function readMinStock(cell: unknown): number | Refused {
   const minStock = parseInteger(cell);
-  return minStock === null || minStock < 0
-    ? refused(
-        'INVALID_MIN_STOCK',
-        'minStock',
-        'Stock mínimo inválido. Debe ser un número entero mayor o igual a 0',
-      )
-    : minStock;
+  if (minStock !== null && minStock >= 0) return minStock;
+  return refused(
+    'INVALID_MIN_STOCK',
+    'minStock',
+    minStock === null
+      ? 'No es un número entero. Escribe las unidades sin decimales, por ejemplo 5.'
+      : NEGATIVE,
+  );
 }
 
 function readTaxRate(cell: unknown): number | Refused {
   const rate = parseDecimal(cell);
   return rate === null || rate < 0 || rate > 100
-    ? refused('INVALID_TAX_RATE', 'taxRate', 'Impuesto inválido')
+    ? refused(
+        'INVALID_TAX_RATE',
+        'taxRate',
+        'Escribe un porcentaje entre 0 y 100, por ejemplo 19.',
+      )
     : rate;
 }
 
@@ -209,8 +236,8 @@ function readTaxCode(
     'INVALID_FIELD',
     'taxCode',
     taxCode
-      ? 'El código de impuesto necesita un impuesto mayor que 0'
-      : 'Código de impuesto inválido. Usa IVA, INC o ICA',
+      ? 'Un código de impuesto necesita un impuesto mayor que 0. Escribe el impuesto o borra el código.'
+      : 'No es un código de impuesto. Escribe IVA, INC o ICA.',
   );
 }
 
@@ -238,7 +265,13 @@ export function parseProductRow(
 
   const name = normalizeText(mapped.name);
   if (!name) {
-    return fail(refused('EMPTY_NAME', 'name', 'Nombre de producto requerido'));
+    return fail(
+      refused(
+        'EMPTY_NAME',
+        'name',
+        'Falta el nombre. Escribe cómo se llama el producto.',
+      ),
+    );
   }
 
   let sku = normalizeText(mapped.sku);
@@ -270,7 +303,7 @@ export function parseProductRow(
       refused(
         'INVALID_STOCK',
         'stock',
-        'Un servicio o un producto sin inventario no lleva stock. Deja la celda vacía o escribe 0',
+        'Un servicio o un producto sin inventario no lleva stock. Deja la celda vacía o escribe 0.',
       ),
     );
   }
@@ -456,8 +489,11 @@ export class ProductHandler implements ImportSheetHandler {
   /** SKUs of the rows of this file that create a product. */
   private readonly skuTracker = new DuplicateTracker();
   /** Which row holds each barcode and each existing product of this file. */
-  private readonly barcodeRows = new Map<string, number>();
-  private readonly productRows = new Map<string, number>();
+  private readonly barcodeRows = new Map<string, Required<KeyOwner>>();
+  private readonly productRows = new Map<
+    string,
+    Required<KeyOwner> & { sku: string; barcode: string }
+  >();
   private readonly categoriesByNormalizedName = new Map<string, Category>();
   private nextNumber = 1;
 
@@ -509,14 +545,16 @@ export class ProductHandler implements ImportSheetHandler {
     const skuKey = normalizeLookupKey(data.sku);
     const barcodeKey = data.barcode ? normalizeLookupKey(data.barcode) : '';
 
-    if (this.skuTracker.isDuplicate(skuKey)) {
+    const skuOwner = this.skuTracker.ownerOf(skuKey);
+    if (skuOwner) {
+      return this.refuse(this.duplicateSku(data.sku, skuOwner), mapped);
+    }
+    const barcodeOwner = this.barcodeOwner(barcodeKey, row.rowIndex);
+    if (barcodeOwner) {
       return this.refuse(
-        refused('DUPLICATE_SKU', 'sku', 'SKU duplicado'),
+        this.duplicateBarcode(data.barcode!, barcodeOwner),
         mapped,
       );
-    }
-    if (this.isBarcodeTaken(barcodeKey, row.rowIndex)) {
-      return this.refuse(this.duplicateBarcode(), mapped);
     }
 
     // The category is resolved when the row is created, so it has no id yet.
@@ -530,9 +568,10 @@ export class ProductHandler implements ImportSheetHandler {
       return { ok: false, error: invalid };
     }
 
-    this.skuTracker.register(skuKey);
+    const owner = { row: row.rowIndex, name: data.name };
+    this.skuTracker.register(skuKey, owner);
     if (barcodeKey) {
-      this.barcodeRows.set(barcodeKey, row.rowIndex);
+      this.barcodeRows.set(barcodeKey, owner);
     }
 
     return { ok: true, data: { ...data }, source: mapped };
@@ -546,28 +585,47 @@ export class ProductHandler implements ImportSheetHandler {
     ctx: SheetRowContext,
   ): ValidationResult {
     const written = parseWrittenRow(mapped);
-    const barcodeKey = normalizeLookupKey(written.fields.barcode ?? '');
+    const barcode = written.fields.barcode ?? '';
+    const barcodeKey = normalizeLookupKey(barcode);
     const reject = (error: Refused) =>
       this.refuse({ ...error, existing: true }, mapped);
-    const duplicate = () =>
-      reject(
-        by === 'sku'
-          ? refused('DUPLICATE_SKU', 'sku', 'SKU duplicado')
-          : this.duplicateBarcode(),
-      );
 
     const createdSinceRun = !!ctx.foundByRun && !ctx.foundByRun.has(product.id);
     const owner = this.productRows.get(product.id);
-    if (createdSinceRun || (owner !== undefined && owner !== rowIndex)) {
-      return duplicate();
+    if (createdSinceRun || (owner && owner.row !== rowIndex)) {
+      // The code this row found its product by, as it wrote it.
+      const code =
+        by === 'sku' ? normalizeText(mapped.sku) : barcodeText(mapped.barcode);
+      const holder = owner ?? { name: product.name };
+      // Two rows of one product may name it by different codes.
+      if (owner && owner[by] !== code) {
+        return reject(
+          refused(
+            by === 'sku' ? 'DUPLICATE_SKU' : 'DUPLICATE_BARCODE',
+            by,
+            `Este producto ya está en la fila ${owner.row} (${owner.name}).`,
+          ),
+        );
+      }
+      return reject(
+        by === 'sku'
+          ? this.duplicateSku(code, holder)
+          : this.duplicateBarcode(code, holder),
+      );
     }
-    if (this.isBarcodeTaken(barcodeKey, rowIndex)) {
-      return reject(this.duplicateBarcode());
+    const barcodeOwner = this.barcodeOwner(barcodeKey, rowIndex);
+    if (barcodeOwner) {
+      return reject(this.duplicateBarcode(barcode, barcodeOwner));
     }
 
-    this.productRows.set(product.id, rowIndex);
+    const holder = { row: rowIndex, name: product.name };
+    this.productRows.set(product.id, {
+      ...holder,
+      sku: normalizeText(mapped.sku),
+      barcode: barcodeText(mapped.barcode),
+    });
     if (barcodeKey) {
-      this.barcodeRows.set(barcodeKey, rowIndex);
+      this.barcodeRows.set(barcodeKey, holder);
     }
     return { ok: true, cells: { ...mapped }, match: { product, written } };
   }
@@ -592,17 +650,26 @@ export class ProductHandler implements ImportSheetHandler {
     };
   }
 
-  private duplicateBarcode(): Refused {
+  private duplicateSku(sku: string, owner: KeyOwner): Refused {
     return refused(
-      'DUPLICATE_BARCODE',
-      'barcode',
-      'Código de barras duplicado',
+      'DUPLICATE_SKU',
+      'sku',
+      clashMessage('El SKU', sku, owner, 'del producto'),
     );
   }
 
-  private isBarcodeTaken(key: string, rowIndex: number): boolean {
+  private duplicateBarcode(barcode: string, owner: KeyOwner): Refused {
+    return refused(
+      'DUPLICATE_BARCODE',
+      'barcode',
+      clashMessage('El código de barras', barcode, owner, 'del producto'),
+    );
+  }
+
+  /** The other row of this file that holds a barcode. */
+  private barcodeOwner(key: string, rowIndex: number) {
     const owner = this.barcodeRows.get(key);
-    return owner !== undefined && owner !== rowIndex;
+    return owner?.row === rowIndex ? undefined : owner;
   }
 
   /** The first `IMP-` number neither stored nor used by this file. */

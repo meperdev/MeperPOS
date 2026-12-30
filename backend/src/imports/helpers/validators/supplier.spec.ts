@@ -13,7 +13,7 @@ describe('validateSupplierRow', () => {
   };
 
   it('accepts a valid supplier row without an account type', () => {
-    const result = validateSupplierRow(baseRow, new Set());
+    const result = validateSupplierRow(baseRow, new Map());
 
     expect(result.ok).toBe(true);
     if (result.ok) {
@@ -28,7 +28,7 @@ describe('validateSupplierRow', () => {
   it('accepts a valid supplier with a CHECKING account type', () => {
     const result = validateSupplierRow(
       { ...baseRow, accountType: 'CHECKING' },
-      new Set(),
+      new Map(),
     );
 
     expect(result.ok).toBe(true);
@@ -40,7 +40,7 @@ describe('validateSupplierRow', () => {
   it('normalizes the account type case', () => {
     const result = validateSupplierRow(
       { ...baseRow, accountType: 'savings' },
-      new Set(),
+      new Map(),
     );
 
     expect(result.ok).toBe(true);
@@ -59,7 +59,7 @@ describe('validateSupplierRow', () => {
         accountNumber: '1234567890',
         contactName: 'Juan Pérez',
       },
-      new Set(),
+      new Map(),
     );
 
     expect(result.ok).toBe(true);
@@ -75,7 +75,7 @@ describe('validateSupplierRow', () => {
   it('rejects a row without a name', () => {
     const result = validateSupplierRow(
       { documentNumber: '900123456-7' },
-      new Set(),
+      new Map(),
     );
 
     expect(result.ok).toBe(false);
@@ -88,7 +88,7 @@ describe('validateSupplierRow', () => {
   it('rejects a row without a document number', () => {
     const result = validateSupplierRow(
       { name: 'Distribuidora XYZ' },
-      new Set(),
+      new Map(),
     );
 
     expect(result.ok).toBe(false);
@@ -99,7 +99,10 @@ describe('validateSupplierRow', () => {
   });
 
   it('rejects a document number that already exists in the organization', () => {
-    const result = validateSupplierRow(baseRow, new Set(['900123456-7']));
+    const result = validateSupplierRow(
+      baseRow,
+      new Map([['900123456-7', { name: 'Guardado' }]]),
+    );
 
     expect(result.ok).toBe(false);
     if (!result.ok) {
@@ -111,7 +114,7 @@ describe('validateSupplierRow', () => {
   it('rejects an invalid account type', () => {
     const result = validateSupplierRow(
       { ...baseRow, accountType: 'CREDIT' },
-      new Set(),
+      new Map(),
     );
 
     expect(result.ok).toBe(false);

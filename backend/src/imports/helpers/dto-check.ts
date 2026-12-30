@@ -1,19 +1,17 @@
 import { plainToInstance, type ClassConstructor } from 'class-transformer';
 import { validateSync, type ValidationError } from 'class-validator';
 import type { RowError } from '../engine/import-sheet-handler.interface';
-import { DISPLAY_HEADERS } from './column-detector';
 
 /** The message never carries the value: it can be a password. */
-function describeViolation({ property, constraints }: ValidationError): string {
-  const column = `«${DISPLAY_HEADERS[property] ?? property}»`;
+function describeViolation({ constraints }: ValidationError): string {
   // class-validator only gives the limit inside its own message.
   const maximum = /\d+/.exec(constraints?.maxLength ?? '');
   if (maximum) {
-    return `${column} supera el máximo de ${maximum[0]} caracteres`;
+    return `Tiene demasiados caracteres. Escribe máximo ${maximum[0]}.`;
   }
   return constraints?.isEmail
-    ? `${column} no es un correo válido`
-    : `${column} tiene un valor no válido`;
+    ? 'No es un correo válido. Escríbelo como nombre@dominio.com.'
+    : 'No es un dato válido. Revisa lo escrito.';
 }
 
 /**
