@@ -156,7 +156,7 @@ describe("ImportSheetErrors", () => {
     );
 
     expect(screen.getByText("Precio venta: la celda está vacía")).toBeInTheDocument();
-    expect(screen.getByText("Contraseña: no se muestra")).toBeInTheDocument();
+    expect(screen.getByText("Contraseña: no se muestra por seguridad")).toBeInTheDocument();
   });
 
   it("edits the value of the file, selected, next to the rest of the row", () => {
@@ -243,5 +243,7 @@ describe("ImportSheetErrors", () => {
 
     expect(screen.queryByRole("button", { name: /Editar|Reintentar fila/ })).toBeNull();
     expect(screen.queryByText(/dice «/)).toBeNull();
+    expect(screen.getByText("Corregida")).toBeInTheDocument();
+    expect(screen.queryByText("Precio inválido")).toBeNull();
   });
 });

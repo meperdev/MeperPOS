@@ -791,7 +791,7 @@ describe('Import evidence', () => {
 
   describe('a price list that matches nothing', () => {
     const message =
-      'Ningún producto de tu inventario tiene estos códigos. Para actualizar, revisa los SKU; para crearlos, agrega la columna «Nombre».';
+      'Ningún producto de tu inventario tiene estos códigos. Para actualizar, revisa los códigos; para crearlos, agrega la columna «Nombre».';
 
     it('says so, in the preview and in the result', async () => {
       prisma.product.findMany.mockResolvedValue([product('A-1')]);

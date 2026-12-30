@@ -202,7 +202,9 @@ async function review() {
 /** The action of the top card; the one at the end says so in its name. */
 const importButton = () =>
   screen.getByRole("button", { name: /^(Importar|(Crear|Actualizar|Cargar) [^(]*)$/ });
-const endButton = () => screen.getByRole("button", { name: /\(al final de la revisión\)$/ });
+const END = { name: /\(al final de la revisión\)$/ };
+const endButton = () => screen.getByRole("button", END);
+const queryEndButton = () => screen.queryByRole("button", END);
 /** A line of the action, said at the top and again at the end. */
 const actionLine = (text: string | RegExp) => {
   const lines = screen.getAllByText(text);
@@ -435,8 +437,8 @@ describe("import preview", () => {
     expect(importButton()).toHaveTextContent("Importar");
     expect(importButton()).toBeDisabled();
     expect(importButton()).toHaveAccessibleDescription(reason);
-    expect(endButton()).toBeDisabled();
-    expect(endButton()).toHaveAccessibleDescription(reason);
+    // Said once: a dead button is not repeated at the end.
+    expect(queryEndButton()).toBeNull();
     expect(screen.queryByTestId("preview-will-create")).toBeNull();
     fireEvent.click(importButton());
     expect(apiPost).not.toHaveBeenCalled();
@@ -542,7 +544,7 @@ describe("import preview", () => {
 
   it("says why a price list matched nothing on the finished import", async () => {
     const message =
-      "Ningún producto de tu inventario tiene estos códigos. Para actualizar, revisa los SKU; para crearlos, agrega la columna «Nombre».";
+      "Ningún producto de tu inventario tiene estos códigos. Para actualizar, revisa los códigos; para crearlos, agrega la columna «Nombre».";
     apiGet.mockResolvedValue({
       data: makeStatus({
         sheets: [
@@ -1035,7 +1037,7 @@ describe("products that already exist", () => {
     expect(
       screen.getByRole("heading", { name: "Tu archivo trae 1 producto que ya tienes." }),
     ).toBeInTheDocument();
-    actionLine("1 producto ya existe y queda como está.");
+    expect(screen.getAllByText("1 producto ya existe y queda como está.")[0]).toBeInTheDocument();
     choose("Actualizarlos");
     expect(importButton()).toHaveTextContent(label);
     if (!update && !willUpdate) {

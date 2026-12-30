@@ -1162,7 +1162,7 @@ export class MultiSheetImportService implements OnModuleDestroy {
       (field) => `«${DISPLAY_HEADERS[field] ?? field}»`,
     );
     const add = columns.length === 1 ? 'la columna' : 'las columnas';
-    return `Ningún producto de tu inventario tiene estos códigos. Para actualizar, revisa los SKU; para crearlos, agrega ${add} ${columns.join(', ')}.`;
+    return `Ningún producto de tu inventario tiene estos códigos. Para actualizar, revisa los códigos; para crearlos, agrega ${add} ${columns.join(', ')}.`;
   }
 
   /** Why a sheet cannot be imported at all, from its headers and the caller. */

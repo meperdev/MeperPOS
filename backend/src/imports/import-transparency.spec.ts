@@ -1198,7 +1198,7 @@ describe('Import transparency', () => {
         willCreate: 0,
         missingRequiredFields: ['name', 'salePrice', 'stock'],
         rejectionMessage:
-          'Ningún producto de tu inventario tiene estos códigos. Para actualizar, revisa los SKU; para crearlos, agrega las columnas «Nombre», «Precio Venta», «Stock».',
+          'Ningún producto de tu inventario tiene estos códigos. Para actualizar, revisa los códigos; para crearlos, agrega las columnas «Nombre», «Precio Venta», «Stock».',
         sample: [],
         errors: [],
       });
