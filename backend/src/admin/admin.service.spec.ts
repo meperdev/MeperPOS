@@ -415,8 +415,12 @@ describe('AdminService', () => {
       });
 
       expect(result.status).toBe(OrgStatus.SUSPENDED);
+      expect(prismaMock.$transaction).toHaveBeenCalledWith(
+        expect.any(Function),
+      );
       expect(authServiceMock.revokeOrganizationTokens).toHaveBeenCalledWith(
         'org-1',
+        prismaMock,
       );
     });
   });

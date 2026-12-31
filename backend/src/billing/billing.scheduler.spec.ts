@@ -154,6 +154,7 @@ describe('BillingScheduler', () => {
       expect(authMock.revokeOrganizationTokens).toHaveBeenCalledTimes(1);
       expect(authMock.revokeOrganizationTokens).toHaveBeenCalledWith(
         'org-pastdue-1',
+        prismaMock,
       );
     });
 
@@ -240,6 +241,7 @@ describe('BillingScheduler', () => {
       );
       expect(authMock.revokeOrganizationTokens).toHaveBeenCalledWith(
         'org-pastdue-1',
+        prismaMock,
       );
       // The failure log names the failing step and carries the stack.
       expect(errorSpy).toHaveBeenCalledWith(

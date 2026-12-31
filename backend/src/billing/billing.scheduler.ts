@@ -11,8 +11,8 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 /**
  * Timeout for the per-candidate suspension transaction (B5). That
  * transaction stays open across the conditional suspension and the whole
- * session revocation — a membership `findMany` plus two bulk `updateMany`
- * over the organization's users — so Prisma's 5s default can expire on a
+ * session revocation — the distinct live-session read, a lock per owner and
+ * the bulk revocation update — so Prisma's 5s default can expire on a
  * large organization, rolling the suspension back every night: the safety
  * direction holds (the org stays PAST_DUE and the failure is logged), but
  * it would never suspend. 30s matches the transaction budget the plan
@@ -119,8 +119,7 @@ export class BillingScheduler {
         // The suspension commits only after its sessions were revoked: a
         // revocation failure (or a crash before commit) rolls the suspension
         // back, the org stays PAST_DUE beyond the grace, and the next run
-        // retries both. A revocation whose commit then fails is simply
-        // repeated next run.
+        // retries both in the same transaction.
         let suspended = 0;
         for (const candidate of candidates) {
           try {
@@ -135,7 +134,10 @@ export class BillingScheduler {
                   data: { status: OrgStatus.SUSPENDED },
                 });
                 if (result.count === 1) {
-                  await this.authService.revokeOrganizationTokens(candidate.id);
+                  await this.authService.revokeOrganizationTokens(
+                    candidate.id,
+                    tx,
+                  );
                 }
                 return result.count === 1;
               },

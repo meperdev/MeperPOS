@@ -2,12 +2,14 @@ import { INestApplication } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import { Test } from '@nestjs/testing';
 import * as bcrypt from 'bcryptjs';
+import { OrgStatus } from '@prisma/client';
 import request from 'supertest';
 import { App } from 'supertest/types';
 import { AppModule } from '../app.module';
 import { configureApp } from '../app-configuration';
 import { PrismaService } from '../prisma/prisma.service';
 import { asSessionPair, findCookie } from '../testing/auth-session';
+import { AdminService } from '../admin/admin.service';
 import { AuthService } from './auth.service';
 import { ACCESS_TOKEN_TTL_SECONDS } from './auth.constants';
 import { CSRF_TOKEN_COOKIE, REFRESH_TOKEN_COOKIE } from './cookies.helper';
@@ -84,6 +86,13 @@ describe('Auth access token — session-scoped revocation (S1)', () => {
       .post('/api/auth/refresh')
       .set('Authorization', 'Bearer session-revocation-spec')
       .send({ refreshToken });
+  }
+
+  /** A real login issuing a fresh session pair pinned to one organization. */
+  function loginInOrganization(email: string, organizationId: string) {
+    return authService
+      .login({ email, password, organizationId })
+      .then(asSessionPair);
   }
 
   beforeAll(async () => {
@@ -334,6 +343,91 @@ describe('Auth access token — session-scoped revocation (S1)', () => {
     );
     const refreshed = await refresh(refreshCookie.value).expect(201);
     await profile(bodyAccessToken(refreshed)).expect(200);
+  });
+
+  it('S3/S6: suspending organization A revokes only A sessions, leaving B usable and refreshable', async () => {
+    const adminService = app.get(AdminService);
+    const originalStatus = (
+      await prisma.organization.findUniqueOrThrow({ where: { id: orgAId } })
+    ).status;
+    const sessionA = await loginInOrganization(multiEmail, orgAId);
+    const sessionB = await loginInOrganization(multiEmail, orgBId);
+
+    await profile(sessionA.accessToken).expect(200);
+    const beforeB = await profile(sessionB.accessToken).expect(200);
+    expect(beforeB.body).toMatchObject({
+      email: multiEmail,
+      organizationId: orgBId,
+    });
+
+    try {
+      await adminService.updateStatus(orgAId, {
+        status: OrgStatus.SUSPENDED,
+      });
+
+      await profile(sessionA.accessToken).expect(401);
+      await refresh(sessionA.refreshToken).expect(401);
+
+      const afterB = await profile(sessionB.accessToken).expect(200);
+      expect(afterB.body).toMatchObject({
+        email: multiEmail,
+        organizationId: orgBId,
+        role: 'ADMIN',
+      });
+
+      const rotatedB = await refresh(sessionB.refreshToken).expect(201);
+      const rotatedProfile = await profile(bodyAccessToken(rotatedB)).expect(
+        200,
+      );
+      expect(rotatedProfile.body).toMatchObject({
+        email: multiEmail,
+        organizationId: orgBId,
+        role: 'ADMIN',
+      });
+    } finally {
+      await prisma.organization.update({
+        where: { id: orgAId },
+        data: { status: originalStatus },
+      });
+    }
+
+    // A status check alone would let the old session return on reactivation.
+    await profile(sessionA.accessToken).expect(401);
+    await refresh(sessionA.refreshToken).expect(401);
+  });
+
+  it('S2: changing the password revokes every existing access and refresh session of the account', async () => {
+    const before = await prisma.user.findUniqueOrThrow({
+      where: { id: multiUserId },
+      select: { password: true, tokenVersion: true },
+    });
+    const sessionA = await loginInOrganization(multiEmail, orgAId);
+    const sessionB = await loginInOrganization(multiEmail, orgBId);
+    await profile(sessionA.accessToken).expect(200);
+    await profile(sessionB.accessToken).expect(200);
+    const newPassword = `${password}-changed`;
+
+    try {
+      const changed = await request(app.getHttpServer())
+        .post('/api/auth/change-password')
+        .set('Authorization', `Bearer ${sessionA.accessToken}`)
+        .send({ currentPassword: password, newPassword });
+      expect(changed.status).toBe(201);
+      expect(changed.body).toMatchObject({
+        message: 'Password changed successfully',
+      });
+      await profile(bodyAccessToken(changed)).expect(200);
+
+      await profile(sessionA.accessToken).expect(401);
+      await refresh(sessionA.refreshToken).expect(401);
+      await profile(sessionB.accessToken).expect(401);
+      await refresh(sessionB.refreshToken).expect(401);
+    } finally {
+      await prisma.user.update({
+        where: { id: multiUserId },
+        data: before,
+      });
+    }
   });
 
   it('preserved: SuperAdmin sessions carry the claim and are revocable on logout', async () => {
