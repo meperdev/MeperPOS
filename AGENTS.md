@@ -57,6 +57,22 @@ npm run explore          # exploratory bug bash on the same isolated stack; writ
 - **Adding a flow:** a new `e2e/tests/<flow>.spec.ts` using `test` from `e2e/fixtures/test.ts` (signed-in) and the deterministic data in `e2e/fixtures/seed.ts`; anything the test creates gets a unique name. Adding a `data-testid` is test infrastructure; changing product behaviour for a test is not. Details, traces and the seed in `e2e/README.md`.
 - **Exploratory bug bash (`npm run explore`)** is not a gate: it exits 0 when the run completes, whatever it found. It reuses the smoke stack and its database guard, stops after `--max-actions` (default 60) or `--max-minutes` (default 15), and writes a gitignored report with repro steps, evidence and a suggested trust-stack layer per finding, plus drafted GitHub issues. Agents never pass `--file-issues`: filing is a human decision (`npm run explore:file-issues -- <report dir> --dry-run` first). `--agent` (an optional LLM pass through the developer's OpenCode, browser-only and hard-capped) is off by default. See `e2e/README.md`, "Exploratory bug bash".
 
+## Cycle contract
+
+Project data for the `/ciclo` workflow. Command details and warnings are in "Commands" above.
+
+- **Base:** `master`; the owner squash-merges. Agents never merge.
+- **Setup:** `npm ci` in each of `backend/`, `frontend/` and `e2e/` you touch; in `backend/` also `npx prisma generate`.
+- **Env files:** a fresh worktree has no `backend/.env.development`, and agents never read or copy it. The backend tests do not need it: start PostgreSQL and set `DATABASE_URL` to the local URL under "Environment Setup" plus any dummy `JWT_SECRET` of 32+ characters on the command line; Jest moves itself to `meperpos_test`. The dev server does need the file: ask for it.
+- **Run it:** LocalTrees project `meperpos`. All worktrees share one development database, so never run two branches with different migrations at once.
+- **Checks, backend:** `npm run lint:ci`, `npm run test:eslint-plugin`, `npm run build`, `npm run test`
+- **Checks, frontend:** `npm run lint:ci`, `npm run test:eslint-plugin`, `npx tsc --noEmit`, `npm run test`, `npm run build`
+- **Checks, covered flows:** `npm run smoke` in `e2e/`
+- **Never run:** `npm run lint` in `backend/` (rewrites unrelated files), nor any script with `prod` in its name (production data).
+- **High-risk zones:** auth and roles, tenant scoping, money and stock, `backend/prisma/`, billing.
+- **PR:** `.github/pull_request_template.md`; a `fix:` also needs its `docs/bug-rules/` entry.
+- **After merge:** `master` deploys the frontend (Vercel) and the backend (Railway). The owner runs production migrations; the PR says whether there is one and whether it goes before or after the merge.
+
 ## Environment Setup
 
 Backend requires a `.env` file in `/backend/`:
