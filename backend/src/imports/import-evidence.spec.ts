@@ -168,7 +168,7 @@ describe('Import evidence', () => {
       OrgRole.ADMIN,
     );
     await flush();
-    return service.getImportStatus(started.jobId, 'user-1');
+    return service.getImportStatus(started.jobId, 'user-1', 'org-1');
   }
 
   describe('what each row error says', () => {
@@ -617,6 +617,7 @@ describe('Import evidence', () => {
       const retried = await service.retryImportRow(
         first.jobId,
         'user-1',
+        'org-1',
         {
           rowIndex: 2,
           sheetId: 'productos',
@@ -674,6 +675,7 @@ describe('Import evidence', () => {
       const retried = await service.retryImportRow(
         status.jobId,
         'user-1',
+        'org-1',
         {
           rowIndex: 5,
           sheetId: 'usuarios',
@@ -707,6 +709,7 @@ describe('Import evidence', () => {
           await service.retryImportRow(
             status.jobId,
             'user-1',
+            'org-1',
             {
               rowIndex,
               sheetId: 'usuarios',

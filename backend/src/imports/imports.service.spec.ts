@@ -152,7 +152,7 @@ describe('ImportsService', () => {
     await flush();
 
     expect(productsService.create).toHaveBeenCalledTimes(1);
-    const status = service.getImportStatus(started.jobId, 'user-1');
+    const status = service.getImportStatus(started.jobId, 'user-1', 'org-1');
     expect(status.status).toBe('COMPLETED');
     expect(status.importedCount).toBe(1);
     expect(status.skippedCount).toBe(1);
@@ -186,7 +186,7 @@ describe('ImportsService', () => {
     await flush();
 
     expect(productsService.create).toHaveBeenCalledTimes(1);
-    const status = service.getImportStatus(started.jobId, 'user-1');
+    const status = service.getImportStatus(started.jobId, 'user-1', 'org-1');
     expect(status.status).toBe('COMPLETED');
     expect(status.importedCount).toBe(1);
     expect(status.errors.map((error) => error.code)).toEqual([
@@ -256,7 +256,7 @@ describe('ImportsService', () => {
     await flush();
 
     expect(productsService.create).toHaveBeenCalledTimes(1);
-    const status = service.getImportStatus(started.jobId, 'user-1');
+    const status = service.getImportStatus(started.jobId, 'user-1', 'org-1');
     expect(status.status).toBe('COMPLETED');
     expect(status.importedCount).toBe(1);
     expect(status.errorCount).toBe(0);
@@ -278,7 +278,7 @@ describe('ImportsService', () => {
     );
     await flush();
     expect(productsService.create).toHaveBeenCalledTimes(1);
-    const status = service.getImportStatus(started.jobId, 'user-1');
+    const status = service.getImportStatus(started.jobId, 'user-1', 'org-1');
     expect(status.importedCount).toBe(1);
   });
 
@@ -295,7 +295,7 @@ describe('ImportsService', () => {
 
     expect(productsService.create).toHaveBeenCalledTimes(1);
 
-    const status = service.getImportStatus(started.jobId, 'user-1');
+    const status = service.getImportStatus(started.jobId, 'user-1', 'org-1');
     expect(status.status).toBe('COMPLETED');
     expect(status.importedCount).toBe(1);
     expect(status.sheets).toHaveLength(1);
@@ -315,7 +315,7 @@ describe('ImportsService', () => {
 
     expect(productsService.create).not.toHaveBeenCalled();
 
-    const status = service.getImportStatus(started.jobId, 'user-1');
+    const status = service.getImportStatus(started.jobId, 'user-1', 'org-1');
     expect(status.skippedCount).toBe(1);
     expect(status.errorCount).toBe(0);
   });
@@ -332,7 +332,7 @@ describe('ImportsService', () => {
     );
     await flush();
 
-    const status = service.getImportStatus(started.jobId, 'user-1');
+    const status = service.getImportStatus(started.jobId, 'user-1', 'org-1');
     expect(status.errorCount).toBe(1);
     expect(status.errors[0].code).toBe('DUPLICATE_SKU_FILE');
     expect(status.errors[0].sheetId).toBe('productos');
@@ -348,10 +348,10 @@ describe('ImportsService', () => {
     );
     await flush();
 
-    let status = service.getImportStatus(started.jobId, 'user-1');
+    let status = service.getImportStatus(started.jobId, 'user-1', 'org-1');
     expect(status.errors[0].code).toBe('INVALID_PRICE');
 
-    status = await service.retryImportRow(started.jobId, 'user-1', {
+    status = await service.retryImportRow(started.jobId, 'user-1', 'org-1', {
       rowIndex: status.errors[0].row,
       correctedData: { salePrice: 5000 },
     });
@@ -375,10 +375,15 @@ describe('ImportsService', () => {
     );
     await flush();
 
-    const status = await service.retryImportRow(started.jobId, 'user-1', {
-      rowIndex: 2,
-      correctedData: { stock: 3 },
-    });
+    const status = await service.retryImportRow(
+      started.jobId,
+      'user-1',
+      'org-1',
+      {
+        rowIndex: 2,
+        correctedData: { stock: 3 },
+      },
+    );
 
     expect(productsService.create).toHaveBeenCalledWith(
       expect.objectContaining({ sku: 'IMP-001', costPrice: 5000, stock: 3 }),
@@ -406,7 +411,7 @@ describe('ImportsService', () => {
     );
     await flush();
 
-    let status = service.getImportStatus(started.jobId, 'user-1');
+    let status = service.getImportStatus(started.jobId, 'user-1', 'org-1');
     expect(status.errors[0].code).toBe('INVALID_PRICE');
 
     planLimits.getLimitStatus.mockResolvedValue({
@@ -414,7 +419,7 @@ describe('ImportsService', () => {
       limit: 100,
       exceeded: true,
     });
-    status = await service.retryImportRow(started.jobId, 'user-1', {
+    status = await service.retryImportRow(started.jobId, 'user-1', 'org-1', {
       rowIndex: status.errors[0].row,
       correctedData: { salePrice: 5000 },
     });
@@ -458,7 +463,7 @@ describe('ImportsService', () => {
     );
     await flush();
 
-    const status = service.getImportStatus(started.jobId, 'user-1');
+    const status = service.getImportStatus(started.jobId, 'user-1', 'org-1');
     expect(status.status).toBe('COMPLETED');
     expect(status.importedCount).toBe(0);
     expect(status.errorCount).toBe(1);
@@ -484,7 +489,7 @@ describe('ImportsService', () => {
     );
     await flush();
 
-    let status = service.getImportStatus(started.jobId, 'user-1');
+    let status = service.getImportStatus(started.jobId, 'user-1', 'org-1');
     expect(status.errors[0].code).toBe('INVALID_PRICE');
 
     productsService.create.mockRejectedValue(
@@ -496,7 +501,7 @@ describe('ImportsService', () => {
         type: 'products',
       }),
     );
-    status = await service.retryImportRow(started.jobId, 'user-1', {
+    status = await service.retryImportRow(started.jobId, 'user-1', 'org-1', {
       rowIndex: status.errors[0].row,
       correctedData: { salePrice: 5000 },
     });
@@ -533,7 +538,7 @@ describe('ImportsService', () => {
     );
     await flush();
 
-    const status = service.getImportStatus(started.jobId, 'user-1');
+    const status = service.getImportStatus(started.jobId, 'user-1', 'org-1');
     const serialized = JSON.stringify(status);
     expect(serialized).not.toContain(marker);
     expect(status.errors[0]).toMatchObject({
@@ -662,13 +667,15 @@ describe('ImportsService', () => {
           field: 'barcode',
           row: 2,
         };
-        expect(service.getImportStatus(jobId, 'user-1')).toMatchObject({
-          importedCount: 0,
-          errorCount: 1,
-          errors: [rejected],
-        });
+        expect(service.getImportStatus(jobId, 'user-1', 'org-1')).toMatchObject(
+          {
+            importedCount: 0,
+            errorCount: 1,
+            errors: [rejected],
+          },
+        );
 
-        const retried = await service.retryImportRow(jobId, 'user-1', {
+        const retried = await service.retryImportRow(jobId, 'user-1', 'org-1', {
           rowIndex: 2,
           correctedData: { name: 'Pan integral' },
         });
@@ -681,10 +688,15 @@ describe('ImportsService', () => {
         expect(productsService.create).not.toHaveBeenCalled();
         expect(prisma.category.create).not.toHaveBeenCalled();
 
-        const corrected = await service.retryImportRow(jobId, 'user-1', {
-          rowIndex: 2,
-          correctedData: { barcode: '7700000000123' },
-        });
+        const corrected = await service.retryImportRow(
+          jobId,
+          'user-1',
+          'org-1',
+          {
+            rowIndex: 2,
+            correctedData: { barcode: '7700000000123' },
+          },
+        );
 
         expect(corrected).toMatchObject({ importedCount: 1, errorCount: 0 });
         expect(createdProducts()).toEqual([
@@ -703,7 +715,7 @@ describe('ImportsService', () => {
         'inventario.csv',
       );
 
-      expect(service.getImportStatus(jobId, 'user-1')).toMatchObject({
+      expect(service.getImportStatus(jobId, 'user-1', 'org-1')).toMatchObject({
         importedCount: 1,
         errors: [{ code: 'INVALID_BARCODE', row: 2 }],
       });
@@ -719,7 +731,7 @@ describe('ImportsService', () => {
       ]);
       const jobId = await importFile(buffer);
 
-      await service.retryImportRow(jobId, 'user-1', {
+      await service.retryImportRow(jobId, 'user-1', 'org-1', {
         rowIndex: 3,
         correctedData: { sku: 'B' },
       });
@@ -750,7 +762,7 @@ describe('ImportsService', () => {
         Buffer.from(await workbook.xlsx.writeBuffer()),
       );
 
-      expect(service.getImportStatus(jobId, 'user-1')).toMatchObject({
+      expect(service.getImportStatus(jobId, 'user-1', 'org-1')).toMatchObject({
         importedCount: 0,
         skippedCount: 0,
         errorCount: 1,
@@ -759,12 +771,12 @@ describe('ImportsService', () => {
       expect(productsService.create).not.toHaveBeenCalled();
       expect(prisma.category.create).not.toHaveBeenCalled();
 
-      await service.retryImportRow(jobId, 'user-1', {
+      await service.retryImportRow(jobId, 'user-1', 'org-1', {
         rowIndex: 2,
         correctedData: { name: 'Pan', salePrice: '$ 1.500', stock: '1.000' },
       });
 
-      expect(service.getImportStatus(jobId, 'user-1')).toMatchObject({
+      expect(service.getImportStatus(jobId, 'user-1', 'org-1')).toMatchObject({
         importedCount: 1,
         errorCount: 0,
       });
@@ -1028,7 +1040,7 @@ describe('Product opening — atomic stock and kárdex', () => {
     );
     await flush();
 
-    const failedStatus = service.getImportStatus(first.jobId, USER_ID);
+    const failedStatus = service.getImportStatus(first.jobId, USER_ID, ORG_ID);
     expect(failedStatus).toMatchObject({
       status: 'COMPLETED',
       importedCount: 0,
@@ -1049,7 +1061,11 @@ describe('Product opening — atomic stock and kárdex', () => {
     );
     await flush();
 
-    const retriedStatus = service.getImportStatus(second.jobId, USER_ID);
+    const retriedStatus = service.getImportStatus(
+      second.jobId,
+      USER_ID,
+      ORG_ID,
+    );
     expect(retriedStatus).toMatchObject({
       status: 'COMPLETED',
       importedCount: 1,

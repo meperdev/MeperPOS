@@ -281,13 +281,22 @@ export class ImportsService implements OnModuleDestroy {
     };
   }
 
-  getImportStatus(jobId: string, userId: string) {
-    const job = this.getJobOrThrow(jobId, userId);
+  getImportStatus(
+    jobId: string,
+    userId: string,
+    organizationId: string | undefined,
+  ) {
+    const job = this.getJobOrThrow(jobId, userId, organizationId);
     return this.buildStatusResponse(job);
   }
 
-  async retryImportRow(jobId: string, userId: string, dto: RetryImportRowDto) {
-    const job = this.getJobOrThrow(jobId, userId);
+  async retryImportRow(
+    jobId: string,
+    userId: string,
+    organizationId: string | undefined,
+    dto: RetryImportRowDto,
+  ) {
+    const job = this.getJobOrThrow(jobId, userId, organizationId);
     const unresolvedError = job.errors.find(
       (error) =>
         error.rowIndex === dto.rowIndex &&
@@ -1166,14 +1175,18 @@ export class ImportsService implements OnModuleDestroy {
     };
   }
 
-  private getJobOrThrow(jobId: string, userId: string) {
+  private getJobOrThrow(
+    jobId: string,
+    userId: string,
+    organizationId: string | undefined,
+  ) {
     const job = this.jobs.get(jobId);
 
     if (!job) {
       throw new NotFoundException('No se encontró la importación solicitada');
     }
 
-    if (job.userId !== userId) {
+    if (job.userId !== userId || job.organizationId !== organizationId) {
       // Same response as a nonexistent job: a foreign id must not confirm
       // existence (url-identifier-policy §5).
       throw new NotFoundException('No se encontró la importación solicitada');

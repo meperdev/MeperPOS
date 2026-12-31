@@ -128,16 +128,18 @@ describe('ImportsController', () => {
       });
 
       const result = controller.getImportStatus('full-job', {
-        user: { userId: 'cashier-1' },
+        user: cashierUser,
       });
 
       expect(importsServiceMock.getImportStatus).toHaveBeenCalledWith(
         'full-job',
         'cashier-1',
+        'org-1',
       );
       expect(multiSheetImportServiceMock.getImportStatus).toHaveBeenCalledWith(
         'full-job',
         'cashier-1',
+        'org-1',
       );
       expect(result).toEqual({ jobId: 'full-job', sheets: [] });
     });
@@ -149,7 +151,7 @@ describe('ImportsController', () => {
       });
 
       const result = controller.getImportStatus('product-job', {
-        user: { userId: 'cashier-1' },
+        user: cashierUser,
       });
 
       expect(
@@ -184,6 +186,7 @@ describe('ImportsController', () => {
       expect(multiSheetImportServiceMock.retryImportRow).toHaveBeenCalledWith(
         'full-job',
         'cashier-1',
+        'org-1',
         { rowIndex: 5, sheetId: 'clientes', correctedData: { name: 'X' } },
         OrgRole.CASHIER,
       );
@@ -211,6 +214,7 @@ describe('ImportsController', () => {
       expect(importsServiceMock.retryImportRow).toHaveBeenCalledWith(
         'full-job',
         'cashier-1',
+        'org-1',
         row,
       );
       expect(multiSheetImportServiceMock.retryImportRow).toHaveBeenCalledTimes(
@@ -219,6 +223,7 @@ describe('ImportsController', () => {
       expect(multiSheetImportServiceMock.retryImportRow).toHaveBeenCalledWith(
         'full-job',
         'cashier-1',
+        'org-1',
         row,
         OrgRole.CASHIER,
       );
@@ -271,6 +276,7 @@ describe('ImportsController', () => {
       expect(importsServiceMock.retryImportRow).toHaveBeenCalledWith(
         'product-job',
         'cashier-1',
+        'org-1',
         { rowIndex: 5, correctedData: { name: 'X' } },
       );
       expect(multiSheetImportServiceMock.retryImportRow).not.toHaveBeenCalled();

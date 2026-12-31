@@ -209,7 +209,11 @@ describe('Import: existing products', () => {
 
   async function finished(jobId: string) {
     for (;;) {
-      const status = service.getImportStatus(jobId, fixture.userAId);
+      const status = service.getImportStatus(
+        jobId,
+        fixture.userAId,
+        fixture.orgAId,
+      );
       if (status.status === 'COMPLETED' || status.status === 'FAILED') {
         return status;
       }
@@ -251,6 +255,7 @@ describe('Import: existing products', () => {
     service.retryImportRow(
       jobId,
       fixture.userAId,
+      fixture.orgAId,
       { rowIndex, sheetId: 'productos', correctedData },
       OrgRole.ADMIN,
     );
@@ -1109,6 +1114,7 @@ describe('Import: existing products', () => {
       service.retryImportRow(
         jobId,
         fixture.userAId,
+        fixture.orgAId,
         { rowIndex: 3, sheetId: 'productos', correctedData },
         OrgRole.ADMIN,
       );
@@ -1396,7 +1402,7 @@ describe('Import: existing products', () => {
       expect((await stored('A-1')).stock).toBe(15);
       expect(await movements()).toHaveLength(1);
       expect(
-        service.getImportStatus(failed.jobId, fixture.userAId),
+        service.getImportStatus(failed.jobId, fixture.userAId, fixture.orgAId),
       ).toMatchObject({ updated: 1, errorCount: 0 });
     });
 
