@@ -311,24 +311,26 @@ export class AdminService {
   }
 
   async updateStatus(id: string, dto: UpdateOrganizationStatusDto) {
-    const organization = await this.prisma.organization.findUnique({
-      where: { id },
+    return this.prisma.$transaction(async (tx) => {
+      const organization = await tx.organization.findUnique({
+        where: { id },
+      });
+
+      if (!organization) {
+        throw new NotFoundException('Organization not found');
+      }
+
+      const updated = await tx.organization.update({
+        where: { id },
+        data: { status: dto.status },
+      });
+
+      if (dto.status === OrgStatus.SUSPENDED) {
+        await this.authService.revokeOrganizationTokens(id, tx);
+      }
+
+      return updated;
     });
-
-    if (!organization) {
-      throw new NotFoundException('Organization not found');
-    }
-
-    const updated = await this.prisma.organization.update({
-      where: { id },
-      data: { status: dto.status },
-    });
-
-    if (dto.status === OrgStatus.SUSPENDED) {
-      await this.authService.revokeOrganizationTokens(id);
-    }
-
-    return updated;
   }
 
   async updatePlan(id: string, dto: UpdateOrganizationPlanDto) {

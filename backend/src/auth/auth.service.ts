@@ -499,13 +499,13 @@ export class AuthService {
 
   /**
    * Serializes every writer of one user's refresh sessions with a transaction
-   * advisory lock. A `User` row lock would not do: `revokeOrganizationTokens`
-   * already touches `RefreshToken` before `User`, so locking the user row here
-   * inverts that order and deadlocks against a revocation. The advisory key
-   * takes no row and no table, and both rotation and logout use the same one.
-   * `hashtextextended(text, 0)` is deterministic inside a database, and the
-   * statement selects a constant instead of decoding the function's void
-   * result.
+   * advisory lock: rotation, logout and organization revocation take the same
+   * key. Organization revocation locks the distinct users with live rows of
+   * that organization in stable order before revoking the rows, so it never
+   * races a rotation into resurrecting a session closed by a suspension. The
+   * advisory key takes no row and no table. `hashtextextended(text, 0)` is
+   * deterministic inside a database, and the statement selects a constant
+   * instead of decoding the function's void result.
    */
   private async lockSessionWriter(
     tx: Prisma.TransactionClient,
@@ -732,25 +732,34 @@ export class AuthService {
     };
   }
 
-  async revokeOrganizationTokens(organizationId: string) {
-    // Revocar tokens de todos los usuarios de la organización
-    const orgUsers = await this.prisma.organizationUser.findMany({
-      where: { organizationId },
+  /**
+   * Revokes the live sessions scoped to one organization inside the caller's
+   * transaction, so the suspension and its revocation commit or roll back
+   * together. Only rows bound to the organization are closed: a member's
+   * session in another organization stays alive, and the account-wide
+   * tokenVersion is never advanced here. Locking the distinct live-session
+   * owners in stable order first serializes this revocation with rotation and
+   * logout for every affected user.
+   */
+  async revokeOrganizationTokens(
+    organizationId: string,
+    tx: Prisma.TransactionClient,
+  ) {
+    const liveOwners = await tx.refreshToken.findMany({
+      where: { organizationId, revokedAt: null },
       select: { userId: true },
+      distinct: ['userId'],
+      orderBy: { userId: 'asc' },
     });
 
-    const userIds = orgUsers.map((ou) => ou.userId);
+    for (const { userId } of liveOwners) {
+      await this.lockSessionWriter(tx, userId);
+    }
 
-    await this.prisma.$transaction([
-      this.prisma.refreshToken.updateMany({
-        where: { userId: { in: userIds }, revokedAt: null },
-        data: { revokedAt: new Date(), revocationCause: 'revoke-all' },
-      }),
-      this.prisma.user.updateMany({
-        where: { id: { in: userIds } },
-        data: { tokenVersion: { increment: 1 } },
-      }),
-    ]);
+    await tx.refreshToken.updateMany({
+      where: { organizationId, revokedAt: null },
+      data: { revokedAt: new Date(), revocationCause: 'revoke-all' },
+    });
   }
 
   async updateProfile(userId: string, updateProfileDto: UpdateProfileDto) {

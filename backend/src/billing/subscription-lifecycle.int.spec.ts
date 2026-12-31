@@ -41,6 +41,11 @@ describe('Subscription lifecycle (BillingScheduler) — Integration', () => {
     revokeOrganizationTokens: jest.fn().mockResolvedValue(undefined),
   };
 
+  function expectNoRevocationFor(organizationId: string): void {
+    const calls = authMock.revokeOrganizationTokens.mock.calls;
+    expect(calls.some(([id]) => id === organizationId)).toBe(false);
+  }
+
   async function createOrg(overrides: Record<string, unknown> = {}) {
     orgCounter += 1;
     const org = await prisma.organization.create({
@@ -78,9 +83,7 @@ describe('Subscription lifecycle (BillingScheduler) — Integration', () => {
     const before = await snapshot(organizationId);
     await scheduler.handleBillingTransitions(NOW);
     expect(await snapshot(organizationId)).toEqual(before);
-    expect(authMock.revokeOrganizationTokens).not.toHaveBeenCalledWith(
-      organizationId,
-    );
+    expectNoRevocationFor(organizationId);
   }
 
   const paidDtoFor = (organizationId: string) =>
@@ -236,7 +239,10 @@ describe('Subscription lifecycle (BillingScheduler) — Integration', () => {
       paidUntil: null,
     });
     expect(authMock.revokeOrganizationTokens).toHaveBeenCalledTimes(1);
-    expect(authMock.revokeOrganizationTokens).toHaveBeenCalledWith(org.id);
+    expect(authMock.revokeOrganizationTokens).toHaveBeenCalledWith(
+      org.id,
+      expect.anything(),
+    );
   });
 
   it('a failed session revocation keeps the org PAST_DUE so the next run suspends and revokes it', async () => {
@@ -257,7 +263,10 @@ describe('Subscription lifecycle (BillingScheduler) — Integration', () => {
 
     expect((await snapshot(org.id)).status).toBe(OrgStatus.SUSPENDED);
     expect(authMock.revokeOrganizationTokens).toHaveBeenCalledTimes(2);
-    expect(authMock.revokeOrganizationTokens).toHaveBeenLastCalledWith(org.id);
+    expect(authMock.revokeOrganizationTokens).toHaveBeenLastCalledWith(
+      org.id,
+      expect.anything(),
+    );
   });
 
   it('PAST_DUE inside the grace window is untouched', async () => {
@@ -335,6 +344,6 @@ describe('Subscription lifecycle (BillingScheduler) — Integration', () => {
       trialEndsAt: null,
       paidUntil: new Date('2026-02-01T00:00:00.000Z'),
     });
-    expect(authMock.revokeOrganizationTokens).not.toHaveBeenCalledWith(org.id);
+    expectNoRevocationFor(org.id);
   });
 });
