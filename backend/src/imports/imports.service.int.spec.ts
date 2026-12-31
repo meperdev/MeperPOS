@@ -116,7 +116,7 @@ describe('ImportsService — Integration (Two-Org Isolation)', () => {
         rowIndex: 1,
         correctedData: {},
       }),
-    ).rejects.toThrow(NotFoundException);
+    ).rejects.toThrow(NOT_FOUND_MESSAGE);
 
     const after = service.getImportStatus(
       jobAId,
