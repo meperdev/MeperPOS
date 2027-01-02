@@ -211,9 +211,10 @@ describe("Users list responsive layout", () => {
     render(<UsersPage />);
 
     await user.click(screen.getByRole("button", { name: /Nuevo usuario/ }));
-    // Modal moves focus to its first field on the next animation frame; type
-    // only after that lands, or the keystrokes race into "Nombre".
-    await waitFor(() => expect(screen.getByLabelText(/^Nombre/)).toHaveFocus());
+    // Modal focuses "Nombre" at once and again on the next animation frame, so
+    // seeing it focused proves nothing. Wait for that frame, or its second
+    // focus lands mid-typing and sends the rest of the password to "Nombre".
+    await new Promise((resolve) => window.requestAnimationFrame(resolve));
 
     const password = screen.getByLabelText(/^Contraseña/) as HTMLInputElement;
     expect(password).toHaveAttribute("type", "password");
