@@ -69,6 +69,18 @@ El frontend requiere un balance entre la experiencia de usuario interactiva y la
 En el pipeline de CI/CD (GitHub Actions/GitLab CI), se espera el siguiente comportamiento innegociable:
 - **Build Pass:** Ambos proyectos deben compilar sin advertencias (`npm run build`).
 - **Linter Check:** No se permiten commits que no pasen las reglas de `ESLint` (`npm run lint`).
-- **Tests Pasan:** Todos los tests automatizados (`unit` y `e2e`) deben ejecutarse y ser exitosos. Una falla en las pruebas bloqueará automáticamente la posibilidad de fusionar un Pull Request.
+- **Tests Pasan:** Las pruebas de backend (`npm run test`: unitarias e integración) y de frontend (`npm run test`) deben ser exitosas. Una falla bloquea la fusión del Pull Request.
+
+Los checks obligatorios para fusionar a `master` son `Lint - backend`, `Lint - frontend`, `Backend - build and test` y `Frontend - typecheck, test and build`.
 
 **Regla de Oro:** "Todo código nuevo o refactorizado debe ir acompañado de sus respectivas pruebas."
+
+### Smoke E2E (job `e2e-smoke`)
+
+El job `E2E smoke (Playwright)` de `.github/workflows/ci.yml` corre en cada Pull Request y en cada push a `master`:
+
+1. Levanta un PostgreSQL propio (`meperpos_playwright`, puerto 55433) e instala los tres paquetes y Chromium.
+2. Ejecuta `npm run test:scripts` y `npm run smoke` en `e2e/`: migra y siembra la base, compila y arranca backend y frontend, y corre Playwright contra la aplicación real a través del proxy `/api`.
+3. Si falla, publica el reporte, las trazas y los logs como artefacto.
+
+**Hoy no es un check obligatorio:** si falla, GitHub no bloquea la fusión, así que hay que revisar su resultado antes de fusionar. Los flujos cubiertos y cómo correrlo localmente están en [`e2e/README.md`](../../e2e/README.md).
