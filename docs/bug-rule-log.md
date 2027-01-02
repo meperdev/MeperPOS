@@ -63,10 +63,10 @@ already existed on master `ca23465` were handled like this:
   warnings in those files only (`backend/eslint.baseline.mjs`). New files keep
   the error.
 - **Frozen, frontend:** 5 React Compiler errors (`react-hooks/set-state-in-effect`,
-  `react-hooks/refs`) in 3 files are warnings in those files only (baseline
-  block in `frontend/eslint.config.mjs`). Fixing them changes render behavior.
+  `react-hooks/refs`) in 3 files were warnings in those files only. All are
+  fixed and the block is gone from `frontend/eslint.config.mjs` (#237).
 - The existing stock-rule *warnings* configured before this PR are unchanged.
 - `meperpos/*` rules are never baselined: they are errors everywhere.
 
-Both baselines may only shrink: fix a file, remove its entry, run
+The backend baseline may only shrink: fix a file, remove its entry, run
 `npm run lint:ci`.

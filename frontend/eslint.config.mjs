@@ -14,16 +14,6 @@ const eslintConfig = defineConfig([
       "meperpos/no-raw-api-error-message": "error",
     },
   },
-  // Lint baseline (trust stack Phase 1, see docs/bug-rule-log.md). When
-  // `npm run lint:ci` became a blocking CI step, three files already failed the
-  // React Compiler rules (5 errors on master ca23465). Fixing them changes
-  // render behavior, so here only the one left reports as a warning; every
-  // other file keeps it as an error. This block may only shrink: fix a file,
-  // delete its line, run `npm run lint:ci`. Never add a file to it.
-  {
-    files: ["src/components/ui/ImageUpload.tsx"],
-    rules: { "react-hooks/set-state-in-effect": "warn" },
-  },
   // Override default ignores of eslint-config-next.
   globalIgnores([
     // Default ignores of eslint-config-next:

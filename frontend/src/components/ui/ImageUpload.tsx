@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, useRef } from "react";
+import { useMemo, useRef, useState, useSyncExternalStore } from "react";
 import Image from "next/image";
 import { Upload, X, Image as ImageIcon } from "lucide-react";
 import { Button } from "./Button";
@@ -24,6 +24,33 @@ interface ImageUploadProps {
   variant?: "default" | "hero" | "fill";
 }
 
+/**
+ * The object URL of one local file, as an external store: it exists only while
+ * a component is subscribed, so every URL created is revoked.
+ */
+function createObjectUrlStore(file: File | null | undefined) {
+  let url: string | null = null;
+  return {
+    getSnapshot: () => url,
+    subscribe: (notify: () => void) => {
+      if (!file) return () => {};
+      const created = URL.createObjectURL(file);
+      url = created;
+      notify();
+      return () => {
+        URL.revokeObjectURL(created);
+        url = null;
+      };
+    },
+  };
+}
+
+/** Null until mounted with a file; a replaced or removed file has its URL revoked. */
+function useObjectUrl(file: File | null | undefined) {
+  const store = useMemo(() => createObjectUrlStore(file), [file]);
+  return useSyncExternalStore(store.subscribe, store.getSnapshot, () => null);
+}
+
 export function ImageUpload({
   value,
   onChange,
@@ -35,20 +62,11 @@ export function ImageUpload({
 }: ImageUploadProps) {
   const toast = useToast();
   const [preview, setPreview] = useState<string | null>(value || null);
-  const [draftPreview, setDraftPreview] = useState<{ file: File; url: string } | null>(null);
   const [isUploading, setIsUploading] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
-  useEffect(() => {
-    if (!onFileChange || !file) return;
-    const url = URL.createObjectURL(file);
-    setDraftPreview({ file, url });
-    return () => URL.revokeObjectURL(url);
-  }, [file, onFileChange]);
-
-  const visiblePreview = onFileChange
-    ? file ? (draftPreview?.file === file ? draftPreview.url : null) : value || null
-    : preview;
+  const draftPreview = useObjectUrl(onFileChange ? file : null);
+  const visiblePreview = onFileChange ? (file ? draftPreview : value || null) : preview;
 
   const handleFileSelect = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
