@@ -168,7 +168,7 @@ La aplicación queda disponible en `http://localhost:3000`.
 
 ## Roles y permisos
 
-El sistema distingue entre el rol global `SUPER_ADMIN` (administrador del sistema) y los roles por organización (`OrgRole`): `OWNER`, `ADMIN`, `MEMBER`, `CASHIER` e `INVENTORY_USER`. Los roles por organización tienen herencia de permisos: `OWNER` hereda los permisos de `ADMIN`, `MEMBER` y `CASHIER`; `ADMIN` hereda de `MEMBER` y `CASHIER`; `MEMBER` hereda de `CASHIER`. El acceso a rutas se controla tanto en el backend (guards y decoradores) como en el frontend (`DashboardLayout` y mapeo de rutas por rol).
+El sistema distingue entre el rol global `SUPER_ADMIN` (administrador de la plataforma, derivado de `User.isSuperAdmin`) y los roles por organización (`OrgRole`): `ADMIN`, `CASHIER` e `INVENTORY_USER`. `ADMIN` hereda los permisos de `CASHIER`; `INVENTORY_USER` no hereda ninguno. El acceso se controla en el backend (guards y decorador `@Roles`); el mapeo de rutas por rol del frontend (`DashboardLayout`) solo decide qué se muestra y no es una barrera de seguridad.
 
 ## Arquitectura
 
