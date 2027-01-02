@@ -166,7 +166,7 @@ describe('MultiSheetImportService', () => {
         customersService.create.mock.invocationCallOrder[0] ?? 0;
       expect(productCall).toBeLessThan(customerCall);
 
-      const status = service.getImportStatus(started.jobId, 'user-1');
+      const status = service.getImportStatus(started.jobId, 'user-1', 'org-1');
       expect(status.status).toBe('COMPLETED');
       expect(status.sheets.map((sheet) => sheet.sheetId)).toEqual([
         'productos',
@@ -198,7 +198,7 @@ describe('MultiSheetImportService', () => {
 
       await flush();
 
-      const status = service.getImportStatus(started.jobId, 'user-1');
+      const status = service.getImportStatus(started.jobId, 'user-1', 'org-1');
       expect(status.status).toBe('COMPLETED');
       expect(status.sheets.map((sheet) => sheet.sheetId)).toEqual([
         'productos',
@@ -232,7 +232,7 @@ describe('MultiSheetImportService', () => {
 
       await flush();
 
-      const status = service.getImportStatus(started.jobId, 'user-1');
+      const status = service.getImportStatus(started.jobId, 'user-1', 'org-1');
       expect(status.status).toBe('COMPLETED');
       const clientes = status.sheets.find((s) => s.sheetId === 'clientes');
       expect(clientes?.status).toBe('REJECTED');
@@ -274,7 +274,7 @@ describe('MultiSheetImportService', () => {
 
       await flush();
 
-      const status = service.getImportStatus(started.jobId, 'user-1');
+      const status = service.getImportStatus(started.jobId, 'user-1', 'org-1');
       const usuarios = status.sheets.find((s) => s.sheetId === 'usuarios');
       expect(usuarios?.status).toBe('REJECTED');
       expect(usuarios?.planLimitRejected).toBe(true);
@@ -323,7 +323,7 @@ describe('MultiSheetImportService', () => {
 
       await flush();
 
-      const status = service.getImportStatus(started.jobId, 'user-1');
+      const status = service.getImportStatus(started.jobId, 'user-1', 'org-1');
       const productos = status.sheets.find((s) => s.sheetId === 'productos');
       expect(productos?.status).toBe('REJECTED');
       expect(productos?.planLimitRejected).toBe(true);
@@ -363,7 +363,7 @@ describe('MultiSheetImportService', () => {
 
       await flush();
 
-      const status = service.getImportStatus(started.jobId, 'user-1');
+      const status = service.getImportStatus(started.jobId, 'user-1', 'org-1');
       const productos = status.sheets.find((s) => s.sheetId === 'productos');
       expect(productos?.status).toBe('COMPLETED');
       expect(productos?.planLimitRejected).not.toBe(true);
@@ -415,7 +415,7 @@ describe('MultiSheetImportService', () => {
         OrgRole.ADMIN,
       );
       await flush();
-      const status = service.getImportStatus(started.jobId, 'user-1');
+      const status = service.getImportStatus(started.jobId, 'user-1', 'org-1');
       const productos = status.sheets.find((s) => s.sheetId === 'productos');
       expect(productos?.status).toBe('COMPLETED');
       expect(productos?.planLimitRejected).not.toBe(true);
@@ -453,7 +453,7 @@ describe('MultiSheetImportService', () => {
       );
       await flush();
 
-      const status = service.getImportStatus(started.jobId, 'user-1');
+      const status = service.getImportStatus(started.jobId, 'user-1', 'org-1');
       const usuarios = status.sheets.find((s) => s.sheetId === 'usuarios');
       expect(usuarios?.status).toBe('COMPLETED');
       expect(usuarios?.planLimitRejected).not.toBe(true);
@@ -495,7 +495,7 @@ describe('MultiSheetImportService', () => {
 
       await flush();
 
-      const status = service.getImportStatus(started.jobId, 'user-1');
+      const status = service.getImportStatus(started.jobId, 'user-1', 'org-1');
       const clientes = status.sheets.find((s) => s.sheetId === 'clientes');
       expect(clientes?.status).toBe('COMPLETED');
       expect(clientes?.planLimitRejected).not.toBe(true);
@@ -541,7 +541,7 @@ describe('MultiSheetImportService', () => {
 
       await flush();
 
-      const status = service.getImportStatus(started.jobId, 'user-1');
+      const status = service.getImportStatus(started.jobId, 'user-1', 'org-1');
       const productos = status.sheets.find((s) => s.sheetId === 'productos');
       expect(productos?.status).toBe('REJECTED');
       expect(productos?.planLimitRejected).toBe(true);
@@ -576,7 +576,7 @@ describe('MultiSheetImportService', () => {
       );
       await flush();
 
-      let status = service.getImportStatus(started.jobId, 'user-1');
+      let status = service.getImportStatus(started.jobId, 'user-1', 'org-1');
       expect(status.errorCount).toBe(1);
 
       planLimits.getLimitStatus.mockImplementation((type: string) =>
@@ -589,6 +589,7 @@ describe('MultiSheetImportService', () => {
       status = await service.retryImportRow(
         started.jobId,
         'user-1',
+        'org-1',
         {
           rowIndex: 2,
           sheetId: 'clientes',
@@ -639,7 +640,7 @@ describe('MultiSheetImportService', () => {
       );
       await flush();
 
-      const status = service.getImportStatus(started.jobId, 'user-1');
+      const status = service.getImportStatus(started.jobId, 'user-1', 'org-1');
       const productos = status.sheets.find((s) => s.sheetId === 'productos');
       expect(status.status).toBe('COMPLETED');
       expect(productos?.status).toBe('COMPLETED');
@@ -686,6 +687,7 @@ describe('MultiSheetImportService', () => {
       const status = await service.retryImportRow(
         started.jobId,
         'user-1',
+        'org-1',
         {
           rowIndex: 2,
           sheetId: 'clientes',
@@ -727,7 +729,7 @@ describe('MultiSheetImportService', () => {
 
       await flush();
 
-      const status = service.getImportStatus(started.jobId, 'user-1');
+      const status = service.getImportStatus(started.jobId, 'user-1', 'org-1');
       expect(status.sheets[0]?.status).toBe('COMPLETED');
       expect(planLimits.invalidateCache).toHaveBeenCalledWith(
         'products',
@@ -760,7 +762,7 @@ describe('MultiSheetImportService', () => {
 
       await flush();
 
-      const status = service.getImportStatus(started.jobId, 'user-1');
+      const status = service.getImportStatus(started.jobId, 'user-1', 'org-1');
       const usuarios = status.sheets.find((s) => s.sheetId === 'usuarios');
       expect(usuarios?.status).toBe('COMPLETED');
       expect(planLimits.invalidateCache).toHaveBeenCalledWith('users', 'org-1');
@@ -790,7 +792,7 @@ describe('MultiSheetImportService', () => {
 
       await flush();
 
-      const status = service.getImportStatus(started.jobId, 'user-1');
+      const status = service.getImportStatus(started.jobId, 'user-1', 'org-1');
       expect(status.status).toBe('COMPLETED');
       expect(status.importedCount).toBe(1);
       expect(status.errorCount).toBe(1);
@@ -840,7 +842,7 @@ describe('MultiSheetImportService', () => {
 
       await flush();
 
-      const status = service.getImportStatus(started.jobId, 'user-1');
+      const status = service.getImportStatus(started.jobId, 'user-1', 'org-1');
       expect(status.jobId).toBe(started.jobId);
       expect(status.status).toBe('COMPLETED');
       expect(status.totalRows).toBe(2);
@@ -929,15 +931,18 @@ describe('MultiSheetImportService', () => {
           field: 'barcode',
           row: 2,
         };
-        expect(service.getImportStatus(jobId, 'user-1')).toMatchObject({
-          importedCount: 0,
-          errorCount: 1,
-          errors: [rejected],
-        });
+        expect(service.getImportStatus(jobId, 'user-1', 'org-1')).toMatchObject(
+          {
+            importedCount: 0,
+            errorCount: 1,
+            errors: [rejected],
+          },
+        );
 
         const retried = await service.retryImportRow(
           jobId,
           'user-1',
+          'org-1',
           {
             rowIndex: 2,
             sheetId: 'productos',
@@ -976,6 +981,7 @@ describe('MultiSheetImportService', () => {
       service.retryImportRow(
         jobId,
         'user-1',
+        'org-1',
         { rowIndex: 2, sheetId, correctedData },
         OrgRole.ADMIN,
       );
@@ -1008,6 +1014,7 @@ describe('MultiSheetImportService', () => {
       await service.retryImportRow(
         jobId,
         'user-1',
+        'org-1',
         { rowIndex: 3, sheetId: 'productos', correctedData: { name: 'Dos' } },
         OrgRole.ADMIN,
       );
@@ -1096,7 +1103,7 @@ describe('MultiSheetImportService', () => {
         },
       ]);
 
-      expect(service.getImportStatus(jobId, 'user-1')).toMatchObject({
+      expect(service.getImportStatus(jobId, 'user-1', 'org-1')).toMatchObject({
         importedCount: 0,
         errorCount: 1,
         errors: [
@@ -1175,11 +1182,13 @@ describe('MultiSheetImportService', () => {
       async ({ sheetId, sheet, field, value, service: target, created }) => {
         const jobId = await importSheets([sheet]);
 
-        expect(service.getImportStatus(jobId, 'user-1')).toMatchObject({
-          importedCount: 0,
-          errorCount: 1,
-          errors: [{ row: 2, sheetId, code: 'INVALID_CELL', field }],
-        });
+        expect(service.getImportStatus(jobId, 'user-1', 'org-1')).toMatchObject(
+          {
+            importedCount: 0,
+            errorCount: 1,
+            errors: [{ row: 2, sheetId, code: 'INVALID_CELL', field }],
+          },
+        );
         expect(target().create).not.toHaveBeenCalled();
 
         const status = await retry(jobId, sheetId, { [field]: value });
@@ -1209,13 +1218,14 @@ describe('MultiSheetImportService', () => {
 
       await flush();
 
-      let status = service.getImportStatus(started.jobId, 'user-1');
+      let status = service.getImportStatus(started.jobId, 'user-1', 'org-1');
       expect(status.errorCount).toBe(1);
       expect(status.importedCount).toBe(0);
 
       await service.retryImportRow(
         started.jobId,
         'user-1',
+        'org-1',
         {
           rowIndex: 2,
           sheetId: 'clientes',
@@ -1224,7 +1234,7 @@ describe('MultiSheetImportService', () => {
         OrgRole.ADMIN,
       );
 
-      status = service.getImportStatus(started.jobId, 'user-1');
+      status = service.getImportStatus(started.jobId, 'user-1', 'org-1');
       expect(status.errorCount).toBe(0);
       expect(status.importedCount).toBe(1);
       expect(customersService.create).toHaveBeenCalledTimes(1);
@@ -1260,6 +1270,7 @@ describe('MultiSheetImportService', () => {
       await service.retryImportRow(
         started.jobId,
         'user-1',
+        'org-1',
         {
           rowIndex: 2,
           sheetId: 'proveedores',
@@ -1304,6 +1315,7 @@ describe('MultiSheetImportService', () => {
       service.retryImportRow(
         jobId,
         'user-1',
+        'org-1',
         { rowIndex, sheetId: 'productos', correctedData },
         OrgRole.ADMIN,
       );
@@ -1356,7 +1368,7 @@ describe('MultiSheetImportService', () => {
       productsService.create.mockRejectedValueOnce(new Error('db down'));
       const jobId = await importProducts([bread, bread]);
 
-      expect(service.getImportStatus(jobId, 'user-1')).toMatchObject({
+      expect(service.getImportStatus(jobId, 'user-1', 'org-1')).toMatchObject({
         importedCount: 1,
         errors: [{ row: 2, code: 'IMPORT_ROW_FAILED' }],
       });
@@ -1431,7 +1443,9 @@ describe('MultiSheetImportService', () => {
       );
       await flush();
 
-      expect(service.getImportStatus(started.jobId, 'user-1')).toMatchObject({
+      expect(
+        service.getImportStatus(started.jobId, 'user-1', 'org-1'),
+      ).toMatchObject({
         importedCount: 0,
         errorCount: 1,
         errors: [
@@ -1494,7 +1508,7 @@ describe('MultiSheetImportService', () => {
       );
       expect(planLimits.invalidateCache).toHaveBeenCalledWith('users', 'org-1');
 
-      const status = service.getImportStatus(started.jobId, 'user-1');
+      const status = service.getImportStatus(started.jobId, 'user-1', 'org-1');
       expect(status.sheets).toHaveLength(4);
       expect(status.sheets.every((sheet) => sheet.imported === 1)).toBe(true);
     });
@@ -1525,7 +1539,7 @@ describe('MultiSheetImportService', () => {
     );
     await flush();
 
-    const status = service.getImportStatus(started.jobId, 'user-1');
+    const status = service.getImportStatus(started.jobId, 'user-1', 'org-1');
     const serialized = JSON.stringify(status);
     expect(serialized).not.toContain(marker);
     expect(status.errors[0]).toMatchObject({
@@ -1607,7 +1621,7 @@ describe('MultiSheetImportService', () => {
         role,
       );
       await flush();
-      return service.getImportStatus(started.jobId, 'user-1');
+      return service.getImportStatus(started.jobId, 'user-1', 'org-1');
     }
 
     interface StatusSheet {
@@ -1636,7 +1650,8 @@ describe('MultiSheetImportService', () => {
         expect(usuarios).toMatchObject({
           status: 'REJECTED',
           roleRejected: true,
-          roleRejectedMessage: 'Solo un administrador puede importar la hoja Usuarios',
+          roleRejectedMessage:
+            'Solo un administrador puede importar la hoja Usuarios',
           imported: 0,
         });
 
@@ -1687,6 +1702,7 @@ describe('MultiSheetImportService', () => {
         service.retryImportRow(
           started.jobId,
           'user-1',
+          'org-1',
           {
             rowIndex: 2,
             sheetId: 'usuarios',

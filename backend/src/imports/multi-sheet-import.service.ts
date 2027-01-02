@@ -393,8 +393,8 @@ export class MultiSheetImportService implements OnModuleDestroy {
     callerRole: OrgRole | 'SUPER_ADMIN' | undefined,
     choice?: { products: ConfirmImportProductsDto; actor: RequestUser },
   ) {
-    const job = this.getJobOrThrow(jobId, userId);
-    if (job.organizationId !== organizationId || this.isExpired(job)) {
+    const job = this.getJobOrThrow(jobId, userId, organizationId);
+    if (this.isExpired(job)) {
       throw new NotFoundException(JOB_NOT_FOUND_MESSAGE);
     }
     this.assertUnconfirmed(job);
@@ -550,8 +550,12 @@ export class MultiSheetImportService implements OnModuleDestroy {
     );
   }
 
-  getImportStatus(jobId: string, userId: string) {
-    const job = this.getJobOrThrow(jobId, userId);
+  getImportStatus(
+    jobId: string,
+    userId: string,
+    organizationId: string | undefined,
+  ) {
+    const job = this.getJobOrThrow(jobId, userId, organizationId);
     return this.buildStatusResponse(job);
   }
 
@@ -559,6 +563,7 @@ export class MultiSheetImportService implements OnModuleDestroy {
   async retryImportRow(
     jobId: string,
     userId: string,
+    organizationId: string | undefined,
     dto: SheetAwareRetryDto,
     callerRole: OrgRole | 'SUPER_ADMIN' | undefined,
   ) {
@@ -571,7 +576,7 @@ export class MultiSheetImportService implements OnModuleDestroy {
       );
     }
 
-    const job = this.getJobOrThrow(jobId, userId);
+    const job = this.getJobOrThrow(jobId, userId, organizationId);
     const sheet = job.sheets.find((item) => item.sheetId === dto.sheetId);
     if (!sheet) {
       throw new NotFoundException('No se encontró la hoja indicada');
@@ -613,10 +618,7 @@ export class MultiSheetImportService implements OnModuleDestroy {
     userId: string,
     organizationId: string | undefined,
   ) {
-    const job = this.getJobOrThrow(jobId, userId);
-    if (job.organizationId !== organizationId) {
-      throw new NotFoundException(JOB_NOT_FOUND_MESSAGE);
-    }
+    const job = this.getJobOrThrow(jobId, userId, organizationId);
     const { photos } = job;
     if (photos?.running) {
       throw new ConflictException('Las fotos ya se están cargando');
@@ -2187,12 +2189,16 @@ export class MultiSheetImportService implements OnModuleDestroy {
     };
   }
 
-  private getJobOrThrow(jobId: string, userId: string) {
+  private getJobOrThrow(
+    jobId: string,
+    userId: string,
+    organizationId: string | undefined,
+  ) {
     const job = this.jobs.get(jobId);
     if (!job) {
       throw new NotFoundException(JOB_NOT_FOUND_MESSAGE);
     }
-    if (job.userId !== userId) {
+    if (job.userId !== userId || job.organizationId !== organizationId) {
       // Same response as a nonexistent job: a foreign id must not confirm
       // existence (url-identifier-policy §5).
       throw new NotFoundException(JOB_NOT_FOUND_MESSAGE);

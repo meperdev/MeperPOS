@@ -133,7 +133,7 @@ describe('Import transparency', () => {
       OrgRole.ADMIN,
     );
     await flush();
-    return service.getImportStatus(started.jobId, 'user-1');
+    return service.getImportStatus(started.jobId, 'user-1', 'org-1');
   }
 
   const inputs = (create: jest.Mock) =>
@@ -237,6 +237,7 @@ describe('Import transparency', () => {
       await service.retryImportRow(
         failed.jobId,
         'user-1',
+        'org-1',
         { rowIndex: 2, sheetId: 'productos', correctedData: {} },
         OrgRole.ADMIN,
       );
@@ -323,6 +324,7 @@ describe('Import transparency', () => {
       await service.retryImportRow(
         failed.jobId,
         'user-1',
+        'org-1',
         {
           rowIndex: 2,
           sheetId: 'clientes',
@@ -597,7 +599,7 @@ describe('Import transparency', () => {
   async function confirm(jobId: string) {
     await service.confirmImport(jobId, 'user-1', 'org-1', OrgRole.ADMIN);
     await flush();
-    return service.getImportStatus(jobId, 'user-1');
+    return service.getImportStatus(jobId, 'user-1', 'org-1');
   }
 
   const expectNothingWritten = () => {
@@ -704,7 +706,7 @@ describe('Import transparency', () => {
           values: { email: 'a@correo.com', name: 'Ana', role: 'CASHIER' },
         },
       ]);
-      const status = service.getImportStatus(result.jobId, 'user-1');
+      const status = service.getImportStatus(result.jobId, 'user-1', 'org-1');
       expect(status.status).toBe('PREVIEW');
       expect(status.processedRows).toBe(0);
       expect(JSON.stringify([result, status])).not.toContain(PASSWORD);
@@ -732,7 +734,7 @@ describe('Import transparency', () => {
       });
       await flush();
 
-      const status = service.getImportStatus(result.jobId, 'user-1');
+      const status = service.getImportStatus(result.jobId, 'user-1', 'org-1');
       expect(status).toMatchObject({ status: 'COMPLETED', importedCount: 4 });
     });
 
@@ -796,9 +798,9 @@ describe('Import transparency', () => {
         minutes(29);
         await confirmAs(fresh.jobId);
         await jest.advanceTimersByTimeAsync(10 * 60_000);
-        expect(timed.getImportStatus(fresh.jobId, 'user-1').status).toBe(
-          'COMPLETED',
-        );
+        expect(
+          timed.getImportStatus(fresh.jobId, 'user-1', 'org-1').status,
+        ).toBe('COMPLETED');
         timed.onModuleDestroy();
       } finally {
         jest.useRealTimers();
@@ -817,15 +819,17 @@ describe('Import transparency', () => {
       );
       const second = await preview(...everySheet);
 
-      expect(() => service.getImportStatus(first.jobId, 'user-1')).toThrow(
-        NotFoundException,
-      );
+      expect(() =>
+        service.getImportStatus(first.jobId, 'user-1', 'org-1'),
+      ).toThrow(NotFoundException);
       for (const [jobId, userId] of [
         [confirmed.jobId, 'user-1'],
         [second.jobId, 'user-1'],
         [other.jobId, 'user-2'],
       ]) {
-        expect(service.getImportStatus(jobId, userId).jobId).toBe(jobId);
+        expect(service.getImportStatus(jobId, userId, 'org-1').jobId).toBe(
+          jobId,
+        );
       }
     });
 
@@ -838,6 +842,7 @@ describe('Import transparency', () => {
         service.retryImportRow(
           jobId,
           'user-1',
+          'org-1',
           { rowIndex: 2, sheetId: 'productos', correctedData: {} },
           OrgRole.ADMIN,
         ),
@@ -1162,6 +1167,7 @@ describe('Import transparency', () => {
       const status = await service.retryImportRow(
         failed.jobId,
         'user-1',
+        'org-1',
         {
           rowIndex: 2,
           sheetId: 'productos',
@@ -1343,6 +1349,7 @@ describe('Import transparency', () => {
       const status = await service.retryImportRow(
         failed.jobId,
         'user-1',
+        'org-1',
         {
           rowIndex: 2,
           sheetId: 'clientes',
@@ -1398,6 +1405,7 @@ describe('Import transparency', () => {
         const status = await service.retryImportRow(
           failed.jobId,
           'user-1',
+          'org-1',
           { rowIndex: 2, sheetId: 'productos', correctedData },
           OrgRole.ADMIN,
         );

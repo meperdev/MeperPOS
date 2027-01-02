@@ -196,7 +196,7 @@ describe('Import: the photo column', () => {
     );
 
   const status = (jobId: string) =>
-    service.getImportStatus(jobId, fixture.userAId);
+    service.getImportStatus(jobId, fixture.userAId, fixture.orgAId);
 
   async function until(
     jobId: string,
@@ -570,6 +570,7 @@ describe('Import: the photo column', () => {
     await service.retryImportRow(
       job.jobId,
       fixture.userAId,
+      fixture.orgAId,
       { rowIndex: 2, sheetId: 'productos', correctedData: { salePrice: 100 } },
       OrgRole.ADMIN,
     );

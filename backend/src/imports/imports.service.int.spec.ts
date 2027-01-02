@@ -1,5 +1,8 @@
 import * as ExcelJS from 'exceljs';
 import { NotFoundException } from '@nestjs/common';
+import { OrgRole } from '@prisma/client';
+import type { RequestUser } from '../common/interfaces/request-user.interface';
+import { ImportsController } from './imports.controller';
 import { ImportsService } from './imports.service';
 import { MultiSheetImportService } from './multi-sheet-import.service';
 import {
@@ -26,11 +29,13 @@ const PRODUCTS_CSV = [
   'Producto Org A,SKU-INT-A,General,5000,3500,10,1',
 ].join('\n');
 
-async function buildMultiSheetFile(): Promise<Express.Multer.File> {
+async function buildMultiSheetFile(
+  salePrice: number | null = 5000,
+): Promise<Express.Multer.File> {
   const workbook = new ExcelJS.Workbook();
   const sheet = workbook.addWorksheet('Productos');
   sheet.addRow(['Nombre', 'Precio Venta', 'Stock']);
-  sheet.addRow(['Producto Multi Org A', 5000, 10]);
+  sheet.addRow(['Producto Multi Org A', salePrice, 10]);
   const buffer = await workbook.xlsx.writeBuffer();
   return {
     originalname: 'full.xlsx',
@@ -86,38 +91,50 @@ describe('ImportsService — Integration (Two-Org Isolation)', () => {
 
   it('nonexistent job returns 404', () => {
     expect(() =>
-      service.getImportStatus('missing-job', fixture.userAId),
+      service.getImportStatus('missing-job', fixture.userAId, fixture.orgAId),
     ).toThrow(NotFoundException);
   });
 
-  it('cross-org job status read returns 404 (same as nonexistent), not 403', () => {
-    expect(() => service.getImportStatus(jobAId, fixture.userBId)).toThrow(
-      NotFoundException,
-    );
-    expect(() => service.getImportStatus(jobAId, fixture.userBId)).toThrow(
-      NOT_FOUND_MESSAGE,
-    );
+  it("another user's job status read returns 404 (same as nonexistent), not 403", () => {
+    expect(() =>
+      service.getImportStatus(jobAId, fixture.userBId, fixture.orgAId),
+    ).toThrow(NotFoundException);
+    expect(() =>
+      service.getImportStatus(jobAId, fixture.userBId, fixture.orgAId),
+    ).toThrow(NOT_FOUND_MESSAGE);
   });
 
-  it('cross-org retry is denied with 404 and leaves the job unchanged', async () => {
-    const before = service.getImportStatus(jobAId, fixture.userAId);
+  it("another user's retry is denied with 404 and leaves the job unchanged", async () => {
+    const before = service.getImportStatus(
+      jobAId,
+      fixture.userAId,
+      fixture.orgAId,
+    );
 
     await expect(
-      service.retryImportRow(jobAId, fixture.userBId, {
+      service.retryImportRow(jobAId, fixture.userBId, fixture.orgAId, {
         rowIndex: 1,
         correctedData: {},
       }),
-    ).rejects.toThrow(NotFoundException);
+    ).rejects.toThrow(NOT_FOUND_MESSAGE);
 
-    const after = service.getImportStatus(jobAId, fixture.userAId);
+    const after = service.getImportStatus(
+      jobAId,
+      fixture.userAId,
+      fixture.orgAId,
+    );
     expect(after.importedCount).toBe(before.importedCount);
     expect(after.errorCount).toBe(before.errorCount);
     expect(after.status).toBe(before.status);
   });
 
-  it('multi-sheet cross-org job access returns 404 (not 403)', () => {
+  it("another user's multi-sheet job access returns 404 (not 403)", () => {
     expect(() =>
-      multiSheetService.getImportStatus(multiSheetJobAId, fixture.userBId),
+      multiSheetService.getImportStatus(
+        multiSheetJobAId,
+        fixture.userBId,
+        fixture.orgAId,
+      ),
     ).toThrow(NotFoundException);
   });
 
@@ -138,7 +155,98 @@ describe('ImportsService — Integration (Two-Org Isolation)', () => {
       ),
     ).rejects.toThrow(NotFoundException);
     expect(
-      multiSheetService.getImportStatus(preview.jobId, fixture.userAId).status,
+      multiSheetService.getImportStatus(
+        preview.jobId,
+        fixture.userAId,
+        fixture.orgAId,
+      ).status,
     ).toBe('PREVIEW');
+  });
+
+  describe('one admin of two organizations who switched to the other one', () => {
+    const FAILED_ROW = { rowIndex: 2, correctedData: { salePrice: 5000 } };
+    let controller: ImportsController;
+
+    const actingIn = (organizationId: string): RequestUser => ({
+      userId: fixture.userAId,
+      email: 'admin@example.com',
+      organizationId,
+      role: OrgRole.ADMIN,
+      tokenVersion: 0,
+      isSuperAdmin: false,
+    });
+    const status = (jobId: string, organizationId: string) =>
+      controller.getImportStatus(jobId, { user: actingIn(organizationId) });
+
+    // One product without a price: the row fails and waits for a retry.
+    const startIn: Record<string, () => Promise<{ jobId: string }>> = {
+      'product-only': () =>
+        service.startProductsImport(
+          {
+            originalname: 'products.csv',
+            buffer: Buffer.from('Nombre,Precio Venta,Stock\nPan,,10', 'utf-8'),
+          } as unknown as Express.Multer.File,
+          fixture.userAId,
+          fixture.orgAId,
+        ),
+      'multi-sheet': async () =>
+        multiSheetService.startFullImport(
+          await buildMultiSheetFile(null),
+          fixture.userAId,
+          fixture.orgAId,
+          'ADMIN',
+        ),
+    };
+
+    beforeAll(() => {
+      controller = new ImportsController(
+        service,
+        multiSheetService,
+        {} as never,
+      );
+    });
+
+    it.each(['product-only', 'multi-sheet'])(
+      'cannot read or retry the %s job, and nothing is written',
+      async (kind) => {
+        const { jobId } = await startIn[kind]();
+        while (status(jobId, fixture.orgAId).status !== 'COMPLETED') {
+          await new Promise((resolve) => setTimeout(resolve, 10));
+        }
+        const before = status(jobId, fixture.orgAId);
+        expect(before.errorCount).toBe(1);
+        productsServiceStub.create.mockClear();
+        productsServiceStub.createBatch.mockClear();
+
+        expect(() => status(jobId, fixture.orgBId)).toThrow(NOT_FOUND_MESSAGE);
+        await expect(
+          controller.retryImportRow(
+            jobId,
+            FAILED_ROW,
+            actingIn(fixture.orgBId),
+          ),
+        ).rejects.toThrow(NOT_FOUND_MESSAGE);
+        await expect(
+          controller.retryImportRow(
+            jobId,
+            { ...FAILED_ROW, sheetId: 'productos' },
+            actingIn(fixture.orgBId),
+          ),
+        ).rejects.toThrow(NOT_FOUND_MESSAGE);
+
+        expect(productsServiceStub.create).not.toHaveBeenCalled();
+        expect(productsServiceStub.createBatch).not.toHaveBeenCalled();
+        expect(status(jobId, fixture.orgAId)).toEqual(before);
+
+        // The same retry from the job's own organization still goes through.
+        const retried = await controller.retryImportRow(
+          jobId,
+          FAILED_ROW,
+          actingIn(fixture.orgAId),
+        );
+        expect(retried.importedCount).toBe(1);
+        expect(productsServiceStub.create).toHaveBeenCalledTimes(1);
+      },
+    );
   });
 });

@@ -192,14 +192,18 @@ export class ImportsController {
   @ApiOperation({ summary: 'Get import job status for polling' })
   getImportStatus(
     @Param('jobId') jobId: string,
-    @Request() req: { user: { userId: string } },
+    @Request() req: { user: RequestUser },
   ): any {
-    const userId = req.user.userId;
+    const { userId, organizationId } = req.user;
     try {
-      return this.importsService.getImportStatus(jobId, userId);
+      return this.importsService.getImportStatus(jobId, userId, organizationId);
     } catch (error) {
       if (error instanceof NotFoundException) {
-        return this.multiSheetImportService.getImportStatus(jobId, userId);
+        return this.multiSheetImportService.getImportStatus(
+          jobId,
+          userId,
+          organizationId,
+        );
       }
       throw error;
     }
@@ -229,12 +233,13 @@ export class ImportsController {
     @Body() dto: RetryImportRowDto,
     @CurrentUser() user: RequestUser,
   ): Promise<any> {
-    const userId = user.userId;
+    const { userId, organizationId } = user;
 
     if (dto.sheetId && dto.sheetId !== 'productos') {
       return this.multiSheetImportService.retryImportRow(
         jobId,
         userId,
+        organizationId,
         {
           rowIndex: dto.rowIndex,
           sheetId: dto.sheetId,
@@ -245,19 +250,25 @@ export class ImportsController {
     }
 
     try {
-      return await this.importsService.retryImportRow(jobId, userId, dto);
+      return await this.importsService.retryImportRow(
+        jobId,
+        userId,
+        organizationId,
+        dto,
+      );
     } catch (error) {
       if (!(error instanceof NotFoundException)) throw error;
 
       // A resolved row also returns 404. Only a missing job belongs on the
       // multi-sheet path; avoid building the full status on successful retries.
       try {
-        this.importsService.getImportStatus(jobId, userId);
+        this.importsService.getImportStatus(jobId, userId, organizationId);
       } catch (lookupError) {
         if (!(lookupError instanceof NotFoundException)) throw lookupError;
         return this.multiSheetImportService.retryImportRow(
           jobId,
           userId,
+          organizationId,
           {
             rowIndex: dto.rowIndex,
             sheetId: dto.sheetId ?? 'productos',

@@ -55,7 +55,7 @@ describe('Import job expiry while photos run', () => {
       OrgRole.ADMIN,
     );
     await flush();
-    const read = () => service.getImportStatus(jobId, 'user');
+    const read = () => service.getImportStatus(jobId, 'user', 'org');
 
     await jest.advanceTimersByTimeAsync(90 * MINUTE);
     expect(read()).toMatchObject({

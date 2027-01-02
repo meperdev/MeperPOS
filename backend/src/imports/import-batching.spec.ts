@@ -76,7 +76,7 @@ async function runImport(
 
 async function finished(service: MultiSheetImportService, jobId: string) {
   for (;;) {
-    const status = service.getImportStatus(jobId, 'user-1');
+    const status = service.getImportStatus(jobId, 'user-1', 'org-1');
     if (status.status === 'COMPLETED' || status.status === 'FAILED') {
       return status;
     }
@@ -535,7 +535,7 @@ describe('Import status and memory', () => {
     while (products.createBatch.mock.calls.length < 2) {
       await new Promise((resolve) => setImmediate(resolve));
     }
-    const running = service.getImportStatus(started.jobId, 'user-1');
+    const running = service.getImportStatus(started.jobId, 'user-1', 'org-1');
 
     expect(running).toMatchObject({
       status: 'PROCESSING',
@@ -579,6 +579,7 @@ describe('Import status and memory', () => {
       const retried = await service.retryImportRow(
         status.jobId,
         'user-1',
+        'org-1',
         {
           rowIndex: 2,
           sheetId: 'productos',
