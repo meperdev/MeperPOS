@@ -6,17 +6,17 @@ Para mantener un historial limpio, trazable y profesional, el equipo sigue linea
 
 Utilizamos una adaptación ágil de Git Flow basada en GitHub Flow:
 
-- `main`: Es la rama base, **siempre estable y desplegable**. Está protegida; nadie puede hacer push directo a esta rama.
+- `master`: Es la rama base, **siempre estable y desplegable**. Está protegida; nadie puede hacer push directo a esta rama.
 - `feat/nombre-funcionalidad`: Ramas para el desarrollo de nuevas características.
 - `fix/nombre-del-bug`: Ramas exclusivas para la resolución de errores detectados.
 - `chore/tarea-mantenimiento`: Ramas para tareas operativas (actualización de dependencias, configuración de herramientas, refactorizaciones que no alteran comportamiento).
 - `docs/documentacion`: Ramas para añadir o actualizar documentación.
 
 ### Flujo de trabajo estándar:
-1. Asegurarse de tener la versión más reciente de `main` (`git pull origin main`).
-2. Crear una nueva rama desde `main` (`git checkout -b feat/nueva-funcionalidad`).
+1. Asegurarse de tener la versión más reciente de `master` (`git pull origin master`).
+2. Crear una nueva rama desde `master` (`git checkout -b feat/nueva-funcionalidad`).
 3. Desarrollar, crear commits convencionales y subir la rama (`git push -u origin HEAD`).
-4. Abrir un Pull Request apuntando a `main`.
+4. Abrir un Pull Request apuntando a `master`.
 
 ---
 
@@ -66,4 +66,4 @@ Un Pull Request es el mecanismo para someter a revisión tu código.
 5. **CI/CD:** El PR debe pasar de forma exitosa todas las validaciones automáticas (Linters, Tests y Build) antes de ser fusionado.
 
 ### Política de Fusión
-Al aceptar un PR, utilizamos la estrategia **Squash and Merge**. Esto significa que todos los commits de la rama se compactan en un único commit en `main`. Por esto, el título del PR es vital, ya que será el que quede en el historial principal.
+Al aceptar un PR, utilizamos la estrategia **Squash and Merge**. Esto significa que todos los commits de la rama se compactan en un único commit en `master`. Por esto, el título del PR es vital, ya que será el que quede en el historial principal.
