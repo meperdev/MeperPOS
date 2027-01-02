@@ -22,7 +22,7 @@ Este runbook aplica a todo el equipo tecnico (desarrollo y operacion).
 ## 2. Arquitectura de Produccion
 
 - **Frontend (Vercel):** sirve la aplicacion Next.js.
-- **Backend (Railway):** ejecuta NestJS, expone `/api`, `/api/health`, `/api/docs`.
+- **Backend (Railway):** ejecuta NestJS, expone `/api` y `/api/health`. Swagger (`/api/docs`) solo existe fuera de produccion: con `NODE_ENV=production` no se monta.
 - **Base de datos (Supabase):** Postgres administrado.
 - **ORM (Prisma Client):** `prebuild` ejecuta `prisma generate` y nada mas: solo genera el cliente, no toca la base de datos.
 - **Owner versionado de la migracion (Prisma):** `backend/package.json` es el unico responsable: `migrate:prod` aplica la migracion y `start:prod` lo ejecuta antes de arrancar la aplicacion.
@@ -32,9 +32,7 @@ Este runbook aplica a todo el equipo tecnico (desarrollo y operacion).
 
 1. Usuario entra a Vercel.
 2. Frontend consume API en Railway (`NEXT_PUBLIC_API_URL`).
-3. Backend se conecta a Supabase con:
-   - `DATABASE_URL` (pooler session, runtime).
-   - `DIRECT_URL` (conexion usada por Prisma para migraciones; en entornos con limitaciones de red puede usarse temporalmente pooler).
+3. Backend se conecta a Supabase con `DATABASE_URL` (pooler session), tanto en runtime como en las migraciones.
 
 ---
 
@@ -45,7 +43,7 @@ Este runbook aplica a todo el equipo tecnico (desarrollo y operacion).
 | Variable | Requerida | Ejemplo / Notas |
 |---|---|---|
 | `DATABASE_URL` | Si | `postgresql://postgres.<project_ref>:<password>@aws-...pooler.supabase.com:5432/postgres` |
-| `DIRECT_URL` | Si | Preferido: `db.<project_ref>.supabase.co:5432`. Workaround: mismo valor de `DATABASE_URL` |
+| `DIRECT_URL` | No | Sin efecto: `prisma migrate` se conecta con `DATABASE_URL` |
 | `JWT_SECRET` | Si | Generar con `openssl rand -hex 32` |
 | `NODE_ENV` | Si | `production` |
 | `CORS_ORIGIN` | Si | URL(s) frontend reales, separadas por coma, sin espacios |
@@ -72,10 +70,8 @@ Este runbook aplica a todo el equipo tecnico (desarrollo y operacion).
 ### 4.1 Supabase
 
 1. Crear proyecto Supabase.
-2. Obtener connection strings:
-   - Pooler session.
-   - Direct connection.
-3. Configurar variables en Railway (`DATABASE_URL`, `DIRECT_URL`).
+2. Obtener el connection string del pooler session.
+3. Configurar `DATABASE_URL` en Railway.
 4. Aplicar el esquema con el responsable versionado, desde un entorno con
    conectividad a la base de datos:
 
@@ -199,7 +195,7 @@ curl -X POST "$BACKEND_URL/api/admin/organizations" \
    organizacion, el usuario ADMIN con una password temporal aleatoria, las
    secuencias de venta y de orden de compra, y la caja por defecto.
 
-8. Verificar tablas en Supabase (`User`, `Product`, `Category`, `Settings`, `Sale`, etc.).
+8. Verificar tablas en Supabase (`User`, `Product`, `Category`, `Organization`, `Sale`, etc.).
 
    La produccion no usa datos demo: ningun seed forma parte del camino de
    provision. Las unicas organizaciones de prueba son las dos que crea
@@ -249,12 +245,15 @@ rm -f "$PWFILE"
 cd backend
 export CLEANUP_ALLOW_NON_DEV=true
 npm run cleanup:orgs:prod -- --org <id> --org <id> --delete-user <email>   # dry-run
-CLEANUP_CONFIRM='<Nombre 1>,<Nombre 2>' npm run cleanup:orgs:prod -- --org <id> --org <id> --delete-user <email> --apply
+CLEANUP_CONFIRM='<Nombre 1>,<Nombre 2>' CLEANUP_PLAN_DIGEST='<sha256-del-dry-run>' npm run cleanup:orgs:prod -- --org <id> --org <id> --delete-user <email> --apply
 unset CLEANUP_ALLOW_NON_DEV
 ```
 
    `CLEANUP_CONFIRM` son los nombres exactos de las organizaciones, separados
    por coma y en el mismo orden que los `--org`; el dry-run imprime la frase.
+   `CLEANUP_PLAN_DIGEST` es el sha256 que imprime ese mismo dry-run: sin el,
+   `--apply` se niega, y si el plan cambio desde entonces hay que repetir el
+   dry-run.
 
 ### 4.2 Railway
 
@@ -280,7 +279,6 @@ unset CLEANUP_ALLOW_NON_DEV
 ## 5. Checklist de Go-Live
 
 - [ ] `GET /api/health` responde `status: ok` y `database: connected`.
-- [ ] `GET /api/docs` disponible.
 - [ ] Frontend en Vercel carga sin errores JS.
 - [ ] Login funciona con el SuperAdmin creado por `provision:prod` y con usuarios reales (no hay usuarios demo en produccion).
 - [ ] `prisma migrate status` sin migraciones pendientes: verificar el orden de `start:prod` (migracion antes del arranque).
@@ -295,7 +293,7 @@ unset CLEANUP_ALLOW_NON_DEV
 
 ### 6.1 Principio operativo
 
-Produccion no es el lugar para descubrir errores evitables. Antes de hacer push o merge, el cambio ya debe estar validado como desplegable. El objetivo del push a `main/master` es que Railway y Vercel solo ejecuten el redeploy con artefactos y migraciones ya preparados, no que actuen como entorno de prueba.
+Produccion no es el lugar para descubrir errores evitables. Antes de hacer push o merge, el cambio ya debe estar validado como desplegable. El objetivo del push a `master` es que Railway y Vercel solo ejecuten el redeploy con artefactos y migraciones ya preparados, no que actuen como entorno de prueba.
 
 ### 6.2 Clasificar el cambio antes de tocar la rama de release
 
@@ -436,7 +434,7 @@ Ejecutar esta checklist en orden. Si un punto falla, el cambio queda en estado *
 
 - [ ] Confirmar si se agrega, elimina o cambia alguna env var en `backend/.env.example` o `frontend/.env.example`.
 - [ ] Verificar que el nombre, formato y uso de cada variable coincidan entre codigo, documentacion y plataforma objetivo.
-- [ ] Verificar impacto cruzado: cambios de `NEXT_PUBLIC_API_URL`, `CORS_ORIGIN`, `DATABASE_URL`, `DIRECT_URL`, `JWT_SECRET` o claves de Cloudinary afectan despliegue real.
+- [ ] Verificar impacto cruzado: cambios de `NEXT_PUBLIC_API_URL`, `CORS_ORIGIN`, `DATABASE_URL`, `JWT_SECRET` o claves de Cloudinary afectan despliegue real.
 - [ ] Confirmar que las variables necesarias ya existen en Railway/Vercel o que su alta esta planificada antes del merge.
 - [ ] Si una env var cambia de significado, dejarlo explicito en el PR y en este runbook si corresponde.
 
@@ -496,7 +494,7 @@ Un cambio queda **listo para push** solo si se cumple todo lo siguiente:
 
 #### Paso 9 - Criterio explicito de no push
 
-No hacer push a rama de release ni mergear a `main/master` si ocurre cualquiera de estas condiciones:
+No hacer push a rama de release ni mergear a `master` si ocurre cualquiera de estas condiciones:
 
 - [ ] Cambio de `schema.prisma` sin migracion versionada.
 - [ ] Build local de backend o frontend no validada segun el alcance del cambio.
@@ -517,7 +515,7 @@ git checkout -b feature/<nombre>
 2. Implementar el cambio y completar la checklist obligatoria antes de push.
 3. Abrir PR con descripcion clara: que cambia, por que, impacto operativo, variables afectadas y si incluye migracion.
 4. Adjuntar evidencia de validacion local en el PR cuando el cambio toque backend, DB, auth, POS o integraciones.
-5. Merge a `main/master` solo cuando la checklist este cerrada y los checks minimos del repositorio esten en verde.
+5. Merge a `master` solo cuando la checklist este cerrada y los checks minimos del repositorio esten en verde.
 
 ### 6.6 Release en produccion
 
@@ -552,7 +550,7 @@ git checkout -b feature/<nombre>
 
 ### 7.3 Hotfixes de produccion
 
-- Crear rama `hotfix/<descripcion>` desde `main/master`.
+- Crear rama `hotfix/<descripcion>` desde `master`.
 - Corregir solo lo critico.
 - Deploy inmediato.
 - Postmortem corto: causa raiz, prevencion, accion follow-up.
@@ -604,7 +602,6 @@ npx prisma migrate dev --name <descripcion>
 ### 9.1 Backend
 
 - [ ] `GET /api/health` OK.
-- [ ] `GET /api/docs` accesible.
 - [ ] Logs sin errores repetitivos en Railway.
 
 ### 9.2 Frontend
@@ -625,19 +622,19 @@ npx prisma migrate dev --name <descripcion>
 
 ## 10. Troubleshooting Rapido
 
-### 10.1 `Configuration key "JWT_SECRET" does not exist`
+### 10.1 `[runtime-env] Refusing to start: production requires a JWT_SECRET of at least 32 characters.`
 
-**Causa:** falta variable en Railway.  
-**Accion:** agregar `JWT_SECRET` en Railway y redeploy.
+**Causa:** falta `JWT_SECRET` en Railway o tiene menos de 32 caracteres.  
+**Accion:** definir `JWT_SECRET` en Railway (seccion 3.1) y redeploy.
 
 ### 10.2 `P1000 Authentication failed`
 
-**Causa:** credenciales invalidas en `DATABASE_URL`/`DIRECT_URL`.  
+**Causa:** credenciales invalidas en `DATABASE_URL`.  
 **Accion:**
 
 - Validar usuario correcto en pooler (`postgres.<project_ref>`).
 - Verificar password real y URL encoding de caracteres especiales.
-- Reemplazar variables y redeploy.
+- Reemplazar la variable y redeploy.
 
 ### 10.3 `P1001 Can't reach database server`
 
@@ -645,7 +642,7 @@ npx prisma migrate dev --name <descripcion>
 **Accion:**
 
 - Validar host/puerto de URL.
-- Usar pooler session para destrabar despliegue si direct no es alcanzable.
+- Si `DATABASE_URL` apunta a la conexion directa y no es alcanzable, usar la del pooler session.
 - Reintentar migracion desde entorno con conectividad valida.
 
 ### 10.4 CORS bloqueando frontend
