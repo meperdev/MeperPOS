@@ -168,10 +168,10 @@ The app will be available at `http://localhost:3000`.
 
 ## Roles and permissions
 
-The system distinguishes between the global `SUPER_ADMIN` role (system administrator) and per-organization roles (`OrgRole`): `OWNER`, `ADMIN`, `MEMBER`, `CASHIER`, and `INVENTORY_USER`. Per-organization roles inherit permissions: `OWNER` inherits the permissions of `ADMIN`, `MEMBER`, and `CASHIER`; `ADMIN` inherits from `MEMBER` and `CASHIER`; `MEMBER` inherits from `CASHIER`. Route access is enforced both on the backend (guards and decorators) and on the frontend (`DashboardLayout` and the route-role map).
+The system distinguishes between the global `SUPER_ADMIN` role (platform administrator, derived from `User.isSuperAdmin`) and per-organization roles (`OrgRole`): `ADMIN`, `CASHIER`, and `INVENTORY_USER`. `ADMIN` inherits the permissions of `CASHIER`; `INVENTORY_USER` inherits none. Access is enforced on the backend (guards and the `@Roles` decorator); the frontend route-role map (`DashboardLayout`) only decides what is shown and is not a security boundary.
 
 ## Architecture
 
 A web application composed of a REST API (NestJS + Prisma + PostgreSQL) and an SPA (Next.js App Router) that consumes the API through an Axios client with automatic JWT injection and redirects on `401` responses.
 
-The backend is multi-tenant: each organization isolates its data, with its own sequence numbering, per-organization roles, and limits based on the contracted plan. Authentication uses JWT with refresh tokens; the frontend stores the token in `localStorage`. All endpoints are prefixed with `/api` and DTOs are validated with `class-validator` through a global `ValidationPipe`.
+The backend is multi-tenant: each organization isolates its data, with its own sequence numbering, per-organization roles, and limits based on the contracted plan. Authentication uses JWT with refresh tokens; the frontend keeps the access token only in memory (`frontend/src/lib/session.ts`) and restores the session with the refresh token, which travels in an httpOnly cookie. All endpoints are prefixed with `/api` and DTOs are validated with `class-validator` through a global `ValidationPipe`.

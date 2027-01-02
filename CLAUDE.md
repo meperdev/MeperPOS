@@ -70,13 +70,13 @@ NestJS modules under `backend/src/`:
 
 **Role system**: `OrgRole` has exactly three roles — `ADMIN`, `CASHIER` and `INVENTORY_USER`. `ADMIN` inherits `CASHIER`; `INVENTORY_USER` inherits nothing. `SUPER_ADMIN` is a platform pseudo-role derived from `User.isSuperAdmin`, not an `OrgRole`. Authorization is enforced in the backend with `@Roles(...)` + `RolesGuard`; the `DashboardLayout` route-role map is display only and never a security boundary. `AGENTS.md` has the full description.
 
-**Database**: PostgreSQL via Prisma. Key models: `User`, `Product`, `Category`, `Customer`, `Sale`, `SaleItem`, `InventoryMovement`, `Settings`, `AuditLog`. Products use optimistic concurrency (`version` field).
+**Database**: PostgreSQL via Prisma. Key models: `User`, `Product`, `Category`, `Customer`, `Sale`, `SaleItem`, `InventoryMovement`, `AuditLog`, `Organization`, `OrganizationUser`. Organization settings have no model of their own: they are the `Organization.settings` JSON column, guarded by `settingsVersion`. Products use optimistic concurrency (`version` field).
 
 ### Frontend Structure
 
 Next.js App Router under `frontend/src/`:
 
-**Pages** (`app/`): `login`, `register`, `dashboard`, `pos`, `inventory`, `sales`, `customers`, `reports`, `categories`, `profile`, `settings`
+**Pages** (`app/`): `login`, `register` (explains that accounts are created by invitation; it has no form), `dashboard`, `pos`, `inventory`, `sales`, `customers`, `suppliers`, `purchase-orders`, `categories`, `expenses`, `loans`, `employees`, `payroll`, `locations`, `transfers`, `reports`, `alerts`, `tasks`, `profile`, `settings` (one subroute per section), `users` (redirects to `/settings/team`), `admin`, `offline` (service worker fallback). The root page redirects to `/dashboard` or `/login`
 
 **Data fetching**: All server state via TanStack Query (React Query v5). Custom hooks in `hooks/` wrap `api` client calls (e.g., `useProducts`, `useSales`). The `api` singleton in `lib/api.ts` is an Axios instance with auto-JWT injection and 401-redirect handling.
 
@@ -98,6 +98,6 @@ Next.js App Router under `frontend/src/`:
 - `cn()` from `lib/utils.ts` for conditional Tailwind class merging — always use this instead of string concatenation
 - `formatCurrency(amount)` for COP formatting; `formatDate/formatDateTime` for es-CO locale
 - `getApiErrorMessage(error, fallback)` for extracting user-facing error messages from Axios errors
-- Backend DTOs use `class-validator` decorators; global `ValidationPipe` is applied in `main.ts`
-- All API endpoints are prefixed with `/api` (set in `main.ts` via `app.setGlobalPrefix('api')`)
+- Backend DTOs use `class-validator` decorators; the global `ValidationPipe` is set in `configureErrorHandling` (`backend/src/app-configuration.ts`), which `main.ts` calls
+- All API endpoints are prefixed with `/api` (`app.setGlobalPrefix('api')` in `configureApp`, `backend/src/app-configuration.ts`)
 - Prisma migrations live in `backend/prisma/migrations/`; the only seed is `backend/prisma/seed-test-orgs.ts` (two test organizations, «Prueba PRO» on PlanType.PRO and «Prueba BASIC» on PlanType.BASIC, one ADMIN each, identical locally and in production; never add another seed — extend its plan in `src/seeding/test-orgs-seed.plan.ts`)
