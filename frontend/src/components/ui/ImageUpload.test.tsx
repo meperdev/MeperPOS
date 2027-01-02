@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { useState } from "react";
+import { StrictMode, useState } from "react";
 import { ImageUpload } from "./ImageUpload";
 
 const error = vi.fn();
@@ -31,6 +31,38 @@ describe("ImageUpload", () => {
     fireEvent.click(screen.getByRole("button", { name: "Eliminar" }));
     expect(screen.queryByRole("img", { name: "Preview" })).not.toBeInTheDocument();
     expect(URL.revokeObjectURL).toHaveBeenCalledWith("blob:local-preview");
+  });
+
+  it("shows the latest file and leaves no object URL alive after a replacement and an unmount", async () => {
+    const live = new Set<string>();
+    let created = 0;
+    vi.mocked(URL.createObjectURL).mockImplementation(() => {
+      const url = `blob:preview-${++created}`;
+      live.add(url);
+      return url;
+    });
+    vi.mocked(URL.revokeObjectURL).mockImplementation((url) => void live.delete(url));
+    const createdFrom = () => vi.mocked(URL.createObjectURL).mock.lastCall?.[0];
+    const shown = () => screen.getByRole("img", { name: "Preview" }).getAttribute("src");
+
+    // StrictMode mounts twice, so a URL created outside its cleanup would leak here.
+    const view = render(<StrictMode><Draft /></StrictMode>);
+    const input = document.querySelector<HTMLInputElement>('input[type="file"]')!;
+    const first = new File(["one"], "one.png", { type: "image/png" });
+    const second = new File(["two"], "two.png", { type: "image/png" });
+
+    fireEvent.change(input, { target: { files: [first] } });
+    await waitFor(() => expect([...live]).toEqual([shown()]));
+    expect(createdFrom()).toBe(first);
+    const replaced = shown();
+
+    fireEvent.change(input, { target: { files: [second] } });
+    await waitFor(() => expect(shown()).not.toBe(replaced));
+    expect(createdFrom()).toBe(second);
+    expect([...live]).toEqual([shown()]);
+
+    view.unmount();
+    expect([...live]).toEqual([]);
   });
 
   it("rejects invalid controlled selections without replacing the existing image", () => {
