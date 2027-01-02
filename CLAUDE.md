@@ -53,15 +53,22 @@ Frontend uses `NEXT_PUBLIC_API_URL` (defaults to `http://localhost:3001/api`).
 ### Backend Structure
 
 NestJS modules under `backend/src/`:
-- `auth/` — JWT authentication, user registration/login, role-based guards
-- `products/` — Product CRUD + two controllers: `products.controller.ts` (standard CRUD) and `products-search.controller.ts` (search, quick-search, low-stock)
-- `sales/` — Sale creation with multi-payment support (CASH/CARD/TRANSFER)
-- `categories/`, `customers/`, `reports/`, `settings/`, `exports/`, `cloudinary/`
+- `auth/` — JWT authentication: login, refresh, organization selection, session cookies. There is no registration endpoint; the role and CSRF guards live in `common/guards/`
+- `products/` — `products.controller.ts` (CRUD, search, quick-search, low-stock) and `product-images.controller.ts` (image upload and matching)
+- `sales/` — Sale creation with multi-payment support (CASH/CARD/TRANSFER); `receipts/` — receipt PDFs
+- `purchase-orders/`, `suppliers/`, `expenses/`, `customers/`, `categories/`, `tasks/`, `users/`, `cash-registers/`
+- `loans/` — money and inventory loans; `payroll/` — employees, shifts and payroll
+- `locations/` — sites; `transfers/` — stock transfers between sites; `inventory/` — per-site stock helper
+- `alerts/` — alert feed and history; `whatsapp/` — WhatsApp sessions, webhook and deliveries
+- `business-modules/` — optional capabilities per organization; `electronic-invoicing/` — internal fiscal document state (no routes, sends nothing to DIAN yet)
+- `reports/`, `exports/`, `imports/`, `settings/`, `cloudinary/`
+- `admin/`, `billing/`, `plan-limits/` — platform administration, subscriptions and plan quotas
+- `common/`, `config/`, `testing/` — shared guards, configuration and test helpers; `backfill/`, `provisioning/`, `seeding/`, `org-cleanup/` — planners for CLI scripts
 - `prisma/` — Singleton `PrismaService` shared across all modules
 
-**Auth flow**: JWT Bearer token, stored in `localStorage` on the frontend. The `JwtAuthGuard` + `JwtStrategy` validate tokens. All protected routes use `@UseGuards(JwtAuthGuard)`.
+**Auth flow**: The frontend keeps the access token in memory (`lib/session.ts`), never in `localStorage`, and sends it as `Authorization: Bearer`, the only place the API reads it from (`JwtAuthGuard` + `JwtStrategy`). The refresh token travels in an httpOnly cookie and never appears in a response body; after a page reload it restores the session. Mutating requests without a Bearer header must pass the global `CookieCsrfGuard`. `AGENTS.md` has the full description.
 
-**Role system**: Three roles — `ADMIN`, `CASHIER`, `INVENTORY_USER`. Route access is enforced both in the backend (guards/decorators) and frontend (`DashboardLayout` route-role map).
+**Role system**: `OrgRole` has exactly three roles — `ADMIN`, `CASHIER` and `INVENTORY_USER`. `ADMIN` inherits `CASHIER`; `INVENTORY_USER` inherits nothing. `SUPER_ADMIN` is a platform pseudo-role derived from `User.isSuperAdmin`, not an `OrgRole`. Authorization is enforced in the backend with `@Roles(...)` + `RolesGuard`; the `DashboardLayout` route-role map is display only and never a security boundary. `AGENTS.md` has the full description.
 
 **Database**: PostgreSQL via Prisma. Key models: `User`, `Product`, `Category`, `Customer`, `Sale`, `SaleItem`, `InventoryMovement`, `Settings`, `AuditLog`. Products use optimistic concurrency (`version` field).
 
@@ -81,9 +88,9 @@ Next.js App Router under `frontend/src/`:
 
 **Fonts**: One family — Inter — self-hosted (latin subset) via `next/font/local` from `frontend/src/app/fonts/inter-latin.woff2`, exposed as `--font-sans-face`, so production builds never request Google Fonts. There is no mono family: `globals.css` declares no `--font-mono`, and identifiers (SKU, barcode, sale/PO/receipt numbers, NIT, phone, account and document numbers) ride Inter with tabular figures through `.id-text`; money, counts and percentages use `.stat-number` / `tabular-nums`. **Dates and times are the exception: they render in proportional figures** — no `tabular-nums`, no `.stat-number`, no `.id-text` — and only a line mixing a date with money or a count keeps tabular figures. The only fixed-width text is a literal command the reader may retype (`.code-text`), which borrows the platform stack. Scale: body and table cells `text-sm` (14px), labels/metadata/helpers `text-[13px]`, micro-labels (chips, badges, kbd hints, table header captions) `text-xs` (12px — the floor), summary values one step above their label (`text-xl`, `sm:text-[28px]`).
 
-**POS module**: Maintains client-side cart state with favorites (persisted to `localStorage` under `pos_favorite_product_ids`), paused sales, multi-payment splits, and invoice printing via `useInvoice`.
+**POS module**: Maintains client-side cart state with favorites (persisted to `localStorage` under `pos_favorite_product_ids`), paused sales, multi-payment splits, and receipt PDFs via `openReceiptPdf` / `downloadReceiptPdf` from `hooks/useReceipt.ts`.
 
-**Contexts**: `AuthContext` (user + JWT), `ThemeContext` (dark/light), `ToastContext` (notifications).
+**Contexts**: `AuthContext` (user, organization and session actions; the JWT stays in `lib/session.ts`), `ThemeContext` (dark/light), `ToastContext` (notifications).
 
 ## Key Conventions
 
